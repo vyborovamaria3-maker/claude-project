@@ -273,7 +273,7 @@ wallet collection, purchases, trades or publishers. Blockchain scope remains
 continuous delivery of already-emitted SQLite outbox events only.
 
 Scheduled producers require the additive Intelligence migration
-021_producer_scheduler_state.sql, the independent source and destination
+022_producer_scheduler_state.sql, the independent source and destination
 backups/restore checks, explicit source opt-ins, an HTTPS Alchemy endpoint and
 a mandatory shared INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET. The budget is
 reserved before child execution and failed/interrupted runs consume the full
