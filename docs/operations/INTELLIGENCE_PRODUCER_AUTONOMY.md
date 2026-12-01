@@ -10,7 +10,7 @@ With the explicit opt-ins below, intelligence/scripts/supervise.mjs runs the exi
 - Telegram: tg-collector/src/analytics/resolve-token-candidates.ts, bounded by candidate count. The scheduled path verifies the existing migration ledger and never applies migrations.
 - Blockchain: the supervisor continuously drains the existing SQLite outbox. It does not start wallet collection, add RPC calls, or change collection budgets.
 
-The child processes use the existing source databases and the existing Alchemy endpoint. The supervisor does not start X browser sessions, Telegram MTProto sessions, X posting, purchases, or any trading action.
+The child processes use the existing source databases and the existing Alchemy endpoint. This scheduler does not start the X collector or Telegram worker; those existing collection processes must already be running with their source outbox opt-ins if new social observations are expected. It does not start X browser sessions, Telegram MTProto sessions, X posting, purchases, or any trading action. For new Blockchain token events, the existing Launcher collector must separately be running with BLOCKCHAIN_INTELLIGENCE_OUTBOX_ENABLED=true and BLOCKCHAIN_INTELLIGENCE_TOKEN_EVENTS_ENABLED=true; this supervisor only drains events already written to SQLite.
 
 ## Required destination migration
 
@@ -45,6 +45,10 @@ X source gates:
 Telegram source gates:
 - TG_INTELLIGENCE_OUTBOX_ENABLED=true
 - TG_INTELLIGENCE_TOKEN_LINKS_ENABLED=true
+
+Blockchain event-emission gates (set only in the existing Launcher collector environment):
+- BLOCKCHAIN_INTELLIGENCE_OUTBOX_ENABLED=true
+- BLOCKCHAIN_INTELLIGENCE_TOKEN_EVENTS_ENABLED=true
 
 The X verifier has a default batch of 20 tweets and at most 20 unique RPC requests per run. Its per-run RPC reservation cannot be configured below 3 because one tweet can contain up to three candidate mints. The Telegram resolver defaults to 100 candidates per run. Both run every 15 minutes by default, with bounded timeouts and exponential retry backoff. The daily budget is mandatory and must cover at least one full reserved batch for every enabled producer (120 requests with the default X/TG settings). This ledger covers only these two scheduled child processes; it is not an account-wide cap for manual scripts, other collectors or unrelated Alchemy users. Coordinate those callers separately. A reservation is made before a child starts; a successful run is charged its reported request count, while a failed or interrupted run consumes the full reservation to avoid exceeding the cap after an uncertain outcome. Optional limits and intervals are validated in producer-scheduler.mjs.
 
