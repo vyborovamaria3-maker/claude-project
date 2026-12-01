@@ -395,6 +395,7 @@ export async function executeProducerCycle({
     return { status: "paused_budget", cursor, consecutiveFailures: previous.consecutiveFailures };
   }
 
+  let normalized;
   try {
     const raw = await execute(job, cursor, signal);
     if (signal?.aborted) {
@@ -402,26 +403,7 @@ export async function executeProducerCycle({
       await settleDailyRpcBudget(pool, reservation, reservation.amount);
       return { status: "stopped", cursor };
     }
-    const normalized = normalizeProducerResult(job, raw);
-    const actualRequests = job.name === "x-mint-verifier"
-      ? normalized.metrics.requests : normalized.metrics.checked;
-    await settleDailyRpcBudget(pool, reservation, actualRequests);
-    const nextCursor = job.cursorBased
-      ? greaterCursor(cursor, normalized.cursor)
-      : cursor;
-    const status = normalized.partial ? "partial" : "succeeded";
-    const failures = normalized.partial ? previous.consecutiveFailures + 1 : 0;
-    const errorCode = normalized.partial ? "provider_or_budget_deferred" : null;
-    await persistProducerOutcome(pool, job, {
-      cursor: nextCursor, status, failures, errorCode, metrics: normalized.metrics,
-    });
-    onReport({
-      kind: "producer", producer: job.name, status,
-      consecutiveFailures: failures, rpcRequests: actualRequests,
-      ...normalized.metrics,
-      ...(job.cursorBased ? { cursor: nextCursor } : {}),
-    });
-    return { status, cursor: nextCursor, consecutiveFailures: failures };
+    normalized = normalizeProducerResult(job, raw);
   } catch (error) {
     if (signal?.aborted) {
       await settleDailyRpcBudget(pool, reservation, reservation.amount);
@@ -442,6 +424,26 @@ export async function executeProducerCycle({
     });
     return { status: "failed", cursor, consecutiveFailures: failures, errorCode };
   }
+
+  const actualRequests = job.name === "x-mint-verifier"
+    ? normalized.metrics.requests : normalized.metrics.checked;
+  await settleDailyRpcBudget(pool, reservation, actualRequests);
+  const nextCursor = job.cursorBased
+    ? greaterCursor(cursor, normalized.cursor)
+    : cursor;
+  const status = normalized.partial ? "partial" : "succeeded";
+  const failures = normalized.partial ? previous.consecutiveFailures + 1 : 0;
+  const errorCode = normalized.partial ? "provider_or_budget_deferred" : null;
+  await persistProducerOutcome(pool, job, {
+    cursor: nextCursor, status, failures, errorCode, metrics: normalized.metrics,
+  });
+  onReport({
+    kind: "producer", producer: job.name, status,
+    consecutiveFailures: failures, rpcRequests: actualRequests,
+    ...normalized.metrics,
+    ...(job.cursorBased ? { cursor: nextCursor } : {}),
+  });
+  return { status, cursor: nextCursor, consecutiveFailures: failures };
 }
 
 async function waitForNextRun(ms, signal) {
