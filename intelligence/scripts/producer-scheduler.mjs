@@ -121,6 +121,10 @@ export function parseProducerPlan(env = process.env, sources = ["x", "tg", "bloc
     });
   }
 
+  const minimumDailyReservation = jobs.reduce((total, job) => total + job.rpcReservation, 0);
+  if (dailyRpcBudget < minimumDailyReservation) {
+    throw new Error("daily_rpc_budget_below_one_batch_per_enabled_producer");
+  }
   return jobs;
 }
 
