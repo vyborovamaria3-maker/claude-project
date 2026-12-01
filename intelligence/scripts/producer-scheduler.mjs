@@ -256,7 +256,6 @@ export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn) {
       timedOut = true;
       terminate();
     }, job.timeoutMs);
-    timeout.unref?.();
     if (signal) {
       if (signal.aborted) onAbort();
       else signal.addEventListener("abort", onAbort, { once: true });
