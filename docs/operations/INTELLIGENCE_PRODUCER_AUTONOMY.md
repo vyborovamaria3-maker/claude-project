@@ -76,7 +76,7 @@ The task runs only while that user is logged in. For a server deployment, use a 
 
 - PostgreSQL advisory lock prevents two producer schedulers from spending RPC budget concurrently. A process crash releases the lock when its database connection closes.
 - X cursor is committed to Intelligence PostgreSQL only after the child returns a valid bounded result. A failed or interrupted run leaves the previous cursor intact.
-- X and TG source outboxes remain the transactional source of truth. Event identities use the source revision plus the RPC observation minute so an immediate child restart replay is deduplicated; a later verification minute can create a fresh evidence observation.
+- X and TG source outboxes remain the transactional source of truth. Event identities retain the exact verification observation clock. If a process crashes after a source outbox commit but before the destination cursor is saved, the last bounded X batch may be re-verified and produce a second historical observation. This is intentional at-least-once behavior; it avoids collapsing distinct evidence payloads under one event key. The replay is bounded by the configured batch and RPC limits.
 - The ETL consumer retains its existing lease, retry, ACK-after-destination-commit and replay behavior. An interrupted delivery is recovered by the outbox lease lifecycle.
 - Child stdout is parsed only for an allowlisted JSON result. Raw stderr, SQL errors, provider responses, URLs and child process output are not forwarded to supervisor logs.
 - Health and producer state are local PostgreSQL/stdout records. External alert delivery, off-host backups and measured RPO/RTO remain separate operator gates.
