@@ -155,7 +155,7 @@ started collector. New destination migration 021 stores the X cursor and a
 shared UTC-day RPC reservation ledger. Producers remain default-off.
 
 This changes the implementation status of the local foreground producer
-runtime, but it does not close the live-operation gates above. Migration 020,
+runtime, but it does not close the live-operation gates above. Migration 021,
 backup/restore verification, explicit source opt-ins, an operator-defined
 daily RPC budget and local process-manager activation are still required.
 Live X/TG accounts, Solana RPC, production source/target databases, actual
