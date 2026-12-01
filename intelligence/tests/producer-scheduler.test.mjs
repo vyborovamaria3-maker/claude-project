@@ -237,7 +237,7 @@ test("producer child runs without a shell and returns only its JSON result", asy
       spawnOptions = options;
       queueMicrotask(() => {
         child.stdout.emit("data", Buffer.from(
-          "warning: skipped row\\n{\\"mode\\":\\"execute\\",\\"nextCursor\\":\\"123\\"}\\n",
+          "warning: skipped row\n{\"mode\":\"execute\",\"nextCursor\":\"123\"}\n",
         ));
         child.emit("close", 0, null);
       });
@@ -276,7 +276,7 @@ test("Telegram producer child receives only its own gates and no-migration argum
       spawnEnv = options.env;
       queueMicrotask(() => {
         child.stdout.emit("data", Buffer.from(
-          "{\\"checked\\":1,\\"verified\\":1,\\"rejected\\":0,\\"deferred\\":0}\\n",
+          "{\"checked\":1,\"verified\":1,\"rejected\":0,\"deferred\":0}\n",
         ));
         child.emit("close", 0, null);
       });
