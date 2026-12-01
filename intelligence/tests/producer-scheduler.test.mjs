@@ -249,7 +249,7 @@ test("producer child runs without a shell and returns only its JSON result", asy
   assert.equal(spawnOptions.cwd, job.cwd);
   assert.equal(spawnOptions.env.DATABASE_URL, job.sourceDatabaseUrl);
   assert.equal(spawnOptions.env.ALCHEMY_SOLANA_RPC_URL, job.rpcUrl);
-  assert.equal(spawnOptions.env.CONFIG_FILE.endsWith("config/intelligence-scheduled.json"), true);
+  assert.equal(spawnOptions.env.CONFIG_FILE.endsWith("intelligence-scheduled.json"), true);
   assert.equal(spawnOptions.env.X_INTELLIGENCE_OUTBOX_ENABLED, "true");
   assert.equal(spawnOptions.env.X_INTELLIGENCE_TOKEN_LINKS_ENABLED, "true");
   assert.equal(spawnOptions.env.TG_SOURCE_DATABASE_URL, undefined);
