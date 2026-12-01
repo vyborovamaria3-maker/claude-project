@@ -87,18 +87,7 @@ foreach ($name in $requiredTrue) {
     }
 }
 $dailyBudget = Get-PersistedSetting "INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET"
-if ($dailyBudget -notmatch '^[1-9][0-9]{0,5}
-$currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$action = New-ScheduledTaskAction -Execute $nodeCommand.Source -Argument ('"' + $supervisorPath + '" --sources x,tg,blockchain') -WorkingDirectory $intelligenceRoot
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $currentUser
-$principal = New-ScheduledTaskPrincipal -UserId $currentUser -LogonType Interactive -RunLevel Limited
-$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-
-Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "Opt-in local X/TG/Blockchain Intelligence outbox delivery and bounded mint verification." -Force | Out-Null
-
-Write-Output "Scheduled task registered for the current user. It starts at the next logon."
-Write-Output "No database migration, provider request, or production deployment was performed by this installer."
- -or [int]$dailyBudget -gt 100000) {
+if ($dailyBudget -notmatch '^[1-9][0-9]{0,5}$' -or [int]$dailyBudget -gt 100000) {
     throw "INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET must be an integer from 1 to 100000."
 }
 
