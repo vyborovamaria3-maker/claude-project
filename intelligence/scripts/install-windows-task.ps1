@@ -43,8 +43,8 @@ foreach ($requiredPath in $requiredPaths) {
 }
 $repositoryRoot = (Resolve-Path (Join-Path $intelligenceRoot "..")).Path
 function Test-PackageDependency([string]$PackageRoot, [string]$Dependency) {
-    $localPath = Join-Path $PackageRoot ("node_modules\\" + $Dependency)
-    $rootPath = Join-Path $repositoryRoot ("node_modules\\" + $Dependency)
+    $localPath = Join-Path (Join-Path $PackageRoot "node_modules") $Dependency
+    $rootPath = Join-Path (Join-Path $repositoryRoot "node_modules") $Dependency
     return (Test-Path -LiteralPath $localPath) -or (Test-Path -LiteralPath $rootPath)
 }
 $dependencyChecks = @(
