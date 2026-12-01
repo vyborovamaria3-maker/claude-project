@@ -42,13 +42,22 @@ foreach ($requiredPath in $requiredPaths) {
     }
 }
 $repositoryRoot = (Resolve-Path (Join-Path $intelligenceRoot "..")).Path
-$tsxLocations = @(
-    (Join-Path $repositoryRoot "node_modules\tsx"),
-    (Join-Path $repositoryRoot "x-collector\node_modules\tsx"),
-    (Join-Path $repositoryRoot "tg-collector\node_modules\tsx")
+function Test-PackageDependency([string]$PackageRoot, [string]$Dependency) {
+    $localPath = Join-Path $PackageRoot ("node_modules\\" + $Dependency)
+    $rootPath = Join-Path $repositoryRoot ("node_modules\\" + $Dependency)
+    return (Test-Path -LiteralPath $localPath) -or (Test-Path -LiteralPath $rootPath)
+}
+$dependencyChecks = @(
+    @{ Root = $intelligenceRoot; Names = @("pg", "better-sqlite3", "@claude-project\contracts", "@claude-project\event-outbox") },
+    @{ Root = (Join-Path $repositoryRoot "x-collector"); Names = @("tsx", "pg", "dotenv") },
+    @{ Root = (Join-Path $repositoryRoot "tg-collector"); Names = @("tsx", "pg", "dotenv") }
 )
-if (-not ($tsxLocations | Where-Object { Test-Path -LiteralPath $_ })) {
-    throw "The tsx runtime dependency was not found in repository or package node_modules."
+foreach ($check in $dependencyChecks) {
+    foreach ($dependency in $check.Names) {
+        if (-not (Test-PackageDependency $check.Root $dependency)) {
+            throw ("Required runtime dependency is missing: " + $dependency + " under " + $check.Root)
+        }
+    }
 }
 
 $requiredVariables = @(
