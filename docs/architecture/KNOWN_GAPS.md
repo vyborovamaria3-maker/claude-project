@@ -151,7 +151,7 @@ Feature branch feat/intelligence-producer-autonomy-20261202 adds an opt-in
 producer scheduler to the existing foreground Intelligence supervisor. It
 runs the bounded X mint verifier and Telegram resolver; Blockchain remains
 continuous delivery of existing SQLite outbox events, not an automatically
-started collector. New destination migration 020 stores the X cursor and a
+started collector. New destination migration 021 stores the X cursor and a
 shared UTC-day RPC reservation ledger. Producers remain default-off.
 
 This changes the implementation status of the local foreground producer
