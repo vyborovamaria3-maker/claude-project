@@ -171,6 +171,17 @@ export async function checkDestination(pool,options={}){
   if(options.requireProducerSchedulerState===true && (!row.producer_state||!row.producer_rpc_budget)){
     throw new Error("destination Intelligence migration 020 required before scheduled producers");
   }
+  if(options.requireProducerSchedulerState===true){
+    await pool.query(
+      "SELECT producer_name,cursor,last_started_at,last_completed_at,last_status,"+
+      "consecutive_failures,last_error_code,last_result,updated_at "+
+      "FROM intelligence_producer_state LIMIT 0",
+    );
+    await pool.query(
+      "SELECT usage_day,committed_requests,reserved_requests,updated_at "+
+      "FROM intelligence_producer_rpc_budget LIMIT 0",
+    );
+  }
   // A legacy inbox identity with no payload fingerprint is not a safe
   // idempotent duplicate. Consumers must not claim source events until every
   // legacy row has been verified against its source outbox. The bounded
