@@ -165,7 +165,7 @@ function producerChildEnvironment(job) {
     // Prevent dotenv/config from loading package-local .env files into a child
     // process. All required values are passed explicitly below.
     DOTENV_CONFIG_QUIET: "true",
-    DOTENV_CONFIG_PATH: resolve(job.cwd, ".intelligence-scheduled-empty.env"),
+    DOTENV_CONFIG_PATH: resolve(job.cwd, "intelligence-scheduled-empty.env"),
   });
   if (job.source === "x") Object.assign(childEnv, {
     PG_POOL_MAX: "2",
