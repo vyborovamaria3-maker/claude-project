@@ -79,7 +79,7 @@ collection, trades or publishers. The existing `run.mjs --status` and
 `run.mjs --once` modes remain available.
 
 **Prerequisites:** verified independent source outbox schemas; destination
-Intelligence PostgreSQL migrations 001, 002, 004 and 017 (plus 005 when
+Intelligence PostgreSQL migrations 001, 002, 004, 017 and 019 (plus 005 when
 Blockchain swap revisions are selected; add migration 020 when scheduled
 producers are enabled); WAL-safe backup/restore drill,
 dedicated least-privilege DB identities, and a reviewed local configuration.
@@ -126,9 +126,10 @@ Runtime safeguards:
   finish before closing connection pools.
 - Optional X/TG producer jobs use a PostgreSQL advisory lock, a persisted X
   cursor, bounded child-process timeouts and exponential retry backoff.
-- A shared UTC-day RPC budget is reserved before each producer starts. A failed
-  or interrupted child consumes its full reservation conservatively; successful
-  runs release unused capacity using the child's validated counters.
+- A shared UTC-day RPC budget for these scheduled X/TG children is reserved
+  before each producer starts. It does not cap manual scripts or other Alchemy
+  callers. A failed or interrupted child consumes its full reservation
+  conservatively; successful runs release unused capacity using validated counters.
 - Bounded JSON lines include counters and error **codes**, never event payloads,
   passwords or original exception strings.
 - Operator can inspect per-source backlog, oldest-pending age, last progress,
