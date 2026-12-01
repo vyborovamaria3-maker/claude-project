@@ -59,6 +59,16 @@ export function sourceConnection(source,write) {
   };
 }
 
+export async function checkXMintVerifierSchema(pool){
+  // Read-only shape probes: fail before starting a recurring RPC producer.
+  await pool.query(
+    "SELECT tweet_id,author_id,text,posted_at FROM twitter_tweets LIMIT 0",
+  );
+  await pool.query(
+    "SELECT source_system,event_kind,event_key,schema_version,payload,created_at FROM outbox_events LIMIT 0",
+  );
+}
+
 export async function checkPgOutbox(pool){
   const {rows}=await pool.query("SELECT to_regclass('outbox_events') IS NOT NULL AS present");
   if(!rows[0]?.present)throw new Error("source outbox schema is not installed");
