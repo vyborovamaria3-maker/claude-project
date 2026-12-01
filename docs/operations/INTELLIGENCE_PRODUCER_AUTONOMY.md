@@ -14,7 +14,7 @@ The child processes use the existing source databases and the existing Alchemy e
 
 ## Required destination migration
 
-Review and apply intelligence/migrations/021_producer_scheduler_state.sql to the intended Intelligence PostgreSQL database only after its backup and restore have been verified. The supervisor checks for this table before starting scheduled producers. It never applies migrations.
+Review and apply intelligence/migrations/022_producer_scheduler_state.sql to the intended Intelligence PostgreSQL database only after its backup and restore have been verified. The supervisor checks for this table before starting scheduled producers. It never applies migrations.
 
 The state table stores only the X cursor, producer status, timestamps, bounded counters and allowlisted error codes. The companion RPC budget table stores UTC-day request reservations and committed counts. Neither table contains credentials, source text, message content or provider responses.
 
@@ -67,7 +67,7 @@ The example above is a foreground launch. The producer scheduler is still disabl
 
 ## Windows Task Scheduler
 
-After persisting the required environment variables in the current user's Windows environment and applying migration 021, run from PowerShell:
+After persisting the required environment variables in the current user's Windows environment and applying migration 022, run from PowerShell:
 
     .\scripts\install-windows-task.ps1
 
