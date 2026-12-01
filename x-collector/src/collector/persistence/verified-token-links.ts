@@ -50,7 +50,8 @@ export function buildVerifiedXTweetTokenLinkOutboxEvent(input:{
     {kind:"author",canonicalId:`x:${input.authorId}`,firstSeenAt:observedAt,lastSeenAt:observedAt},
     {kind:"token",canonicalId:`solana:${input.mint}`,firstSeenAt:observedAt,lastSeenAt:observedAt},
   ];
-  const eventKey=`x:tokenlink:${evidenceRef.sourceId}:${input.mint}:${sourceRevisionSha256}:${input.mintVerification.checkedAt.getTime()}`;
+  const verificationMinute=Math.floor(input.mintVerification.checkedAt.getTime()/60_000);
+  const eventKey=`x:tokenlink:${evidenceRef.sourceId}:${input.mint}:${sourceRevisionSha256}:minute:${verificationMinute}`;
   return {
     sourceSystem:"x",eventKind:"token_link_verified",
     eventKey,schemaVersion:"token-link-v1",
