@@ -182,7 +182,7 @@ function producerChildEnvironment(job) {
   return childEnv;
 }
 
-export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn) {
+export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn, options = {}) {
   if (signal?.aborted) return Promise.reject(new Error("producer_aborted"));
   const childEnv = producerChildEnvironment(job);
   const args = ["--import", "tsx", job.script, ...job.args(cursor)];
