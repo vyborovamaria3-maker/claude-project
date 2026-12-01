@@ -181,7 +181,8 @@ export function buildVerifiedTgTokenLinkOutboxEvent(input:{
     {kind:"source",canonicalId:`tg:source:${peer}`,firstSeenAt:observedAt,lastSeenAt:observedAt},
     {kind:"token",canonicalId:tokenId,firstSeenAt:observedAt,lastSeenAt:observedAt},
   ];
-  const eventKey=`tg:tokenlink:${evidenceRef.sourceId}:${input.mint}:${input.sourceRevisionSha256}:${input.observedAt.getTime()}`;
+  const verificationMinute=Math.floor(input.observedAt.getTime()/60_000);
+  const eventKey=`tg:tokenlink:${evidenceRef.sourceId}:${input.mint}:${input.sourceRevisionSha256}:minute:${verificationMinute}`;
   return {
     sourceSystem:"tg",eventKind:"token_link_verified",eventKey,
     schemaVersion:"token-link-v1",
