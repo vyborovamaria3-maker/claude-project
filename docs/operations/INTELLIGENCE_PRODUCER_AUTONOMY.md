@@ -56,7 +56,7 @@ The Telegram scheduled child receives TG_TOKEN_RESOLVER_ENABLED=true from the su
 
 ## Local launch
 
-From the repository root, install the existing package dependencies and build Intelligence using the repository's normal setup. Then from intelligence:
+From the repository root, install full dependencies in `intelligence/`, `x-collector/` and `tg-collector/`, then build Intelligence using the repository's normal setup. Keep the X/TG development dependencies installed: their scheduled TypeScript entrypoints require `tsx`. Then from intelligence:
 
     npm run build
     $env:INTELLIGENCE_ETL_ENABLED='true'
