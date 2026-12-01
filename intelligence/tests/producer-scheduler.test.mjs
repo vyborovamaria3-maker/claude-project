@@ -1,8 +1,9 @@
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   parseProducerPlan, parseLastJsonObject, executeProducerCycle,
-  runProducerScheduler,
+  runProducerScheduler, runProducerCommand,
 } from "../scripts/producer-scheduler.mjs";
 
 const baseEnv = {
@@ -200,6 +201,87 @@ test("daily RPC budget pauses a producer before it can spawn a child", async () 
   assert.equal(queries[2].values[0], 20);
   assert.equal(queries[3].values[2], "paused_budget");
   assert.equal(queries[3].values[4], "daily_rpc_budget_exhausted");
+});
+
+
+function fakeChild() {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.killed = false;
+  child.kill = signal => {
+    child.killed = true;
+    queueMicrotask(() => child.emit("close", null, signal));
+    return true;
+  };
+  return child;
+}
+
+test("producer child runs without a shell and returns only its JSON result", async () => {
+  const child = fakeChild();
+  const controller = new AbortController();
+  const job = {
+    source: "x", cwd: "/repo/x-collector",
+    script: "scripts/verify-x-token-links.ts",
+    sourceDatabaseUrl: "postgresql://source.invalid/db",
+    rpcUrl: "https://solana.example/rpc", timeoutMs: 1000,
+    args: cursor => ["--execute", "--cursor=" + cursor],
+  };
+  let spawnOptions;
+  const resultPromise = runProducerCommand(job, "123", controller.signal,
+    (command, args, options) => {
+      assert.equal(command, process.execPath);
+      assert.deepEqual(args, [
+        "--import", "tsx", "scripts/verify-x-token-links.ts",
+        "--execute", "--cursor=123",
+      ]);
+      spawnOptions = options;
+      queueMicrotask(() => {
+        child.stdout.emit("data", Buffer.from(
+          "warning: skipped row\\n{\\"mode\\":\\"execute\\",\\"nextCursor\\":\\"123\\"}\\n",
+        ));
+        child.emit("close", 0, null);
+      });
+      return child;
+    });
+  const result = await resultPromise;
+  assert.equal(result.mode, "execute");
+  assert.equal(result.nextCursor, "123");
+  assert.equal(spawnOptions.cwd, job.cwd);
+  assert.equal(spawnOptions.env.DATABASE_URL, job.sourceDatabaseUrl);
+  assert.equal(spawnOptions.env.ALCHEMY_SOLANA_RPC_URL, job.rpcUrl);
+  assert.equal(spawnOptions.shell, undefined);
+});
+
+test("producer child timeout terminates the child and exposes only a stable error code", async () => {
+  const child = fakeChild();
+  const job = {
+    source: "tg", cwd: "/repo/tg-collector",
+    script: "src/analytics/resolve-token-candidates.ts",
+    sourceDatabaseUrl: "postgresql://source.invalid/db",
+    rpcUrl: "https://solana.example/rpc", timeoutMs: 5,
+    args: () => ["--scheduled", "--no-migrate"],
+  };
+  await assert.rejects(
+    runProducerCommand(job, "0", new AbortController().signal, () => child),
+    /producer_timeout/,
+  );
+  assert.equal(child.killed, true);
+});
+
+test("producer child abort is propagated without exposing child output", async () => {
+  const child = fakeChild();
+  const controller = new AbortController();
+  const job = {
+    source: "x", cwd: "/repo/x-collector",
+    script: "scripts/verify-x-token-links.ts",
+    sourceDatabaseUrl: "postgresql://source.invalid/db",
+    rpcUrl: "https://solana.example/rpc", timeoutMs: 1000,
+    args: () => ["--execute"],
+  };
+  const pending = runProducerCommand(job, "0", controller.signal, () => child);
+  controller.abort();
+  await assert.rejects(pending, /producer_aborted/);
+  assert.equal(child.killed, true);
 });
 
 test("producer scheduler acquires and releases a process-wide PostgreSQL advisory lock", async () => {
