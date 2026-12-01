@@ -144,3 +144,22 @@ See [TG contracts](DATA_CONTRACTS.md). No production read, migration, mutation, 
 - **ADMIN ACTION REQUIRED:** branch-protection endpoint returned 403 to the connected integration. Last readable 2026-11-03 snapshot reported `protected:false`; the live state must be confirmed/configured by a repository administrator. Issue #170 remains OPEN.
 - **LIVE NOT RUN:** no production database, migration, role cutover, credential rotation, X/TG account/session, Solana RPC, production host or deployment was accessed. Issues #172–#175 remain OPEN with current progress comments.
 - The historical baseline tables above are retained for traceability. Do not overwrite a NOT RUN/live gate with a CI-only result.
+
+## 2026-12-02 Stage 1 autonomy proposal — branch-only
+
+Feature branch feat/intelligence-producer-autonomy-20261202 adds an opt-in
+producer scheduler to the existing foreground Intelligence supervisor. It
+runs the bounded X mint verifier and Telegram resolver; Blockchain remains
+continuous delivery of existing SQLite outbox events, not an automatically
+started collector. New destination migration 020 stores the X cursor and a
+shared UTC-day RPC reservation ledger. Producers remain default-off.
+
+This changes the implementation status of the local foreground producer
+runtime, but it does not close the live-operation gates above. Migration 020,
+backup/restore verification, explicit source opt-ins, an operator-defined
+daily RPC budget and local process-manager activation are still required.
+Live X/TG accounts, Solana RPC, production source/target databases, actual
+coverage, Windows task startup, external alert delivery and production
+recovery remain NOT VERIFIED. Token-level user-facing UI integration remains
+a separate stage. See
+[INTELLIGENCE_PRODUCER_AUTONOMY](../operations/INTELLIGENCE_PRODUCER_AUTONOMY.md).
