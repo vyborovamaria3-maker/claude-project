@@ -53,8 +53,11 @@ test("producer plan rejects partial opt-in, missing source and unsafe RPC settin
     ...baseEnv, X_MINT_VERIFY_MAX_RPC: "2",
   }), /invalid_x_mint_verify_max_rpc/);
   assert.throws(() => parseProducerPlan({
-    ...baseEnv, TG_TOKEN_RESOLVER_LIMIT: "1001",
+    ...baseEnv, TG_TOKEN_RESOLVER_LIMIT: "101",
   }), /invalid_tg_token_resolver_limit/);
+  assert.throws(() => parseProducerPlan({
+    ...baseEnv, X_MINT_VERIFY_MAX_RPC: "31",
+  }), /invalid_x_mint_verify_max_rpc/);
   const noBudget = { ...baseEnv }; delete noBudget.INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET;
   assert.throws(() => parseProducerPlan(noBudget), /invalid_intelligence_producer_daily_rpc_budget/);
 });
