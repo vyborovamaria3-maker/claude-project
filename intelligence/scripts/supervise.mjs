@@ -103,7 +103,7 @@ function usage(){
     "  X_SOURCE_DATABASE_URL, TG_SOURCE_DATABASE_URL, SOLANA_TRADE_DB_PATH",
     "  INTELLIGENCE_DATABASE_URL: separate target PostgreSQL with migrations 001+002+004+017+019 for V1/V2 delivery.",
     "  Optional INTELLIGENCE_INVALIDATION_WORKER_ENABLED=true requires migrations 010+013+018.",
-    "  Optional INTELLIGENCE_PRODUCERS_ENABLED=true plus per-source producer opt-ins requires migration 020.",
+    "  Optional INTELLIGENCE_PRODUCERS_ENABLED=true plus per-source opt-ins and INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET requires migration 020.",
     "  X/TG producers use existing source DBs and bounded Alchemy RPC; they do not start platform sessions.",
     "  Requires existing source outbox schemas; does NOT apply migrations.",
     "  Preserve separate producer opt-ins; never point this at live DBs before backup/restore.",
