@@ -169,6 +169,7 @@ function producerChildEnvironment(job) {
   });
   if (job.source === "x") Object.assign(childEnv, {
     PG_POOL_MAX: "2",
+    CONFIG_FILE: resolve(job.cwd, "config/intelligence-scheduled.json"),
     X_INTELLIGENCE_OUTBOX_ENABLED: "true",
     X_INTELLIGENCE_TOKEN_LINKS_ENABLED: "true",
     X_INTELLIGENCE_MINT_VERIFY_ENABLED: "true",
