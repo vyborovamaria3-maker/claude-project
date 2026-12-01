@@ -166,3 +166,18 @@ checkDestination now fails closed when the inbox fingerprint column is absent. N
 During a staged rollout where migration 010 is present but migration 018 has not yet added revision coalescing, source delivery writes invalidations using migration 010's event-key uniqueness and audit log. It must not ACK a revision while silently skipping the queue. After migration 018 is applied, delivery uses the evidence-level coalescing key; the legacy path may temporarily retain multiple rows for separate revisions. If migration 018 has only partially added its columns, delivery still uses event-key uniqueness and populates any newly-added `coalesce_key` with the event key, preserving the ability to finish building the coalescing index without creating duplicate coalescing keys.
 
 The foreground Intelligence supervisor remains opt-in. Its existence does not prove a persistent production service, live source access or automatic restart after host reboot.
+
+## 2026-12-02 producer autonomy implementation proposal
+
+The branch feat/intelligence-producer-autonomy-20261202 adds an optional
+foreground producer scheduler. X and TG use bounded existing mint-verification
+entrypoints; Blockchain remains an outbox-delivery source, not a new collector.
+The scheduler uses an X cursor in Intelligence PostgreSQL, a shared daily RPC
+reservation ledger, a PostgreSQL advisory lock, child timeouts and sanitized
+result reporting. It requires additive migration 020 and remains default-off.
+
+This is source-code implementation only. CI and live provider execution must
+be recorded separately. No production source, destination, credentials, RPC,
+migration or Windows task has been accessed or activated. Full historical
+coverage and production operation remain NOT VERIFIED. See the operator
+procedure at [INTELLIGENCE_PRODUCER_AUTONOMY](../operations/INTELLIGENCE_PRODUCER_AUTONOMY.md).
