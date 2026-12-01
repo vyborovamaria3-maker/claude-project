@@ -152,15 +152,33 @@ test("producer scheduler acquires and releases a process-wide PostgreSQL advisor
   const lockClient = {
     async query(sql, values = []) {
       calls.push({ sql, values });
-      return { rows: [{ acquired: true }] };
+      return { rows: sql.includes("pg_try_advisory_lock") ? [{ acquired: true }] : [] };
     },
     release() { released = true; },
   };
-  const pool = { async connect() { return lockClient; } };
+  const pool = {
+    async connect() { return lockClient; },
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.startsWith("SELECT cursor")) {
+        return { rows: [{ cursor: "0", consecutive_failures: 0 }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const controller = new AbortController();
   const result = await runProducerScheduler({
-    pool, signal: new AbortController().signal, jobs: [],
+    pool,
+    signal: controller.signal,
+    jobs: [{
+      name: "tg-token-resolver", cursorBased: false,
+      intervalMs: 1000, retryBaseMs: 1000, retryMaxMs: 2000,
+    }],
+    execute: async () => ({ checked: 1, verified: 1, rejected: 0, deferred: 0 }),
+    onReport: () => controller.abort(),
   });
-  assert.deepEqual(result, { jobs: 0, stopped: true });
-  assert.equal(calls.length, 0);
-  assert.equal(released, false);
+  assert.deepEqual(result, { jobs: 1, stopped: true });
+  assert.equal(calls.some(call => call.sql.includes("pg_try_advisory_lock")), true);
+  assert.equal(calls.some(call => call.sql.includes("pg_advisory_unlock")), true);
+  assert.equal(released, true);
 });
