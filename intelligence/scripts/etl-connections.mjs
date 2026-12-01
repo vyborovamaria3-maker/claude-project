@@ -59,6 +59,16 @@ export function sourceConnection(source,write) {
   };
 }
 
+export async function checkXMintVerifierSchema(pool){
+  // Read-only shape probes: fail before starting a recurring RPC producer.
+  await pool.query(
+    "SELECT tweet_id,author_id,text,posted_at FROM twitter_tweets LIMIT 0",
+  );
+  await pool.query(
+    "SELECT source_system,event_kind,event_key,schema_version,payload,created_at FROM outbox_events LIMIT 0",
+  );
+}
+
 export async function checkPgOutbox(pool){
   const {rows}=await pool.query("SELECT to_regclass('outbox_events') IS NOT NULL AS present");
   if(!rows[0]?.present)throw new Error("source outbox schema is not installed");
@@ -122,6 +132,8 @@ export async function checkDestination(pool,options={}){
     to_regclass('timeline_events') IS NOT NULL AS timeline,
     to_regclass('token_link_observations') IS NOT NULL AS token_links,
     to_regclass('blockchain_swap_evidence_revisions') IS NOT NULL AS blockchain_revisions,
+    to_regclass('intelligence_producer_state') IS NOT NULL AS producer_state,
+    to_regclass('intelligence_producer_rpc_budget') IS NOT NULL AS producer_rpc_budget,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
       AND attname='payload_sha256' AND NOT attisdropped) AS inbox_fingerprint,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
@@ -156,6 +168,20 @@ export async function checkDestination(pool,options={}){
   if(options.requireBlockchainRevisions===true && !row.blockchain_revisions){
     throw new Error("destination Intelligence migration 005 required before Blockchain claim");
   }
+  if(options.requireProducerSchedulerState===true && (!row.producer_state||!row.producer_rpc_budget)){
+    throw new Error("destination Intelligence migration 022 required before scheduled producers");
+  }
+  if(options.requireProducerSchedulerState===true){
+    await pool.query(
+      "SELECT producer_name,cursor,last_started_at,last_completed_at,last_status,"+
+      "consecutive_failures,last_error_code,last_result,updated_at "+
+      "FROM intelligence_producer_state LIMIT 0",
+    );
+    await pool.query(
+      "SELECT usage_day,committed_requests,reserved_requests,updated_at "+
+      "FROM intelligence_producer_rpc_budget LIMIT 0",
+    );
+  }
   // A legacy inbox identity with no payload fingerprint is not a safe
   // idempotent duplicate. Consumers must not claim source events until every
   // legacy row has been verified against its source outbox. The bounded
@@ -174,7 +200,7 @@ export async function checkDestination(pool,options={}){
 export function destinationConnection(env=process.env){
   return new pg.Pool({
     connectionString:requiredEnv("INTELLIGENCE_DATABASE_URL",env),
-    max:3,connectionTimeoutMillis:5000,
+    max:5,connectionTimeoutMillis:5000,
     query_timeout:30_000,statement_timeout:30_000,
   });
 }

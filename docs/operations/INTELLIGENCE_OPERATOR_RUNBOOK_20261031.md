@@ -260,3 +260,34 @@ Do not close issues [#172](https://github.com/vyborovamaria3-maker/claude-projec
 or [#174](https://github.com/vyborovamaria3-maker/claude-project/issues/174)
 based on CI alone. Issue [#170](https://github.com/vyborovamaria3-maker/claude-project/issues/170)
 still requires repository-admin branch protection and required-check configuration.
+
+## Addendum — 2026-12-02 Stage 1 producer autonomy (branch-only)
+
+The feature branch feat/intelligence-producer-autonomy-20261202 adds an opt-in
+local producer scheduler to the existing foreground supervisor. It can invoke
+the existing bounded X mint verifier and Telegram token resolver, while the
+existing source loops continue delivering X/TG/Blockchain outbox events.
+
+This does not start X browser sessions, Telegram MTProto, platform collectors,
+wallet collection, purchases, trades or publishers. Blockchain scope remains
+continuous delivery of already-emitted SQLite outbox events only.
+
+Scheduled producers require the additive Intelligence migration
+022_producer_scheduler_state.sql, the independent source and destination
+backups/restore checks, explicit source opt-ins, an HTTPS Alchemy endpoint and
+a mandatory shared INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET. The budget is
+reserved before child execution and failed/interrupted runs consume the full
+reservation conservatively. Telegram's scheduled path verifies its existing
+migration checksums and never applies migrations.
+
+An optional current-user Windows Task Scheduler installer is included. It is
+not run by this change and registers nothing until an operator explicitly
+invokes it. The installer uses a logon trigger, restart-on-failure and no
+stored password or connection string. It runs only while that user is logged
+in.
+
+The feature remains proposal-level until exact-head CI and code review pass.
+No migration was applied, no scheduled task was registered, no live database
+or provider was accessed, and no production activation is claimed. Live
+verification remains NOT RUN. See
+[INTELLIGENCE_PRODUCER_AUTONOMY.md](INTELLIGENCE_PRODUCER_AUTONOMY.md).

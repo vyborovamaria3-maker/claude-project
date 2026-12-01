@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { createHash } from "node:crypto";
 import { emitVerifiedTgTokenLinkOutbox, telegramVerifiedTokenLinksEnabled } from "../persistence/outbox.js";
-import { pool, migrate } from "../db.js";
+import { pool, migrate, assertMigrationsCurrent } from "../db.js";
 import { ANALYSIS_VERSION } from "./extract.js";
 import { detectPropagationPatterns, refreshChannelScores, refreshTokenChannelMetrics, SOLANA_CHAIN_ID } from "./token-intelligence.js";
 import { syncTokenNarratives } from "./narratives.js";
@@ -37,7 +37,20 @@ async function recomputeFirstMention(tx: import("pg").PoolClient, mint: string):
 }
 
 async function main(): Promise<void> {
-  await migrate();
+  const scheduled = process.argv.includes("--scheduled");
+  const noMigrate = process.argv.includes("--no-migrate");
+  if (scheduled) {
+    if (!noMigrate || process.env.TG_TOKEN_RESOLVER_ENABLED !== "true" ||
+        process.env.TG_INTELLIGENCE_OUTBOX_ENABLED !== "true" ||
+        process.env.TG_INTELLIGENCE_TOKEN_LINKS_ENABLED !== "true") {
+      throw new Error("scheduled_tg_resolver_explicit_opt_in_required");
+    }
+    await assertMigrationsCurrent();
+  } else if (noMigrate) {
+    await assertMigrationsCurrent();
+  } else {
+    await migrate();
+  }
   const rpcUrl = process.env.ALCHEMY_SOLANA_RPC_URL?.trim();
   if (!rpcUrl || !/^https:\/\//i.test(rpcUrl)) {
     throw new Error("Set ALCHEMY_SOLANA_RPC_URL to the Alchemy Solana HTTPS RPC endpoint. Never commit this URL or its API key.");
