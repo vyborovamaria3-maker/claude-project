@@ -132,14 +132,14 @@ test("failed producer leaves the durable cursor unchanged and records a redacted
   const result = await executeProducerCycle({
     pool, job: { name: "x-mint-verifier", cursorBased: true, rpcReservation: 20, dailyRpcBudget: 1000 },
     signal: new AbortController().signal,
-    execute: async () => { throw new Error("postgres://secret:password@example.invalid"); },
+    execute: async () => { throw new Error("private connection detail: redacted-marker"); },
   });
   assert.equal(result.status, "failed");
   assert.equal(result.cursor, "500");
   assert.equal(result.consecutiveFailures, 2);
   assert.equal(queries[4].values[1], "500");
   assert.equal(queries[4].values[4], "producer_execution_failed");
-  assert.equal(JSON.stringify(queries).includes("password"), false);
+  assert.equal(JSON.stringify(queries).includes("redacted-marker"), false);
 });
 
 test("TG partial result is recorded without inventing a cursor", async () => {
