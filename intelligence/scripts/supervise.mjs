@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { runDeliveryBatch, processInvalidationBatch } from "../dist/index.js";
 import {
-  sourceConnection, checkPgOutbox, checkDestination, destinationConnection,
+  sourceConnection, checkPgOutbox, checkXMintVerifierSchema, checkDestination, destinationConnection,
 } from "./etl-connections.mjs";
 import { runSourceLoop } from "./supervisor-core.mjs";
 import { createAiRuntime } from "./ai-runtime.mjs";
@@ -135,6 +135,9 @@ async function main(){
       const connection=sourceConnection(name,true);
       resources.push(connection);
       if(connection.kind==="pg")await checkPgOutbox(connection.connection);
+      if(name==="x" && producerJobs.some(job=>job.name==="x-mint-verifier")){
+        await checkXMintVerifierSchema(connection.connection);
+      }
       sources.push({name,connection,workerId:randomUUID()});
     }
     destination=destinationConnection();
