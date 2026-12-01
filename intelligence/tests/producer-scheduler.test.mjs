@@ -27,7 +27,9 @@ test("producer plan is opt-in, source-scoped and bounded", () => {
   assert.equal(jobs[0].limit, 20);
   assert.equal(jobs[0].maxRpc, 20);
   assert.equal(jobs[1].limit, 100);
+  assert.equal(jobs[0].dailyRpcBudget, 1000);
   assert.equal(jobs.every(job => job.timeoutMs > 0 && job.intervalMs > 0), true);
+  assert.throws(() => parseProducerPlan({ ...baseEnv, INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET: "119" }), /daily_rpc_budget_below_one_batch/);
 });
 
 test("producer plan rejects partial opt-in, missing source and unsafe RPC settings", () => {
@@ -45,7 +47,7 @@ test("producer plan rejects partial opt-in, missing source and unsafe RPC settin
   }), /source_opt_in_required/);
   assert.throws(() => parseProducerPlan({
     ...baseEnv, ALCHEMY_SOLANA_RPC_URL: "http://solana.example",
-  }), /alchemy_rpc_configuration_required/);
+  }), /invalid_alchemy_rpc_configuration/);
   assert.throws(() => parseProducerPlan({
     ...baseEnv, X_MINT_VERIFY_MAX_RPC: "2",
   }), /invalid_x_mint_verify_max_rpc/);
