@@ -16,7 +16,7 @@ The child processes use the existing source databases and the existing Alchemy e
 
 Review and apply intelligence/migrations/020_producer_scheduler_state.sql to the intended Intelligence PostgreSQL database only after its backup and restore have been verified. The supervisor checks for this table before starting scheduled producers. It never applies migrations.
 
-The table stores only the X cursor, producer status, timestamps, bounded counters and allowlisted error codes. It contains no credentials, source text, message content or provider responses.
+The state table stores only the X cursor, producer status, timestamps, bounded counters and allowlisted error codes. The companion RPC budget table stores UTC-day request reservations and committed counts. Neither table contains credentials, source text, message content or provider responses.
 
 ## Explicit opt-ins
 
@@ -30,6 +30,7 @@ Common supervisor and destination:
 - X_SOURCE_DATABASE_URL=<existing X PostgreSQL>
 - TG_SOURCE_DATABASE_URL=<existing Telegram PostgreSQL>
 - ALCHEMY_SOLANA_RPC_URL=<HTTPS Alchemy Solana RPC>
+- INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET=<explicit shared UTC-day RPC request cap>
 
 Enable both scheduled producers:
 - INTELLIGENCE_PRODUCERS_ENABLED=true
@@ -45,7 +46,7 @@ Telegram source gates:
 - TG_INTELLIGENCE_OUTBOX_ENABLED=true
 - TG_INTELLIGENCE_TOKEN_LINKS_ENABLED=true
 
-The X verifier has a default batch of 20 tweets and at most 20 unique RPC requests per run. Its RPC budget cannot be configured below 3 because one tweet can contain up to three candidate mints. The Telegram resolver defaults to 100 candidates per run. Both run every 15 minutes by default, with bounded timeouts and exponential retry backoff. Optional limits and intervals are validated in producer-scheduler.mjs.
+The X verifier has a default batch of 20 tweets and at most 20 unique RPC requests per run. Its per-run RPC reservation cannot be configured below 3 because one tweet can contain up to three candidate mints. The Telegram resolver defaults to 100 candidates per run. Both run every 15 minutes by default, with bounded timeouts and exponential retry backoff. The daily budget is mandatory and must cover at least one full reserved batch for every enabled producer (120 requests with the default X/TG settings). A reservation is made before a child starts; a successful run is charged its reported request count, while a failed or interrupted run consumes the full reservation to avoid exceeding the cap after an uncertain outcome. Optional limits and intervals are validated in producer-scheduler.mjs.
 
 The Telegram scheduled child receives TG_TOKEN_RESOLVER_ENABLED=true from the supervisor and is invoked with --scheduled --no-migrate. Direct manual use of the existing resolver command is unchanged.
 
@@ -75,6 +76,7 @@ The task runs only while that user is logged in. For a server deployment, use a 
 ## Recovery and failure behavior
 
 - PostgreSQL advisory lock prevents two producer schedulers from spending RPC budget concurrently. A process crash releases the lock when its database connection closes.
+- A daily budget reservation is charged conservatively on child failure or interruption. If the destination is unavailable, the scheduler fails closed rather than launching an unbudgeted RPC child.
 - X cursor is committed to Intelligence PostgreSQL only after the child returns a valid bounded result. A failed or interrupted run leaves the previous cursor intact.
 - X and TG source outboxes remain the transactional source of truth. Event identities retain the exact verification observation clock. If a process crashes after a source outbox commit but before the destination cursor is saved, the last bounded X batch may be re-verified and produce a second historical observation. This is intentional at-least-once behavior; it avoids collapsing distinct evidence payloads under one event key. The replay is bounded by the configured batch and RPC limits.
 - The ETL consumer retains its existing lease, retry, ACK-after-destination-commit and replay behavior. An interrupted delivery is recovered by the outbox lease lifecycle.
