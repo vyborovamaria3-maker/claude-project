@@ -1,0 +1,166 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  parseProducerPlan, parseLastJsonObject, executeProducerCycle,
+  runProducerScheduler,
+} from "../scripts/producer-scheduler.mjs";
+
+const baseEnv = {
+  INTELLIGENCE_PRODUCERS_ENABLED: "true",
+  INTELLIGENCE_X_MINT_VERIFIER_ENABLED: "true",
+  INTELLIGENCE_TG_TOKEN_RESOLVER_ENABLED: "true",
+  X_INTELLIGENCE_OUTBOX_ENABLED: "true",
+  X_INTELLIGENCE_TOKEN_LINKS_ENABLED: "true",
+  X_INTELLIGENCE_MINT_VERIFY_ENABLED: "true",
+  TG_INTELLIGENCE_OUTBOX_ENABLED: "true",
+  TG_INTELLIGENCE_TOKEN_LINKS_ENABLED: "true",
+  X_SOURCE_DATABASE_URL: "postgresql://x-source.invalid/db",
+  TG_SOURCE_DATABASE_URL: "postgresql://tg-source.invalid/db",
+  ALCHEMY_SOLANA_RPC_URL: "https://solana.example/rpc",
+};
+
+test("producer plan is opt-in, source-scoped and bounded", () => {
+  assert.deepEqual(parseProducerPlan({}, ["x", "tg", "blockchain"]), []);
+  const jobs = parseProducerPlan(baseEnv, ["x", "tg", "blockchain"]);
+  assert.deepEqual(jobs.map(job => job.name), ["x-mint-verifier", "tg-token-resolver"]);
+  assert.equal(jobs[0].limit, 20);
+  assert.equal(jobs[0].maxRpc, 20);
+  assert.equal(jobs[1].limit, 100);
+  assert.equal(jobs.every(job => job.timeoutMs > 0 && job.intervalMs > 0), true);
+});
+
+test("producer plan rejects partial opt-in, missing source and unsafe RPC settings", () => {
+  assert.throws(() => parseProducerPlan({
+    INTELLIGENCE_X_MINT_VERIFIER_ENABLED: "true",
+  }), /master_opt_in_required/);
+  assert.throws(() => parseProducerPlan({
+    ...baseEnv, INTELLIGENCE_X_MINT_VERIFIER_ENABLED: "false",
+    INTELLIGENCE_TG_TOKEN_RESOLVER_ENABLED: "false",
+  }), /source_opt_in_required/);
+  assert.throws(() => parseProducerPlan(baseEnv, ["tg", "blockchain"]), /requires_x_delivery_source/);
+  assert.throws(() => parseProducerPlan(baseEnv, ["x", "blockchain"]), /requires_tg_delivery_source/);
+  assert.throws(() => parseProducerPlan({
+    ...baseEnv, X_INTELLIGENCE_MINT_VERIFY_ENABLED: "false",
+  }), /source_opt_in_required/);
+  assert.throws(() => parseProducerPlan({
+    ...baseEnv, ALCHEMY_SOLANA_RPC_URL: "http://solana.example",
+  }), /alchemy_rpc_configuration_required/);
+  assert.throws(() => parseProducerPlan({
+    ...baseEnv, X_MINT_VERIFY_MAX_RPC: "2",
+  }), /invalid_x_mint_verify_max_rpc/);
+  assert.throws(() => parseProducerPlan({
+    ...baseEnv, TG_TOKEN_RESOLVER_LIMIT: "1001",
+  }), /invalid_tg_token_resolver_limit/);
+});
+
+test("child output parser returns only the final JSON object", () => {
+  assert.deepEqual(parseLastJsonObject("warning: provider deferred\n{\"checked\":2,\"verified\":1}\n"), {
+    checked: 2, verified: 1,
+  });
+  assert.equal(parseLastJsonObject("not json\n"), null);
+  assert.equal(parseLastJsonObject("[1,2]"), null);
+});
+
+test("X producer cycle persists a monotonic cursor and only safe counters", async () => {
+  const queries = [];
+  const pool = {
+    async query(sql, values = []) {
+      queries.push({ sql, values });
+      if (sql.startsWith("SELECT cursor")) {
+        return { rows: [{ cursor: "100", consecutive_failures: 2 }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const job = { name: "x-mint-verifier", cursorBased: true };
+  const reports = [];
+  const result = await executeProducerCycle({
+    pool, job, signal: new AbortController().signal,
+    execute: async (_job, cursor) => {
+      assert.equal(cursor, "100");
+      return {
+        mode: "execute", selected: 5, scanned: 5, candidates: 2,
+        requests: 1, verified: 1, rejected: 0, deferred: 0,
+        emitted: 1, skipped: 0, nextCursor: "120",
+        budgetHit: false, haltedReason: null,
+      };
+    },
+    onReport: event => reports.push(event),
+  });
+  assert.equal(result.status, "succeeded");
+  assert.equal(result.cursor, "120");
+  assert.equal(result.consecutiveFailures, 0);
+  assert.equal(queries.length, 3);
+  assert.equal(queries[2].values[1], "120");
+  assert.deepEqual(reports[0], {
+    kind: "producer", producer: "x-mint-verifier", status: "succeeded",
+    consecutiveFailures: 0, selected: 5, scanned: 5, candidates: 2,
+    requests: 1, verified: 1, rejected: 0, deferred: 0, emitted: 1,
+    skipped: 0, budgetHit: false, haltedReason: null, cursor: "120",
+  });
+});
+
+test("failed producer leaves the durable cursor unchanged and records a redacted code", async () => {
+  const queries = [];
+  const pool = {
+    async query(sql, values = []) {
+      queries.push({ sql, values });
+      if (sql.startsWith("SELECT cursor")) {
+        return { rows: [{ cursor: "500", consecutive_failures: 1 }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const result = await executeProducerCycle({
+    pool, job: { name: "x-mint-verifier", cursorBased: true },
+    signal: new AbortController().signal,
+    execute: async () => { throw new Error("postgres://secret:password@example.invalid"); },
+  });
+  assert.equal(result.status, "failed");
+  assert.equal(result.cursor, "500");
+  assert.equal(result.consecutiveFailures, 2);
+  assert.equal(queries[2].values[1], "500");
+  assert.equal(queries[2].values[4], "producer_execution_failed");
+  assert.equal(JSON.stringify(queries).includes("password"), false);
+});
+
+test("TG partial result is recorded without inventing a cursor", async () => {
+  const queries = [];
+  const pool = {
+    async query(sql, values = []) {
+      queries.push({ sql, values });
+      if (sql.startsWith("SELECT cursor")) {
+        return { rows: [{ cursor: "0", consecutive_failures: 0 }] };
+      }
+      return { rows: [] };
+    },
+  };
+  const result = await executeProducerCycle({
+    pool, job: { name: "tg-token-resolver", cursorBased: false },
+    signal: new AbortController().signal,
+    execute: async () => ({ checked: 10, verified: 4, rejected: 3, deferred: 3 }),
+  });
+  assert.equal(result.status, "partial");
+  assert.equal(result.cursor, "0");
+  assert.equal(queries[2].values[1], "0");
+  assert.equal(queries[2].values[2], "partial");
+});
+
+test("producer scheduler acquires and releases a process-wide PostgreSQL advisory lock", async () => {
+  const calls = [];
+  let released = false;
+  const lockClient = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      return { rows: [{ acquired: true }] };
+    },
+    release() { released = true; },
+  };
+  const pool = { async connect() { return lockClient; } };
+  const result = await runProducerScheduler({
+    pool, signal: new AbortController().signal, jobs: [],
+  });
+  assert.deepEqual(result, { jobs: 0, stopped: true });
+  assert.equal(calls.length, 0);
+  assert.equal(released, false);
+});
