@@ -76,7 +76,7 @@ export async function assertMigrationsCurrent(): Promise<void> {
 
     const directory = new URL("../sql/", import.meta.url);
     const names = (await readdir(directory))
-      .filter((name) => /^\\d{3}_[a-z0-9_]+\\.sql$/i.test(name))
+      .filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/i.test(name))
       .sort((a, b) => a.localeCompare(b, "en"));
     const applied = await client.query<MigrationRow>(
       "SELECT name, checksum FROM schema_migrations ORDER BY name"
