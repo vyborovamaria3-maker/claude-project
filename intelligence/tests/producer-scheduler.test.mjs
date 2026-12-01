@@ -312,6 +312,31 @@ test("producer child timeout terminates the child and exposes only a stable erro
   assert.equal(child.killed, true);
 });
 
+test("producer child escalates from SIGTERM to SIGKILL if it does not exit", async () => {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.killed = false;
+  const signals = [];
+  child.kill = signal => {
+    signals.push(signal);
+    child.killed = true;
+    if (signal === "SIGKILL") queueMicrotask(() => child.emit("close", null, signal));
+    return true;
+  };
+  const job = {
+    source: "x", cwd: "/repo/x-collector",
+    script: "scripts/verify-x-token-links.ts",
+    sourceDatabaseUrl: "postgresql://source.invalid/db",
+    rpcUrl: "https://solana.example/rpc", timeoutMs: 5,
+    args: () => ["--execute"],
+  };
+  await assert.rejects(
+    runProducerCommand(job, "0", new AbortController().signal, () => child, { killGraceMs: 5 }),
+    /producer_timeout/,
+  );
+  assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+});
+
 test("producer child abort is propagated without exposing child output", async () => {
   const child = fakeChild();
   const controller = new AbortController();
