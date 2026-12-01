@@ -169,7 +169,7 @@ export async function checkDestination(pool,options={}){
     throw new Error("destination Intelligence migration 005 required before Blockchain claim");
   }
   if(options.requireProducerSchedulerState===true && (!row.producer_state||!row.producer_rpc_budget)){
-    throw new Error("destination Intelligence migration 021 required before scheduled producers");
+    throw new Error("destination Intelligence migration 022 required before scheduled producers");
   }
   if(options.requireProducerSchedulerState===true){
     await pool.query(
