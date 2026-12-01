@@ -275,7 +275,8 @@ function normalizeProducerResult(job, result) {
       skipped: safeCounter(result, "skipped"),
       budgetHit: result.budgetHit === true,
       haltedReason: result.haltedReason === null ? null :
-        (typeof result.haltedReason === "string" ? result.haltedReason : "unknown"),
+        (["rpc_deferred","source_write_failed","source_commit_uncertain"].includes(result.haltedReason)
+          ? result.haltedReason : "unknown"),
     };
     return {
       cursor: nextCursor,
