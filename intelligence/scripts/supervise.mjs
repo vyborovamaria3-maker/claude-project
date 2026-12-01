@@ -9,6 +9,7 @@ import {
 import { runSourceLoop } from "./supervisor-core.mjs";
 import { createAiRuntime } from "./ai-runtime.mjs";
 import { readOutboxHealth, healthAlerts } from "./outbox-health.mjs";
+import { parseProducerPlan, runProducerScheduler } from "./producer-scheduler.mjs";
 
 const HEALTH_INTERVAL_MS = 30_000;
 
@@ -40,8 +41,9 @@ async function checkInvalidationDestination(pool){
 
 /**
  * Foreground-only, laptop-local ETL process. Nothing runs unless explicitly
- * invoked with both opt-in gates and verified existing source/target schemas.
- * No source collection, browser sessions, MTProto, RPC or migrations.
+ * invoked with both ETL opt-in gates and verified existing source/target schemas.
+ * Optional producer jobs are separately opt-in, bounded Alchemy RPC operations;
+ * this process never starts X browser sessions, Telegram MTProto or migrations.
  */
 export function parseArguments(args){
   const options={
@@ -101,6 +103,8 @@ function usage(){
     "  X_SOURCE_DATABASE_URL, TG_SOURCE_DATABASE_URL, SOLANA_TRADE_DB_PATH",
     "  INTELLIGENCE_DATABASE_URL: separate target PostgreSQL with migrations 001+002+004+017+019 for V1/V2 delivery.",
     "  Optional INTELLIGENCE_INVALIDATION_WORKER_ENABLED=true requires migrations 010+013+018.",
+    "  Optional INTELLIGENCE_PRODUCERS_ENABLED=true plus per-source producer opt-ins requires migration 020.",
+    "  X/TG producers use existing source DBs and bounded Alchemy RPC; they do not start platform sessions.",
     "  Requires existing source outbox schemas; does NOT apply migrations.",
     "  Preserve separate producer opt-ins; never point this at live DBs before backup/restore.",
   ].join("\n");
@@ -109,6 +113,10 @@ function usage(){
 async function main(){
   const options=parseArguments(process.argv.slice(2));
   if(options.help){console.log(usage());return}
+  const producerJobs=parseProducerPlan(process.env,options.sources);
+  if(producerJobs.length>0 && options.maxBatches>0){
+    throw new Error("producer_scheduler_requires_continuous_supervisor");
+  }
   if(process.env.INTELLIGENCE_ETL_ENABLED!=="true" ||
      process.env.INTELLIGENCE_SUPERVISOR_ENABLED!=="true"){
     throw new Error("supervisor_opt_in_required");
@@ -133,6 +141,7 @@ async function main(){
     await checkDestination(destination,{
       requireBlockchainRevisions:options.sources.includes('blockchain'),
       requireEnvelopeFingerprint:true,
+      requireProducerSchedulerState:producerJobs.length>0,
     });
     const invalidationEnabled=process.env.INTELLIGENCE_INVALIDATION_WORKER_ENABLED==="true";
     const invalidationBatchSize=invalidationEnabled?parseInvalidationBatchSize():4;
@@ -142,7 +151,8 @@ async function main(){
       timestamp:new Date().toISOString(),...event,
     }));
     report({kind:"startup",sources:options.sources,mode:"foreground",
-      perSourceClaimLimit:1,leaseMs:options.leaseMs,invalidationWorker:invalidationEnabled});
+      perSourceClaimLimit:1,leaseMs:options.leaseMs,invalidationWorker:invalidationEnabled,
+      producers:producerJobs.map(job=>job.name)});
     const executions=sources.map(async({name,connection,workerId})=>{
       let lastHealthAt=0;
       try{
@@ -173,6 +183,18 @@ async function main(){
         throw error;
       }
     });
+    if(producerJobs.length){
+      executions.push((async()=>{
+        try{
+          return await runProducerScheduler({
+            pool:destination,signal:stop.signal,jobs:producerJobs,onReport:report,
+          });
+        }catch(error){
+          stop.abort();
+          throw error;
+        }
+      })());
+    }
     if(invalidationEnabled){
       executions.push((async()=>{
         try{
