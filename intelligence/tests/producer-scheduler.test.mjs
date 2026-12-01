@@ -109,7 +109,7 @@ test("X producer cycle persists a monotonic cursor and only safe counters", asyn
   assert.equal(queries[4].values[1], "120");
   assert.deepEqual(reports[0], {
     kind: "producer", producer: "x-mint-verifier", status: "succeeded",
-    consecutiveFailures: 0, selected: 5, scanned: 5, candidates: 2,
+    consecutiveFailures: 0, rpcRequests: 1, selected: 5, scanned: 5, candidates: 2,
     requests: 1, verified: 1, rejected: 0, deferred: 0, emitted: 1,
     skipped: 0, budgetHit: false, haltedReason: null, cursor: "120",
   });
