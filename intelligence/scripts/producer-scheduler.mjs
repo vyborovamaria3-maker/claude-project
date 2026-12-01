@@ -218,7 +218,6 @@ export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn, o
           try { child.kill("SIGKILL"); } catch {}
         }
       }, options.killGraceMs ?? KILL_GRACE_MS);
-      killTimer.unref?.();
     };
     const onAbort = () => {
       aborted = true;
