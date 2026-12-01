@@ -32,14 +32,21 @@ if (-not (Test-Path -LiteralPath $supervisorPath -PathType Leaf)) {
 $requiredPaths = @(
     (Join-Path $intelligenceRoot "dist\index.js"),
     (Join-Path $intelligenceRoot "..\x-collector\scripts\verify-x-token-links.ts"),
-    (Join-Path $intelligenceRoot "..\x-collector\node_modules\tsx"),
-    (Join-Path $intelligenceRoot "..\tg-collector\src\analytics\resolve-token-candidates.ts"),
-    (Join-Path $intelligenceRoot "..\tg-collector\node_modules\tsx")
+    (Join-Path $intelligenceRoot "..\tg-collector\src\analytics\resolve-token-candidates.ts")
 )
 foreach ($requiredPath in $requiredPaths) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
-        throw ("Required built artifact or producer dependency is missing: " + $requiredPath)
+        throw ("Required built artifact or producer entrypoint is missing: " + $requiredPath)
     }
+}
+$repositoryRoot = (Resolve-Path (Join-Path $intelligenceRoot "..")).Path
+$tsxLocations = @(
+    (Join-Path $repositoryRoot "node_modules\tsx"),
+    (Join-Path $repositoryRoot "x-collector\node_modules\tsx"),
+    (Join-Path $repositoryRoot "tg-collector\node_modules\tsx")
+)
+if (-not ($tsxLocations | Where-Object { Test-Path -LiteralPath $_ })) {
+    throw "The tsx runtime dependency was not found in repository or package node_modules."
 }
 
 $requiredVariables = @(
