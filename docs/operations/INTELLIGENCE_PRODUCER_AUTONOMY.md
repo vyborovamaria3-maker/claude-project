@@ -25,10 +25,10 @@ All flags default to off. Set these in the secured runtime environment; never co
 Common supervisor and destination:
 - INTELLIGENCE_ETL_ENABLED=true
 - INTELLIGENCE_SUPERVISOR_ENABLED=true
-- INTELLIGENCE_DATABASE_URL=<separate Intelligence PostgreSQL>
+- INTELLIGENCE_DATABASE_URL=<separate Intelligence PostgreSQL DSN with the reviewed ETL DML grants; not the API read-only role>
 - SOLANA_TRADE_DB_PATH=<absolute path to existing trade.db>
-- X_SOURCE_DATABASE_URL=<existing X PostgreSQL>
-- TG_SOURCE_DATABASE_URL=<existing Telegram PostgreSQL>
+- X_SOURCE_DATABASE_URL=<existing X PostgreSQL DSN with only required read, source-outbox and verifier-write grants>
+- TG_SOURCE_DATABASE_URL=<existing Telegram PostgreSQL DSN with only required read, source-outbox and resolver-write grants>
 - ALCHEMY_SOLANA_RPC_URL=<HTTPS Alchemy Solana RPC>
 - INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET=<explicit shared UTC-day RPC request cap>
 
