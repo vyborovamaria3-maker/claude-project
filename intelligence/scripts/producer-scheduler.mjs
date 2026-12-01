@@ -71,7 +71,7 @@ export function parseProducerPlan(env = process.env, sources = ["x", "tg", "bloc
       "X_INTELLIGENCE_MINT_VERIFY_ENABLED",
     ]);
     const limit = boundedInteger(env, "X_MINT_VERIFY_LIMIT", 20, 1, 50);
-    const maxRpc = boundedInteger(env, "X_MINT_VERIFY_MAX_RPC", 20, 3, 50);
+    const maxRpc = boundedInteger(env, "X_MINT_VERIFY_MAX_RPC", 20, 3, 30);
     jobs.push({
       name: "x-mint-verifier",
       source: "x",
@@ -101,7 +101,7 @@ export function parseProducerPlan(env = process.env, sources = ["x", "tg", "bloc
       "TG_INTELLIGENCE_OUTBOX_ENABLED",
       "TG_INTELLIGENCE_TOKEN_LINKS_ENABLED",
     ]);
-    const limit = boundedInteger(env, "TG_TOKEN_RESOLVER_LIMIT", 100, 1, 1_000);
+    const limit = boundedInteger(env, "TG_TOKEN_RESOLVER_LIMIT", 100, 1, 100);
     jobs.push({
       name: "tg-token-resolver",
       source: "tg",
