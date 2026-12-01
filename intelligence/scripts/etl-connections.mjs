@@ -122,6 +122,7 @@ export async function checkDestination(pool,options={}){
     to_regclass('timeline_events') IS NOT NULL AS timeline,
     to_regclass('token_link_observations') IS NOT NULL AS token_links,
     to_regclass('blockchain_swap_evidence_revisions') IS NOT NULL AS blockchain_revisions,
+    to_regclass('intelligence_producer_state') IS NOT NULL AS producer_state,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
       AND attname='payload_sha256' AND NOT attisdropped) AS inbox_fingerprint,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
@@ -156,6 +157,9 @@ export async function checkDestination(pool,options={}){
   if(options.requireBlockchainRevisions===true && !row.blockchain_revisions){
     throw new Error("destination Intelligence migration 005 required before Blockchain claim");
   }
+  if(options.requireProducerSchedulerState===true && !row.producer_state){
+    throw new Error("destination Intelligence migration 020 required before scheduled producers");
+  }
   // A legacy inbox identity with no payload fingerprint is not a safe
   // idempotent duplicate. Consumers must not claim source events until every
   // legacy row has been verified against its source outbox. The bounded
@@ -174,7 +178,7 @@ export async function checkDestination(pool,options={}){
 export function destinationConnection(env=process.env){
   return new pg.Pool({
     connectionString:requiredEnv("INTELLIGENCE_DATABASE_URL",env),
-    max:3,connectionTimeoutMillis:5000,
+    max:5,connectionTimeoutMillis:5000,
     query_timeout:30_000,statement_timeout:30_000,
   });
 }
