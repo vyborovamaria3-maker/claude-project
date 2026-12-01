@@ -258,6 +258,40 @@ test("producer child runs without a shell and returns only its JSON result", asy
   assert.equal(spawnOptions.shell, undefined);
 });
 
+test("Telegram producer child receives only its own gates and no-migration arguments", async () => {
+  const child = fakeChild();
+  const controller = new AbortController();
+  const job = {
+    source: "tg", cwd: "/repo/tg-collector",
+    script: "src/analytics/resolve-token-candidates.ts",
+    sourceDatabaseUrl: "postgresql://tg-source.invalid/db",
+    rpcUrl: "https://solana.example/rpc", timeoutMs: 1000,
+    args: () => ["--scheduled", "--no-migrate", "--limit=100"],
+  };
+  let spawnArgs;
+  let spawnEnv;
+  const pending = runProducerCommand(job, "0", controller.signal,
+    (_command, args, options) => {
+      spawnArgs = args;
+      spawnEnv = options.env;
+      queueMicrotask(() => {
+        child.stdout.emit("data", Buffer.from(
+          "{\\"checked\\":1,\\"verified\\":1,\\"rejected\\":0,\\"deferred\\":0}\\n",
+        ));
+        child.emit("close", 0, null);
+      });
+      return child;
+    });
+  const result = await pending;
+  assert.equal(result.checked, 1);
+  assert.deepEqual(spawnArgs.slice(-3), ["--scheduled", "--no-migrate", "--limit=100"]);
+  assert.equal(spawnEnv.TG_TOKEN_RESOLVER_ENABLED, "true");
+  assert.equal(spawnEnv.TG_INTELLIGENCE_OUTBOX_ENABLED, "true");
+  assert.equal(spawnEnv.TG_INTELLIGENCE_TOKEN_LINKS_ENABLED, "true");
+  assert.equal(spawnEnv.X_INTELLIGENCE_OUTBOX_ENABLED, undefined);
+  assert.equal(spawnEnv.X_SOURCE_DATABASE_URL, undefined);
+});
+
 test("producer child timeout terminates the child and exposes only a stable error code", async () => {
   const child = fakeChild();
   const job = {
