@@ -123,6 +123,7 @@ export async function checkDestination(pool,options={}){
     to_regclass('token_link_observations') IS NOT NULL AS token_links,
     to_regclass('blockchain_swap_evidence_revisions') IS NOT NULL AS blockchain_revisions,
     to_regclass('intelligence_producer_state') IS NOT NULL AS producer_state,
+    to_regclass('intelligence_producer_rpc_budget') IS NOT NULL AS producer_rpc_budget,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
       AND attname='payload_sha256' AND NOT attisdropped) AS inbox_fingerprint,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
@@ -157,7 +158,7 @@ export async function checkDestination(pool,options={}){
   if(options.requireBlockchainRevisions===true && !row.blockchain_revisions){
     throw new Error("destination Intelligence migration 005 required before Blockchain claim");
   }
-  if(options.requireProducerSchedulerState===true && !row.producer_state){
+  if(options.requireProducerSchedulerState===true && (!row.producer_state||!row.producer_rpc_budget)){
     throw new Error("destination Intelligence migration 020 required before scheduled producers");
   }
   // A legacy inbox identity with no payload fingerprint is not a safe
