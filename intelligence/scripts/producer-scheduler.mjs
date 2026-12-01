@@ -148,15 +148,42 @@ function appendTail(current, chunk) {
   return next.length > MAX_CAPTURE_CHARS ? next.slice(-MAX_CAPTURE_CHARS) : next;
 }
 
-export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn) {
-  if (signal?.aborted) return Promise.reject(new Error("producer_aborted"));
-  const childEnv = {
-    ...process.env,
+function producerChildEnvironment(job) {
+  const inheritedKeys = [
+    "PATH", "SystemRoot", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE",
+    "APPDATA", "LOCALAPPDATA", "NODE_ENV", "NODE_EXTRA_CA_CERTS",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "TZ", "LANG", "PGSSLMODE",
+    "PGSSLROOTCERT", "PGSSLCERT", "PGSSLKEY", "PGCHANNELBINDING",
+    "PGAPPNAME", "PGCONNECT_TIMEOUT",
+  ];
+  const childEnv = Object.fromEntries(inheritedKeys
+    .filter(name => process.env[name] !== undefined)
+    .map(name => [name, process.env[name]]));
+  Object.assign(childEnv, {
     DATABASE_URL: job.sourceDatabaseUrl,
     ALCHEMY_SOLANA_RPC_URL: job.rpcUrl,
-    ...(job.source === "x" ? { PG_POOL_MAX: "2" } : {}),
-    ...(job.source === "tg" ? { TG_TOKEN_RESOLVER_ENABLED: "true" } : {}),
-  };
+    // Prevent dotenv/config from loading package-local .env files into a child
+    // process. All required values are passed explicitly below.
+    DOTENV_CONFIG_QUIET: "true",
+    DOTENV_CONFIG_PATH: resolve(job.cwd, ".intelligence-scheduled-empty.env"),
+  });
+  if (job.source === "x") Object.assign(childEnv, {
+    PG_POOL_MAX: "2",
+    X_INTELLIGENCE_OUTBOX_ENABLED: "true",
+    X_INTELLIGENCE_TOKEN_LINKS_ENABLED: "true",
+    X_INTELLIGENCE_MINT_VERIFY_ENABLED: "true",
+  });
+  if (job.source === "tg") Object.assign(childEnv, {
+    TG_TOKEN_RESOLVER_ENABLED: "true",
+    TG_INTELLIGENCE_OUTBOX_ENABLED: "true",
+    TG_INTELLIGENCE_TOKEN_LINKS_ENABLED: "true",
+  });
+  return childEnv;
+}
+
+export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn) {
+  if (signal?.aborted) return Promise.reject(new Error("producer_aborted"));
+  const childEnv = producerChildEnvironment(job);
   const args = ["--import", "tsx", job.script, ...job.args(cursor)];
   return new Promise((resolvePromise, rejectPromise) => {
     let child;
