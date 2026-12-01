@@ -32,7 +32,9 @@ if (-not (Test-Path -LiteralPath $supervisorPath -PathType Leaf)) {
 $requiredPaths = @(
     (Join-Path $intelligenceRoot "dist\index.js"),
     (Join-Path $intelligenceRoot "..\x-collector\scripts\verify-x-token-links.ts"),
-    (Join-Path $intelligenceRoot "..\tg-collector\src\analytics\resolve-token-candidates.ts")
+    (Join-Path $intelligenceRoot "..\x-collector\intelligence-scheduled-empty.env"),
+    (Join-Path $intelligenceRoot "..\tg-collector\src\analytics\resolve-token-candidates.ts"),
+    (Join-Path $intelligenceRoot "..\tg-collector\intelligence-scheduled-empty.env")
 )
 foreach ($requiredPath in $requiredPaths) {
     if (-not (Test-Path -LiteralPath $requiredPath)) {
