@@ -29,6 +29,18 @@ $supervisorPath = Join-Path $intelligenceRoot "scripts\supervise.mjs"
 if (-not (Test-Path -LiteralPath $supervisorPath -PathType Leaf)) {
     throw "Intelligence supervisor entrypoint was not found."
 }
+$requiredPaths = @(
+    (Join-Path $intelligenceRoot "dist\index.js"),
+    (Join-Path $intelligenceRoot "..\x-collector\scripts\verify-x-token-links.ts"),
+    (Join-Path $intelligenceRoot "..\x-collector\node_modules\tsx"),
+    (Join-Path $intelligenceRoot "..\tg-collector\src\analytics\resolve-token-candidates.ts"),
+    (Join-Path $intelligenceRoot "..\tg-collector\node_modules\tsx")
+)
+foreach ($requiredPath in $requiredPaths) {
+    if (-not (Test-Path -LiteralPath $requiredPath)) {
+        throw ("Required built artifact or producer dependency is missing: " + $requiredPath)
+    }
+}
 
 $requiredVariables = @(
     "INTELLIGENCE_DATABASE_URL",
