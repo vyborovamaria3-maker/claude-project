@@ -50,7 +50,7 @@ function Test-PackageDependency([string]$PackageRoot, [string]$Dependency) {
 }
 $dependencyChecks = @(
     @{ Root = $intelligenceRoot; Names = @("pg", "better-sqlite3", "@claude-project\contracts", "@claude-project\event-outbox") },
-    @{ Root = (Join-Path $repositoryRoot "x-collector"); Names = @("tsx", "pg", "dotenv") },
+    @{ Root = (Join-Path $repositoryRoot "x-collector"); Names = @("tsx", "pg", "dotenv", "zod") },
     @{ Root = (Join-Path $repositoryRoot "tg-collector"); Names = @("tsx", "pg", "dotenv") }
 )
 foreach ($check in $dependencyChecks) {
