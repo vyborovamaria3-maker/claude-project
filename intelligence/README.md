@@ -3,7 +3,7 @@
 The Intelligence modules are built independently of collector databases.
 Only the test workflow opens a disposable PostgreSQL 16 instance.
 
-Migration order: 001_entity_registry.sql, 002_timeline.sql, 003_feature_store.sql, 004_token_link_observations.sql, 005_blockchain_swap_evidence_revisions.sql, 006_cross_platform_analytics.sql, 008_alert_status_history.sql, 009_ai_analysis.sql, 010_intelligence_governance.sql, 011_validation_preregistration.sql, 012_ai_shared_budget.sql, 013_invalidation_retry_schedule.sql, 014_privacy_evidence_indexes.sql, 015_ai_watch_cursor.sql, 016_token_ai_requests.sql, 017_inbox_payload_fingerprint.sql, 018_event_revision_invalidation.sql, 019_inbox_envelope_fingerprint.sql, 020_alert_dead_letter.sql, and 021_producer_scheduler_state.sql. Migration 007_feature_embeddings_pgvector.sql is optional and requires pgvector on the PostgreSQL server. The analytics API requires 003, 004, 005, 006 and 008. The V1 X/TG ETL consumer requires 001, 002, 004 and 017; include 005 when Blockchain swap-revision events are selected. V2 envelope delivery additionally requires 019; do not start a V2 consumer before applying it in the destination database. The current `scripts/run.mjs` and `scripts/supervise.mjs` are V1/V2 dual-read consumers and explicitly preflight 019 before claiming any source event; the bounded legacy fingerprint-backfill utility remains compatible with a 017-only destination. If the optional AI runtime is enabled, it additionally requires 009 and 010, and 012 when shared AI budgeting is enabled. Never start a consumer against a destination missing its required migrations. Do not edit already-applied migration files: add new numbered migrations instead. Migration 017 is required before ETL claims, and legacy inbox rows must be fingerprinted from their source outbox first. The explicit `x-unattributed-snapshot-v1` destination-only timeline snapshots have no source outbox row and are excluded from that source fingerprint backfill.
+Migration order: 001_entity_registry.sql, 002_timeline.sql, 003_feature_store.sql, 004_token_link_observations.sql, 005_blockchain_swap_evidence_revisions.sql, 006_cross_platform_analytics.sql, 008_alert_status_history.sql, 009_ai_analysis.sql, 010_intelligence_governance.sql, 011_validation_preregistration.sql, 012_ai_shared_budget.sql, 013_invalidation_retry_schedule.sql, 014_privacy_evidence_indexes.sql, 015_ai_watch_cursor.sql, 016_token_ai_requests.sql, 017_inbox_payload_fingerprint.sql, 018_event_revision_invalidation.sql, 019_inbox_envelope_fingerprint.sql, 020_alert_dead_letter.sql, 021_alert_claim_fencing.sql, and 022_producer_scheduler_state.sql. Migration 007_feature_embeddings_pgvector.sql is optional and requires pgvector on the PostgreSQL server. The analytics API requires 003, 004, 005, 006 and 008. The V1 X/TG ETL consumer requires 001, 002, 004 and 017; include 005 when Blockchain swap-revision events are selected. V2 envelope delivery additionally requires 019; do not start a V2 consumer before applying it in the destination database. The current `scripts/run.mjs` and `scripts/supervise.mjs` are V1/V2 dual-read consumers and explicitly preflight 019 before claiming any source event; the bounded legacy fingerprint-backfill utility remains compatible with a 017-only destination. If the optional AI runtime is enabled, it additionally requires 009 and 010, and 012 when shared AI budgeting is enabled. Never start a consumer against a destination missing its required migrations. Do not edit already-applied migration files: add new numbered migrations instead. Migration 017 is required before ETL claims, and legacy inbox rows must be fingerprinted from their source outbox first. The explicit `x-unattributed-snapshot-v1` destination-only timeline snapshots have no source outbox row and are excluded from that source fingerprint backfill.
 
 - Ingest RegistryEvent after claiming a source outbox event; source ACK only after
   destination transaction commits. Consumer runDeliveryBatch remains a bounded,
@@ -80,7 +80,7 @@ collection, trades or publishers. The existing `run.mjs --status` and
 
 **Prerequisites:** verified independent source outbox schemas; destination
 Intelligence PostgreSQL migrations 001, 002, 004, 017 and 019 (plus 005 when
-Blockchain swap revisions are selected; add migration 021 when scheduled
+Blockchain swap revisions are selected; add migration 022 when scheduled
 producers are enabled); WAL-safe backup/restore drill,
 dedicated least-privilege DB identities, and a reviewed local configuration.
 If the optional AI runtime is enabled, apply 009 and 010 (and 012 when shared
@@ -140,7 +140,7 @@ Runtime safeguards:
   not a Prometheus endpoint or external notification sink.
 
 Caveats: the supervisor does not apply migrations or validate live X/TG/Blockchain
-coverage. Migration 021 must be applied manually before enabling scheduled
+coverage. Migration 022 must be applied manually before enabling scheduled
 producers. The optional Windows Task Scheduler installer is documented in
 [INTELLIGENCE_PRODUCER_AUTONOMY](../docs/operations/INTELLIGENCE_PRODUCER_AUTONOMY.md);
 it is not installed or activated by repository changes. The scheduler is still
