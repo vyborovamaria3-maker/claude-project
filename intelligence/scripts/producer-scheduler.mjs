@@ -58,6 +58,9 @@ export function parseProducerPlan(env = process.env, sources = ["x", "tg", "bloc
   const retryMaxMs = boundedInteger(
     env, "INTELLIGENCE_PRODUCER_RETRY_MAX_MS", 900_000, 60_000, 86_400_000,
   );
+  const dailyRpcBudget = boundedInteger(
+    env, "INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET", Number.NaN, 1, 100_000,
+  );
   const jobs = [];
 
   if (xEnabled) {
@@ -80,6 +83,8 @@ export function parseProducerPlan(env = process.env, sources = ["x", "tg", "bloc
       intervalMs: boundedInteger(env, "X_MINT_VERIFY_INTERVAL_MS", 900_000, 60_000, 86_400_000),
       limit,
       maxRpc,
+      dailyRpcBudget,
+      rpcReservation: maxRpc,
       timeoutMs: boundedInteger(env, "X_MINT_VERIFY_TIMEOUT_MS", 600_000, 30_000, 3_600_000),
       retryBaseMs,
       retryMaxMs,
@@ -107,6 +112,8 @@ export function parseProducerPlan(env = process.env, sources = ["x", "tg", "bloc
       cursorBased: false,
       intervalMs: boundedInteger(env, "TG_TOKEN_RESOLVER_INTERVAL_MS", 900_000, 300_000, 86_400_000),
       limit,
+      dailyRpcBudget,
+      rpcReservation: limit,
       timeoutMs: boundedInteger(env, "TG_TOKEN_RESOLVER_TIMEOUT_MS", 1_800_000, 30_000, 7_200_000),
       retryBaseMs,
       retryMaxMs,
@@ -297,6 +304,38 @@ async function readProducerState(pool, job) {
   };
 }
 
+async function reserveDailyRpcBudget(pool, job) {
+  const result = await pool.query(
+    "INSERT INTO intelligence_producer_rpc_budget " +
+    "(usage_day,committed_requests,reserved_requests,updated_at) " +
+    "SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date,0,$1,clock_timestamp() " +
+    "WHERE $1 <= $2 " +
+    "ON CONFLICT(usage_day) DO UPDATE SET " +
+    "reserved_requests=intelligence_producer_rpc_budget.reserved_requests+EXCLUDED.reserved_requests, " +
+    "updated_at=clock_timestamp() " +
+    "WHERE intelligence_producer_rpc_budget.committed_requests + " +
+    "intelligence_producer_rpc_budget.reserved_requests + EXCLUDED.reserved_requests <= $2 " +
+    "RETURNING usage_day::text AS usage_day",
+    [job.rpcReservation, job.dailyRpcBudget],
+  );
+  return result.rows[0] ? { day: result.rows[0].usage_day, amount: job.rpcReservation } : null;
+}
+
+async function settleDailyRpcBudget(pool, reservation, actualRequests) {
+  if (!reservation) return;
+  if (!Number.isSafeInteger(actualRequests) || actualRequests < 0 ||
+      actualRequests > reservation.amount) {
+    throw new Error("producer_result_invalid");
+  }
+  const result = await pool.query(
+    "UPDATE intelligence_producer_rpc_budget SET " +
+    "reserved_requests=reserved_requests-$2,committed_requests=committed_requests+$3, " +
+    "updated_at=clock_timestamp() WHERE usage_day=$1 AND reserved_requests >= $2",
+    [reservation.day, reservation.amount, actualRequests],
+  );
+  if (result.rowCount !== 1) throw new Error("producer_rpc_budget_ledger_invalid");
+}
+
 async function markProducerStarted(pool, job) {
   await pool.query(
     "INSERT INTO intelligence_producer_state " +
@@ -338,10 +377,31 @@ export async function executeProducerCycle({
   const cursor = previous.cursor;
   if (signal?.aborted) return { status: "stopped", cursor };
 
+  const reservation = await reserveDailyRpcBudget(pool, job);
+  if (!reservation) {
+    await persistProducerOutcome(pool, job, {
+      cursor, status: "paused_budget", failures: previous.consecutiveFailures,
+      errorCode: "daily_rpc_budget_exhausted", metrics: {},
+    });
+    onReport({
+      kind: "producer", producer: job.name, status: "paused_budget",
+      consecutiveFailures: previous.consecutiveFailures,
+      dailyRpcBudget: job.dailyRpcBudget,
+    });
+    return { status: "paused_budget", cursor, consecutiveFailures: previous.consecutiveFailures };
+  }
+
   try {
     const raw = await execute(job, cursor, signal);
-    if (signal?.aborted) return { status: "stopped", cursor };
+    if (signal?.aborted) {
+      // The child may have spent any portion of its reservation before it was stopped.
+      await settleDailyRpcBudget(pool, reservation, reservation.amount);
+      return { status: "stopped", cursor };
+    }
     const normalized = normalizeProducerResult(job, raw);
+    const actualRequests = job.name === "x-mint-verifier"
+      ? normalized.metrics.requests : normalized.metrics.checked;
+    await settleDailyRpcBudget(pool, reservation, actualRequests);
     const nextCursor = job.cursorBased
       ? greaterCursor(cursor, normalized.cursor)
       : cursor;
@@ -353,12 +413,19 @@ export async function executeProducerCycle({
     });
     onReport({
       kind: "producer", producer: job.name, status,
-      consecutiveFailures: failures, ...normalized.metrics,
+      consecutiveFailures: failures, rpcRequests: actualRequests,
+      ...normalized.metrics,
       ...(job.cursorBased ? { cursor: nextCursor } : {}),
     });
     return { status, cursor: nextCursor, consecutiveFailures: failures };
   } catch (error) {
-    if (signal?.aborted) return { status: "stopped", cursor };
+    if (signal?.aborted) {
+      await settleDailyRpcBudget(pool, reservation, reservation.amount);
+      return { status: "stopped", cursor };
+    }
+    // A failed child may have issued requests before exiting; charge the full
+    // reservation rather than guessing from incomplete stdout.
+    await settleDailyRpcBudget(pool, reservation, reservation.amount);
     const failures = previous.consecutiveFailures + 1;
     const errorCode = classifyProducerError(error);
     await persistProducerOutcome(pool, job, {
@@ -367,6 +434,7 @@ export async function executeProducerCycle({
     onReport({
       kind: "producer", producer: job.name, status: "failed",
       consecutiveFailures: failures, code: errorCode,
+      rpcRequests: reservation.amount,
     });
     return { status: "failed", cursor, consecutiveFailures: failures, errorCode };
   }
@@ -383,7 +451,7 @@ export async function runProducerLoop(options) {
   while (!signal.aborted) {
     const result = await executeProducerCycle(options);
     if (result.status === "stopped" || signal.aborted) break;
-    if (result.status === "succeeded") {
+    if (result.status === "succeeded" || result.status === "paused_budget") {
       await waitForNextRun(job.intervalMs, signal);
       continue;
     }
