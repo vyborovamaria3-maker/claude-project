@@ -194,6 +194,8 @@ export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn, o
     let settled = false;
     let timeout;
     let killTimer;
+    let closed = false;
+    let terminating = false;
 
     const cleanup = () => {
       if (timeout) clearTimeout(timeout);
@@ -208,9 +210,14 @@ export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn, o
       else resolvePromise(value);
     };
     const terminate = () => {
-      if (!child || child.killed) return;
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+      if (!child || closed || terminating) return;
+      terminating = true;
+      try { child.kill("SIGTERM"); } catch {}
+      killTimer = setTimeout(() => {
+        if (!closed) {
+          try { child.kill("SIGKILL"); } catch {}
+        }
+      }, options.killGraceMs ?? KILL_GRACE_MS);
       killTimer.unref?.();
     };
     const onAbort = () => {
@@ -233,6 +240,7 @@ export function runProducerCommand(job, cursor, signal, spawnImpl = nodeSpawn, o
     child.stdout?.on("data", chunk => { stdout = appendTail(stdout, chunk); });
     child.once("error", () => finish(new Error("producer_spawn_failed")));
     child.once("close", code => {
+      closed = true;
       if (aborted || signal?.aborted) {
         finish(new Error("producer_aborted"));
         return;
