@@ -17,6 +17,7 @@ const baseEnv = {
   X_SOURCE_DATABASE_URL: "postgresql://x-source.invalid/db",
   TG_SOURCE_DATABASE_URL: "postgresql://tg-source.invalid/db",
   ALCHEMY_SOLANA_RPC_URL: "https://solana.example/rpc",
+  INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET: "1000",
 };
 
 test("producer plan is opt-in, source-scoped and bounded", () => {
@@ -51,6 +52,8 @@ test("producer plan rejects partial opt-in, missing source and unsafe RPC settin
   assert.throws(() => parseProducerPlan({
     ...baseEnv, TG_TOKEN_RESOLVER_LIMIT: "1001",
   }), /invalid_tg_token_resolver_limit/);
+  const noBudget = { ...baseEnv }; delete noBudget.INTELLIGENCE_PRODUCER_DAILY_RPC_BUDGET;
+  assert.throws(() => parseProducerPlan(noBudget), /invalid_intelligence_producer_daily_rpc_budget/);
 });
 
 test("child output parser returns only the final JSON object", () => {
@@ -69,10 +72,16 @@ test("X producer cycle persists a monotonic cursor and only safe counters", asyn
       if (sql.startsWith("SELECT cursor")) {
         return { rows: [{ cursor: "100", consecutive_failures: 2 }] };
       }
+      if (sql.startsWith("INSERT INTO intelligence_producer_rpc_budget")) {
+        return { rows: [{ usage_day: "2026-12-02" }] };
+      }
+      if (sql.startsWith("UPDATE intelligence_producer_rpc_budget")) {
+        return { rows: [], rowCount: 1 };
+      }
       return { rows: [] };
     },
   };
-  const job = { name: "x-mint-verifier", cursorBased: true };
+  const job = { name: "x-mint-verifier", cursorBased: true, rpcReservation: 20, dailyRpcBudget: 1000 };
   const reports = [];
   const result = await executeProducerCycle({
     pool, job, signal: new AbortController().signal,
@@ -90,8 +99,8 @@ test("X producer cycle persists a monotonic cursor and only safe counters", asyn
   assert.equal(result.status, "succeeded");
   assert.equal(result.cursor, "120");
   assert.equal(result.consecutiveFailures, 0);
-  assert.equal(queries.length, 3);
-  assert.equal(queries[2].values[1], "120");
+  assert.equal(queries.length, 5);
+  assert.equal(queries[4].values[1], "120");
   assert.deepEqual(reports[0], {
     kind: "producer", producer: "x-mint-verifier", status: "succeeded",
     consecutiveFailures: 0, selected: 5, scanned: 5, candidates: 2,
@@ -108,19 +117,25 @@ test("failed producer leaves the durable cursor unchanged and records a redacted
       if (sql.startsWith("SELECT cursor")) {
         return { rows: [{ cursor: "500", consecutive_failures: 1 }] };
       }
+      if (sql.startsWith("INSERT INTO intelligence_producer_rpc_budget")) {
+        return { rows: [{ usage_day: "2026-12-02" }] };
+      }
+      if (sql.startsWith("UPDATE intelligence_producer_rpc_budget")) {
+        return { rows: [], rowCount: 1 };
+      }
       return { rows: [] };
     },
   };
   const result = await executeProducerCycle({
-    pool, job: { name: "x-mint-verifier", cursorBased: true },
+    pool, job: { name: "x-mint-verifier", cursorBased: true, rpcReservation: 20, dailyRpcBudget: 1000 },
     signal: new AbortController().signal,
     execute: async () => { throw new Error("postgres://secret:password@example.invalid"); },
   });
   assert.equal(result.status, "failed");
   assert.equal(result.cursor, "500");
   assert.equal(result.consecutiveFailures, 2);
-  assert.equal(queries[2].values[1], "500");
-  assert.equal(queries[2].values[4], "producer_execution_failed");
+  assert.equal(queries[4].values[1], "500");
+  assert.equal(queries[4].values[4], "producer_execution_failed");
   assert.equal(JSON.stringify(queries).includes("password"), false);
 });
 
@@ -132,18 +147,57 @@ test("TG partial result is recorded without inventing a cursor", async () => {
       if (sql.startsWith("SELECT cursor")) {
         return { rows: [{ cursor: "0", consecutive_failures: 0 }] };
       }
+      if (sql.startsWith("INSERT INTO intelligence_producer_rpc_budget")) {
+        return { rows: [{ usage_day: "2026-12-02" }] };
+      }
+      if (sql.startsWith("UPDATE intelligence_producer_rpc_budget")) {
+        return { rows: [], rowCount: 1 };
+      }
       return { rows: [] };
     },
   };
   const result = await executeProducerCycle({
-    pool, job: { name: "tg-token-resolver", cursorBased: false },
+    pool, job: { name: "tg-token-resolver", cursorBased: false, rpcReservation: 100, dailyRpcBudget: 1000 },
     signal: new AbortController().signal,
     execute: async () => ({ checked: 10, verified: 4, rejected: 3, deferred: 3 }),
   });
   assert.equal(result.status, "partial");
   assert.equal(result.cursor, "0");
-  assert.equal(queries[2].values[1], "0");
-  assert.equal(queries[2].values[2], "partial");
+  assert.equal(queries[4].values[1], "0");
+  assert.equal(queries[4].values[2], "partial");
+});
+
+
+test("daily RPC budget pauses a producer before it can spawn a child", async () => {
+  const queries = [];
+  let executed = false;
+  const pool = {
+    async query(sql, values = []) {
+      queries.push({ sql, values });
+      if (sql.startsWith("SELECT cursor")) {
+        return { rows: [{ cursor: "700", consecutive_failures: 3 }] };
+      }
+      if (sql.startsWith("INSERT INTO intelligence_producer_rpc_budget")) {
+        return { rows: [] };
+      }
+      return { rows: [] };
+    },
+  };
+  const result = await executeProducerCycle({
+    pool,
+    job: {
+      name: "x-mint-verifier", cursorBased: true,
+      rpcReservation: 20, dailyRpcBudget: 100,
+    },
+    signal: new AbortController().signal,
+    execute: async () => { executed = true; return {}; },
+  });
+  assert.equal(result.status, "paused_budget");
+  assert.equal(result.cursor, "700");
+  assert.equal(executed, false);
+  assert.equal(queries[2].values[0], 20);
+  assert.equal(queries[3].values[2], "paused_budget");
+  assert.equal(queries[3].values[4], "daily_rpc_budget_exhausted");
 });
 
 test("producer scheduler acquires and releases a process-wide PostgreSQL advisory lock", async () => {
@@ -163,6 +217,12 @@ test("producer scheduler acquires and releases a process-wide PostgreSQL advisor
       if (sql.startsWith("SELECT cursor")) {
         return { rows: [{ cursor: "0", consecutive_failures: 0 }] };
       }
+      if (sql.startsWith("INSERT INTO intelligence_producer_rpc_budget")) {
+        return { rows: [{ usage_day: "2026-12-02" }] };
+      }
+      if (sql.startsWith("UPDATE intelligence_producer_rpc_budget")) {
+        return { rows: [], rowCount: 1 };
+      }
       return { rows: [] };
     },
   };
@@ -172,6 +232,7 @@ test("producer scheduler acquires and releases a process-wide PostgreSQL advisor
     signal: controller.signal,
     jobs: [{
       name: "tg-token-resolver", cursorBased: false,
+      rpcReservation: 1, dailyRpcBudget: 1000,
       intervalMs: 1000, retryBaseMs: 1000, retryMaxMs: 2000,
     }],
     execute: async () => ({ checked: 1, verified: 1, rejected: 0, deferred: 0 }),
