@@ -174,7 +174,7 @@ foreground producer scheduler. X and TG use bounded existing mint-verification
 entrypoints; Blockchain remains an outbox-delivery source, not a new collector.
 The scheduler uses an X cursor in Intelligence PostgreSQL, a shared daily RPC
 reservation ledger, a PostgreSQL advisory lock, child timeouts and sanitized
-result reporting. It requires additive migration 020 and remains default-off.
+result reporting. It requires additive migration 021 and remains default-off.
 
 This is source-code implementation only. CI and live provider execution must
 be recorded separately. No production source, destination, credentials, RPC,
