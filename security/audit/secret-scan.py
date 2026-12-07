@@ -45,12 +45,7 @@ PLACEHOLDERS = (
     "your_token",
     "your_bot_token",
     "replace-with-",
-    "example.com",
     "ChangeMe",
-    "testpass",
-    "password",
-    "changeme",
-    "dummy",
 )
 
 TEXT_SUFFIXES = {
