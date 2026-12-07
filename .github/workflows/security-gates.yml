@@ -157,7 +157,6 @@ jobs:
           vuln-type: "os,library"
           severity: "HIGH,CRITICAL"
       - name: Production dependency audit
-        env:
         run: |
           npm audit --omit=dev --json > "$RUNNER_TEMP/subscription-npm-audit.json" || true
           node ../security/audit/npm-audit-policy.mjs "$RUNNER_TEMP/subscription-npm-audit.json"
