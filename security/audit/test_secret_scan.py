@@ -31,7 +31,8 @@ class SecretScanTests(unittest.TestCase):
 
     def test_database_url_credentials_are_detected(self):
         findings = set()
-        secret_scan.scan_line("settings.py", "DATABASE_URL=postgresql://service:verylongsecret@db.example:5432/app", findings)
+        database_url = "postgresql://service:" + "verylong" + "secret" + "@db.example:5432/app"
+        secret_scan.scan_line("settings.py", f"DATABASE_URL={database_url}", findings)
         self.assertIn(("settings.py", "postgres-credential-url"), findings)
 
 
