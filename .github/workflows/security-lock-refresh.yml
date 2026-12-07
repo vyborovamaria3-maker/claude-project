@@ -37,16 +37,52 @@ jobs:
           node-version: '22'
       - name: Refresh MCP servers lockfile
         working-directory: mcp-servers
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Refresh solana-launcher lockfile
         working-directory: solana-launcher
-        run: npm install --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+        run: |
+          npm install --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit --no-fund
       - name: Refresh subscription-service lockfile
         working-directory: solana-subscription-service
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Refresh X Collector lockfile
         working-directory: x-collector
-        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Verify patched transitive dependency versions
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const files = [
+            'mcp-servers/package-lock.json',
+            'solana-launcher/package-lock.json',
+            'solana-subscription-service/package-lock.json',
+            'x-collector/package-lock.json',
+          ];
+          let failed = false;
+          for (const file of files) {
+            const lock = JSON.parse(fs.readFileSync(file, 'utf8'));
+            for (const [path, pkg] of Object.entries(lock.packages || {})) {
+              const name = path.split('/node_modules/').pop();
+              if (name === 'ws' && !['7.5.14', '8.23.1'].includes(pkg.version)) {
+                console.error(`${file}: ${path} remains at vulnerable/unapproved ws@${pkg.version}`);
+                failed = true;
+              }
+              if (name === 'cross-spawn' && !['6.0.7', '7.1.2'].includes(pkg.version)) {
+                console.error(`${file}: ${path} remains at vulnerable/unapproved cross-spawn@${pkg.version}`);
+                failed = true;
+              }
+            }
+          }
+          if (failed) process.exit(1);
+          console.log('All ws and cross-spawn lockfile entries are on patched releases.');
+          NODE
       - name: Commit refreshed lockfiles
         run: |
           git config user.name 'security-audit-bot'
