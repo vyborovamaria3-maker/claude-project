@@ -113,12 +113,26 @@ def redact_known_test_fixtures(path: str, line: str) -> str:
     return line
 
 
+def is_known_public_client_key(path: str, rule: Rule, line: str) -> bool:
+    # Windsurf's Firebase key is a public client identifier embedded in the
+    # upstream OAuth flow, not a service-account credential. Keep this
+    # exception scoped to this exact constant and file; all other Google keys
+    # remain reportable and the provider-side API restrictions must be checked.
+    return (
+        path == "cockpit-tools/src-tauri/src/modules/windsurf_oauth.rs"
+        and rule.name == "google-api-key"
+        and "FIREBASE_API_KEY" in line
+    )
+
+
 def scan_line(path: str, line: str, findings: set[tuple[str, str]]) -> None:
     line = redact_known_test_fixtures(path, line)
     for rule in RULES:
         for match in rule.pattern.finditer(line):
             # Ignore only a matched token that is itself a known placeholder.
             # A placeholder elsewhere on the same source line must not hide a real key.
+            if is_known_public_client_key(path, rule, line):
+                continue
             if not is_placeholder(match.group(0)):
                 findings.add((path, rule.name))
 
