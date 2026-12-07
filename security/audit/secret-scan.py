@@ -45,6 +45,7 @@ PLACEHOLDERS = (
     "your_token",
     "your_bot_token",
     "replace-with-",
+    "${",
     "ChangeMe",
 )
 
