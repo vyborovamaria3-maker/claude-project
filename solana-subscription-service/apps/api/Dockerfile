@@ -18,6 +18,7 @@ RUN npm run build -w @solsub/shared && npm run build -w @solsub/api
 # Migration-only image retains the Prisma CLI and tsx from devDependencies.
 # The API runner below deliberately excludes npm and never applies migrations.
 FROM build AS migrator
+RUN apk upgrade --no-cache libcrypto3 libssl3
 ENV NODE_ENV=production
 # Only the migration-profile image needs psql to grant/revoke the short-lived
 # database CREATE privilege required by the immutable Prisma initial migration.
@@ -25,6 +26,7 @@ RUN apk add --no-cache postgresql-client
 USER node
 
 FROM node:22-alpine AS runner
+RUN apk upgrade --no-cache libcrypto3 libssl3
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
