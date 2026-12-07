@@ -10,6 +10,7 @@ RUN npm run build && npm prune --omit=dev
 RUN find scripts -name '*.cjs' -exec cp --parents {} dist/ \;
 
 FROM node:22-bookworm-slim
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
