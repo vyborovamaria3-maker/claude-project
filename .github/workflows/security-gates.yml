@@ -24,7 +24,7 @@ permissions:
 # the comment, is the security boundary.
 jobs:
   secret-scan:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
     timeout-minutes: 15
     steps:
@@ -46,7 +46,7 @@ jobs:
         run: python3 security/audit/secret-scan.py --mode history
 
   frontend-security:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
     timeout-minutes: 25
     defaults:
@@ -73,7 +73,7 @@ jobs:
         run: npm audit --audit-level=high
 
   backend-security:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
     timeout-minutes: 25
     env:
@@ -111,7 +111,7 @@ jobs:
         run: pip-audit
 
   subscription-service-security:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
     timeout-minutes: 25
     defaults:
@@ -164,7 +164,7 @@ jobs:
         run: npm audit --audit-level=high
 
   legacy-miniapp-security:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
     timeout-minutes: 20
     defaults:
@@ -188,7 +188,7 @@ jobs:
 
 
   npm-dependency-audit:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     name: Audit remaining npm workspaces
     runs-on: ubuntu-latest
     strategy:
@@ -217,7 +217,7 @@ jobs:
         run: npm audit --audit-level=high
 
   python-dependency-audit:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     name: Audit Python requirements
     runs-on: ubuntu-latest
     strategy:
@@ -243,7 +243,7 @@ jobs:
         run: pip-audit -r "${{ matrix.requirements }}"
 
   go-vulnerability-audit:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     name: Audit Go modules with govulncheck
     runs-on: ubuntu-latest
     strategy:
@@ -267,7 +267,7 @@ jobs:
         run: govulncheck -C "${{ matrix.work-dir }}" ./...
 
   rust-dependency-audit:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     name: Audit Rust dependencies with RustSec
     runs-on: ubuntu-latest
     steps:
@@ -286,7 +286,7 @@ jobs:
 
 
   trivy-repository-scan:
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     name: Scan repository dependencies and secrets with Trivy
     runs-on: ubuntu-latest
     steps:
