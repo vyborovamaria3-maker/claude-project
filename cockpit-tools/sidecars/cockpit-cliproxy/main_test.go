@@ -3601,6 +3601,7 @@ func TestRelayServerHandlesCORSPreflight(t *testing.T) {
 	router := testRelayRouter(&fakeRuntime{})
 
 	req := httptest.NewRequest(http.MethodOptions, "/v1/responses", nil)
+	req.Header.Set("Origin", "tauri://localhost")
 	req.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -3608,9 +3609,45 @@ func TestRelayServerHandlesCORSPreflight(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("unexpected status: %d", w.Code)
 	}
-	if w.Header().Get("Access-Control-Allow-Origin") != "*" ||
-		w.Header().Get("Access-Control-Allow-Headers") != "*" {
+	if w.Header().Get("Access-Control-Allow-Origin") != "tauri://localhost" ||
+		w.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, X-Api-Key, X-Goog-Api-Key" ||
+		w.Header().Get("Vary") != "Origin" {
 		t.Fatalf("unexpected CORS headers: %#v", w.Header())
+	}
+}
+
+func TestRelayServerRejectsUntrustedOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := testRelayRouter(&fakeRuntime{})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Origin", "https://attacker.example")
+	req.Header.Set("Authorization", "Bearer client-key")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("untrusted origin status = %d, want 403", w.Code)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("untrusted origin must not receive CORS access, got %q", got)
+	}
+}
+
+func TestRelayServerAllowsNativeClientWithoutOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := testRelayRouter(&fakeRuntime{})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer client-key")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("native request status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("native request should not receive a CORS origin header, got %q", got)
 	}
 }
 
