@@ -2360,6 +2360,7 @@ func TestRelayServerExecutesNonStreamingRequestThroughRuntime(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5.5","input":"hello","stream":false}`))
 	req.Header.Set("Authorization", "Bearer client-key")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "tauri://localhost")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -2378,8 +2379,8 @@ func TestRelayServerExecutesNonStreamingRequestThroughRuntime(t *testing.T) {
 	if runtime.lastOpts.Headers.Get("Authorization") != "Bearer client-key" {
 		t.Fatalf("request headers should be forwarded to CPA executor")
 	}
-	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatalf("CORS header should match CPA server behavior")
+	if w.Header().Get("Access-Control-Allow-Origin") != "tauri://localhost" || w.Header().Get("Vary") != "Origin" {
+		t.Fatalf("trusted browser request should receive origin-specific CORS headers")
 	}
 }
 
