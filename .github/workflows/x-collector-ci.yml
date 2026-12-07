@@ -20,7 +20,7 @@ jobs:
         image: postgres:16
         env:
           POSTGRES_USER: collector
-          POSTGRES_PASSWORD: isolated_ci_fixture
+          POSTGRES_PASSWORD: replace-with-ci-test-password-1
           POSTGRES_DB: x_collector_test
         ports: ['5432:5432']
         options: >-
@@ -49,14 +49,14 @@ jobs:
       - run: node scripts/check-built-runtime.cjs
       - run: npm run test:db
         env:
-          RUNTIME_TEST_DATABASE_URL: postgresql://collector:isolated_ci_fixture@127.0.0.1:5432/x_collector_test
+          RUNTIME_TEST_DATABASE_URL: postgresql://collector:replace-with-ci-test-password-1@127.0.0.1:5432/x_collector_test
       - run: npm run test:postgres
         env:
-          REPLY_TEST_DATABASE_URL: postgresql://collector:isolated_ci_fixture@127.0.0.1:5432/x_collector_test
+          REPLY_TEST_DATABASE_URL: postgresql://collector:replace-with-ci-test-password-1@127.0.0.1:5432/x_collector_test
 
       - name: PostgreSQL backup and isolated restore round-trip
         env:
-          DATABASE_URL: postgresql://collector:isolated_ci_fixture@127.0.0.1:5432/x_collector_test
+          DATABASE_URL: postgresql://collector:replace-with-ci-test-password-1@127.0.0.1:5432/x_collector_test
         shell: bash
         run: |
           set -euo pipefail
