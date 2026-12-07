@@ -39,6 +39,15 @@ class SecretScanTests(unittest.TestCase):
         )
         self.assertEqual(findings, set())
 
+    def test_environment_variable_dsn_template_is_not_a_secret(self):
+        findings = set()
+        secret_scan.scan_line(
+            "docker-compose.yaml",
+            "DATABASE_URL=postgresql://app:${DB_PASSWORD:?set_DB_PASSWORD}@db:5432/app",
+            findings,
+        )
+        self.assertEqual(findings, set())
+
     def test_google_api_key_in_other_file_is_still_detected(self):
         findings = set()
         key = "AIza" + ("A" * 35)
