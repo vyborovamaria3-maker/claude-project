@@ -7,7 +7,7 @@ services:
     container_name: ai-reply-guy-db
     environment:
       POSTGRES_USER: ai_reply_guy
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}
       POSTGRES_DB: ai_reply_guy
     ports:
       - "127.0.0.1:5432:5432"
@@ -25,9 +25,9 @@ services:
     container_name: ai-reply-guy-redis
     ports:
       - "127.0.0.1:6379:6379"
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set_REDIS_PASSWORD}"]
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set_REDIS_PASSWORD}
     volumes:
       - redis_data:/data
     healthcheck:
@@ -44,8 +44,8 @@ services:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?set_RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set_RABBITMQ_PASSWORD}
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -59,12 +59,12 @@ services:
     build: ./backend
     container_name: ai-reply-guy-backend
     environment:
-      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
-      REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY}
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
+      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
+      REDIS_URL: redis://:${REDIS_PASSWORD:?set_REDIS_PASSWORD}@redis:6379/0
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?set_RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set_RABBITMQ_PASSWORD}@rabbitmq:5672/
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set_ENCRYPTION_KEY}
+      JWT_SECRET: ${JWT_SECRET:?set_JWT_SECRET}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set_TELEGRAM_BOT_TOKEN}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_PROVIDER: openai
     ports:
@@ -85,9 +85,9 @@ services:
     build: ./telegram-bot
     container_name: ai-reply-guy-telegram
     environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set_TELEGRAM_BOT_TOKEN}
       API_URL: http://backend:8000
-      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
+      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
     depends_on:
       - backend
     volumes:
@@ -99,9 +99,9 @@ services:
     build: ./worker
     container_name: ai-reply-guy-worker
     environment:
-      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
+      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
       REDIS_URL: redis://redis:6379/0
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:?set RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672/
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?set_RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set_RABBITMQ_PASSWORD}@rabbitmq:5672/
       LLM_API_KEY: ${LLM_API_KEY:-}
     depends_on:
       postgres:
