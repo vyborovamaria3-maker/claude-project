@@ -1,0 +1,37 @@
+import importlib.util
+from pathlib import Path
+import unittest
+
+MODULE_PATH = Path(__file__).with_name("secret-scan.py")
+SPEC = importlib.util.spec_from_file_location("secret_scan", MODULE_PATH)
+assert SPEC is not None and SPEC.loader is not None
+secret_scan = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(secret_scan)
+
+
+class SecretScanTests(unittest.TestCase):
+    def test_placeholder_elsewhere_on_line_does_not_hide_real_token(self):
+        findings = set()
+        token = "sk-" + ("A" * 28)
+        secret_scan.scan_line("sample.py", f"example = 'YOUR_API_KEY'; actual = '{token}'", findings)
+        self.assertIn(("sample.py", "api-key-sk-prefix"), findings)
+
+    def test_placeholder_token_is_ignored(self):
+        findings = set()
+        secret_scan.scan_line("sample.env", "API_KEY=sk-replace-with-your-api-key-placeholder", findings)
+        self.assertEqual(findings, set())
+
+    def test_github_fine_grained_token_is_detected(self):
+        findings = set()
+        token = "github_pat_" + ("A" * 30)
+        secret_scan.scan_line("config.yaml", f"token: {token}", findings)
+        self.assertIn(("config.yaml", "github-fine-grained-token"), findings)
+
+    def test_database_url_credentials_are_detected(self):
+        findings = set()
+        secret_scan.scan_line("settings.py", "DATABASE_URL=postgresql://service:verylongsecret@db.example:5432/app", findings)
+        self.assertIn(("settings.py", "postgres-credential-url"), findings)
+
+
+if __name__ == "__main__":
+    unittest.main()
