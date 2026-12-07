@@ -897,6 +897,11 @@ func (p *requestPolicy) middleware() gin.HandlerFunc {
 		startedAt := time.Now()
 		requestID := ensureRequestID(c)
 		spec := p.lookupAPIKey(c.Request)
+		if spec == nil {
+			writeAPIError(c, http.StatusUnauthorized, "missing or invalid API key", "invalid_api_key")
+			c.Abort()
+			return
+		}
 		requestKind := requestKindFromPath(c.Request.URL.Path)
 		clientInstanceID := extractClientInstanceID(c.Request)
 		if clientInstanceID != "" {
