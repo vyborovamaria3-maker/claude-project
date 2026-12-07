@@ -21,8 +21,6 @@ COPY package.json ./
 COPY migrations ./migrations
 COPY config ./config
 COPY public ./public
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \\
-    && ! command -v npm && ! command -v npx \\
-    && mkdir -p /app/logs /app/data && chown -R node:node /app
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack && ! command -v npm && ! command -v npx && mkdir -p /app/logs /app/data && chown -R node:node /app
 USER node
 CMD ["node", "dist/scripts/reply/api.js"]
