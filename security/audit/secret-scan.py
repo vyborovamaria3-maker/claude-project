@@ -22,6 +22,15 @@ RULES = [
     Rule("private-key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
     Rule("aws-access-key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     Rule("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b")),
+    Rule("github-fine-grained-token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    Rule("gitlab-token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    Rule("slack-token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    Rule("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    Rule("stripe-secret-key", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b")),
+    Rule("huggingface-token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
+    Rule("npm-token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}\b")),
+    Rule("postgres-credential-url", re.compile(r"\bpostgres(?:ql)?://[^:/\s]+:[^@\s/]{8,}@")),
+    Rule("mongodb-credential-url", re.compile(r"\bmongodb(?:\+srv)?://[^:/\s]+:[^@\s/]{8,}@")),
     Rule("api-key-sk-prefix", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     Rule("telegram-bot-token", re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b")),
     Rule("helius-api-key", re.compile(r"api-key=[A-Za-z0-9_-]{20,}", re.IGNORECASE)),
@@ -42,6 +51,16 @@ PLACEHOLDERS = (
 TEXT_SUFFIXES = {
     ".env", ".example", ".ini", ".json", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx",
     ".py", ".yml", ".yaml", ".toml", ".md", ".txt", ".sh", ".conf", ".properties",
+    ".lock", ".sum", ".mod", ".go", ".rs", ".java", ".kt", ".gradle", ".xml", ".cfg",
+    ".html", ".htm", ".css", ".scss", ".vue", ".svelte", ".sql", ".tf", ".tfvars",
+    ".tfstate", ".plist", ".xcconfig", ".crt", ".cer", ".key", ".pem", ".p12", ".pfx",
+    ".mobileprovision",
+}
+
+TEXT_FILENAMES = {
+    ".editorconfig", ".gitignore", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
+    "Dockerfile", "Containerfile", "Jenkinsfile", "Makefile", "Procfile", "credentials",
+    "secrets",
 }
 
 # These findings are confined to legacy commits. Current and diff scans remain
@@ -65,16 +84,18 @@ LEGACY_HISTORY_FINDINGS = {
 }
 
 
-def is_placeholder(line: str) -> bool:
-    return any(marker in line for marker in PLACEHOLDERS)
+def is_placeholder(value: str) -> bool:
+    normalized = value.casefold()
+    return any(marker.casefold() in normalized for marker in PLACEHOLDERS)
 
 
 def scan_line(path: str, line: str, findings: set[tuple[str, str]]) -> None:
-    if is_placeholder(line):
-        return
     for rule in RULES:
-        if rule.pattern.search(line):
-            findings.add((path, rule.name))
+        for match in rule.pattern.finditer(line):
+            # Ignore only a matched token that is itself a known placeholder.
+            # A placeholder elsewhere on the same source line must not hide a real key.
+            if not is_placeholder(match.group(0)):
+                findings.add((path, rule.name))
 
 
 def scan_current(findings: set[tuple[str, str]]) -> None:
@@ -86,7 +107,7 @@ def scan_current(findings: set[tuple[str, str]]) -> None:
         file_path = Path(path)
         if not file_path.is_file():
             continue
-        if file_path.suffix.lower() not in TEXT_SUFFIXES and ".env" not in file_path.name and file_path.name != ".editorconfig":
+        if file_path.suffix.lower() not in TEXT_SUFFIXES and ".env" not in file_path.name and file_path.name not in TEXT_FILENAMES:
             continue
         try:
             with file_path.open("r", encoding="utf-8", errors="ignore") as handle:
