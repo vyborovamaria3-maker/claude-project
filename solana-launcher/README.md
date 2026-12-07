@@ -138,7 +138,7 @@ psql -U ai_reply_guy -d ai_reply_guy -f migrations/012_ai_reply_guy.sql
 ### Redis & RabbitMQ
 ```bash
 # Redis
-docker-compose exec redis redis-cli -a "$REDIS_PASSWORD" ping
+docker-compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" ping'
 
 # RabbitMQ
 docker-compose ps | grep rabbitmq
