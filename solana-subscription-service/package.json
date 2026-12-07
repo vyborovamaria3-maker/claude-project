@@ -48,7 +48,7 @@
     "braces": "$braces",
     "body-parser": "1.20.9",
     "cross-spawn": "^7.1.2",
-    "ws": "^8.23.0",
+    "ws": "^8.23.1",
     "jayson": {
       "ws": "^7.5.14"
     },
