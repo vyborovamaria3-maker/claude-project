@@ -1,11 +1,13 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import sys
 
 MODULE_PATH = Path(__file__).with_name("secret-scan.py")
 SPEC = importlib.util.spec_from_file_location("secret_scan", MODULE_PATH)
 assert SPEC is not None and SPEC.loader is not None
 secret_scan = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = secret_scan
 SPEC.loader.exec_module(secret_scan)
 
 
