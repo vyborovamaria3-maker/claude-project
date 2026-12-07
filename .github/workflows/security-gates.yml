@@ -3,6 +3,10 @@ name: Security Gates
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -36,7 +40,7 @@ jobs:
           AUDIT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 security/audit/secret-scan.py --mode diff --base "$AUDIT_BASE_SHA" --head "$AUDIT_HEAD_SHA"
       - name: Scan full git history for secrets (pre-merge safety net)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule'
         run: python3 security/audit/secret-scan.py --mode history
 
   frontend-security:
@@ -77,7 +81,6 @@ jobs:
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
     timeout-minutes: 25
     env:
-      SECRET_KEY: a9f4c2e8d7b1f6a3c9e5d2b8f7a4c1e9d6b3f8a2c5e7d4b9a1f3c6e8d2b7a5c9
       ENVIRONMENT: test
       DEBUG: "false"
     defaults:
@@ -90,6 +93,8 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: solana-launcher/backend/pyproject.toml
+      - name: Generate an ephemeral test-only secret
+        run: python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48))" >> "$GITHUB_ENV"
       - name: Install backend and audit tool
         run: |
           python -m pip install --upgrade "setuptools>=83"
@@ -190,3 +195,95 @@ jobs:
         run: npm run build
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high
+
+
+  npm-dependency-audit:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    name: Audit remaining npm workspaces
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        directory:
+          - cockpit-tools
+          - mcp-servers
+          - memecoin-intelligence
+          - telegram-miniapp/backend-new
+          - telegram-miniapp/bot
+          - telegram-miniapp/frontend
+          - tg-collector
+          - x-collector
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
+      - name: Audit all locked dependencies
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --audit-level=high
+
+  python-dependency-audit:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    name: Audit Python requirements
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        requirements:
+          - admin-site/requirements.txt
+          - intelligence/requirements.txt
+          - intelligence/requirements-sentiment.txt
+          - memecoin-intelligence/ai/qwen-service/requirements.txt
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit
+        run: python -m pip install --disable-pip-version-check --no-cache-dir pip-audit
+      - name: Audit requirements
+        run: pip-audit -r "${{ matrix.requirements }}"
+
+  go-vulnerability-audit:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    name: Audit Go modules with govulncheck
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        work-dir:
+          - cockpit-tools/sidecars/cockpit-cliproxy
+          - cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
+        with:
+          go-version-input: "1.26.0"
+          work-dir: ${{ matrix.work-dir }}
+          go-package: ./...
+
+  rust-dependency-audit:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    name: Audit Rust dependencies with RustSec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
+        with:
+          toolchain: stable
+          rustflags: ""
+          cache: false
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.24.0 --locked
+      - name: Audit Cargo.lock
+        run: cargo audit --file cockpit-tools/src-tauri/Cargo.lock
