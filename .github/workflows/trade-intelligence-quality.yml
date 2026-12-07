@@ -142,7 +142,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
-          node-version: 20
+          node-version: 22
       - name: Install Qwen service
         run: npm install --no-audit --no-fund
 
