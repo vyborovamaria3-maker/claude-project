@@ -4437,11 +4437,31 @@ func (s *relayServer) handleResetAuthState(c *gin.Context) {
 	})
 }
 
+// Only the desktop webview and the local development UI may read the
+// loopback sidecar API from a browser. Native clients omit Origin and remain
+// supported. Wildcard CORS would let arbitrary websites probe and read a
+// locally running sidecar service.
+var allowedSidecarOrigins = map[string]struct{}{
+	"tauri://localhost":      {},
+	"http://tauri.localhost": {},
+	"https://tauri.localhost": {},
+	"http://localhost:1420":  {},
+	"http://127.0.0.1:1420":  {},
+}
+
 func corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		c.Header("Access-Control-Allow-Origin", "*")
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		c.Header("Access-Control-Allow-Headers", "*")
+		origin := strings.TrimSpace(c.GetHeader("Origin"))
+		if origin != "" {
+			if _, allowed := allowedSidecarOrigins[origin]; !allowed {
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Vary", "Origin")
+			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Api-Key, X-Goog-Api-Key")
+		}
 		if c.Request != nil && c.Request.Method == http.MethodOptions {
 			c.AbortWithStatus(http.StatusNoContent)
 			return
