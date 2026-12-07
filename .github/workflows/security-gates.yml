@@ -94,7 +94,6 @@ jobs:
         run: python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48))" >> "$GITHUB_ENV"
       - name: Install backend and audit tool
         run: |
-          echo "SECRET_KEY=$(python -c 'import secrets; print(secrets.token_urlsafe(48))')" >> "$GITHUB_ENV"
           python -m pip install --upgrade "setuptools>=83"
           python -m pip install -e ".[dev]"
           python -m pip install pip-audit
