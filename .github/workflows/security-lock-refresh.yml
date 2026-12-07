@@ -47,7 +47,7 @@ jobs:
         run: npm install --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit --no-fund
       - name: Refresh subscription-service lockfile
         working-directory: solana-subscription-service
-        run: npm install --package-lock-only --ignore-scripts
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Refresh X Collector lockfile
         working-directory: x-collector
         run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
