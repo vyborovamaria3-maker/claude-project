@@ -230,6 +230,8 @@ jobs:
           - intelligence/requirements.txt
           - intelligence/requirements-sentiment.txt
           - memecoin-intelligence/ai/qwen-service/requirements.txt
+          - solana-launcher/backend/requirements.txt
+          - x-collector/scripts/author-outcomes/requirements.txt
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -283,3 +285,23 @@ jobs:
         run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Audit Cargo.lock
         run: cargo audit --file cockpit-tools/src-tauri/Cargo.lock
+
+
+  trivy-repository-scan:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    name: Scan repository dependencies and secrets with Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Scan all tracked dependency manifests and source files
+        uses: aquasecurity/trivy-action@ed142fd7e8c2b4a5a9a7d2c7c6c3b6e5a1a6c8f2
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          ignore-unfixed: false
+          format: table
