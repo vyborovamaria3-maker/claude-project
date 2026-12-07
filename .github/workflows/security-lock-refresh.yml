@@ -23,7 +23,7 @@ jobs:
     # an account/access-control fence, NOT a commit-provenance fence: it
     # does not verify who authored the commits already on the branch.
     if: >-
-      github.head_ref == 'security/full-audit-20260818' &&
+      github.head_ref == 'security/audit-remediation-20261207' &&
       github.event.pull_request.head.repo.full_name == 'vyborovamaria3-maker/claude-project' &&
       github.event.pull_request.user.login == 'vyborovamaria3-maker' &&
       github.actor == 'vyborovamaria3-maker'
@@ -45,11 +45,17 @@ jobs:
       - name: Refresh subscription-service lockfile
         working-directory: solana-subscription-service
         run: npm install --package-lock-only --ignore-scripts
+      - name: Refresh MCP servers lockfile
+        working-directory: mcp-servers
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Refresh X Collector lockfile
+        working-directory: x-collector
+        run: npm install --package-lock-only --ignore-scripts
       - name: Commit refreshed lockfiles
         run: |
           git config user.name 'security-audit-bot'
           git config user.email 'security-audit-bot@users.noreply.github.com'
-          git add solana-launcher/package-lock.json solana-subscription-service/package-lock.json
+          git add solana-launcher/package-lock.json solana-subscription-service/package-lock.json mcp-servers/package-lock.json x-collector/package-lock.json
           if git diff --cached --quiet; then
             echo 'Lockfiles already current.'
             exit 0
