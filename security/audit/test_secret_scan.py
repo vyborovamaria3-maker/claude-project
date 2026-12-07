@@ -29,6 +29,22 @@ class SecretScanTests(unittest.TestCase):
         secret_scan.scan_line("config.yaml", f"token: {token}", findings)
         self.assertIn(("config.yaml", "github-fine-grained-token"), findings)
 
+    def test_vendor_public_firebase_client_key_exception_is_path_scoped(self):
+        findings = set()
+        key = "AIza" + ("A" * 35)
+        secret_scan.scan_line(
+            "cockpit-tools/src-tauri/src/modules/windsurf_oauth.rs",
+            f'const FIREBASE_API_KEY: &str = "{key}";',
+            findings,
+        )
+        self.assertEqual(findings, set())
+
+    def test_google_api_key_in_other_file_is_still_detected(self):
+        findings = set()
+        key = "AIza" + ("A" * 35)
+        secret_scan.scan_line("settings.py", f"API_KEY={key}", findings)
+        self.assertIn(("settings.py", "google-api-key"), findings)
+
     def test_database_url_credentials_are_detected(self):
         findings = set()
         database_url = "postgresql://service:" + "verylong" + "secret" + "@db.example:5432/app"
