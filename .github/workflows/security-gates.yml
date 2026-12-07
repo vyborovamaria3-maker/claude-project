@@ -68,6 +68,8 @@ jobs:
         run: |
           npm audit --omit=dev --json > "$RUNNER_TEMP/frontend-npm-audit.json" || true
           node ../security/audit/npm-audit-policy.mjs "$RUNNER_TEMP/frontend-npm-audit.json"
+      - name: Full dependency audit (including development tooling)
+        run: npm audit --audit-level=high
 
   backend-security:
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
@@ -158,6 +160,8 @@ jobs:
         run: |
           npm audit --omit=dev --json > "$RUNNER_TEMP/subscription-npm-audit.json" || true
           node ../security/audit/npm-audit-policy.mjs "$RUNNER_TEMP/subscription-npm-audit.json"
+      - name: Full dependency audit (including development tooling)
+        run: npm audit --audit-level=high
 
   legacy-miniapp-security:
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
@@ -250,11 +254,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: golang/govulncheck-action@032d45514ae346b1db93c04b0c90b841c370344f # v1.1.0
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version-input: "1.26.0"
-          work-dir: ${{ matrix.work-dir }}
-          go-package: ./...
+          go-version: "1.26.0"
+          cache: true
+          cache-dependency-path: ${{ matrix.work-dir }}/go.sum
+      - name: Install pinned govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+      - name: Scan Go packages
+        run: govulncheck -C "${{ matrix.work-dir }}" ./...
 
   rust-dependency-audit:
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
@@ -270,6 +278,6 @@ jobs:
           rustflags: ""
           cache: false
       - name: Install cargo-audit
-        run: cargo install cargo-audit --version 0.24.0 --locked
+        run: cargo install cargo-audit --version 0.23.0 --locked
       - name: Audit Cargo.lock
         run: cargo audit --file cockpit-tools/src-tauri/Cargo.lock
