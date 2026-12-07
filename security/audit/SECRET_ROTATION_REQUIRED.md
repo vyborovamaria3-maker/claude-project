@@ -18,7 +18,7 @@ Status: **UNVERIFIED — confirm rotation or revoke now**
 
 ## 2. External custom API credential — SEC-013
 
-Status: **ROTATION REQUIRED**
+Status: **UNVERIFIED — confirm rotation or revoke now**
 
 1. Revoke the exposed `sk-`-prefixed credential at the custom API provider that issued it.
 2. Generate a replacement credential with the minimum permissions needed.
