@@ -65,7 +65,7 @@ TEXT_SUFFIXES = {
 TEXT_FILENAMES = {
     ".editorconfig", ".gitignore", ".npmrc", ".pypirc", ".netrc", ".git-credentials",
     "Dockerfile", "Containerfile", "Jenkinsfile", "Makefile", "Procfile", "credentials",
-    "secrets",
+    "secrets", "config",
 }
 
 # These findings are confined to legacy commits. Current and diff scans remain
@@ -137,7 +137,8 @@ def scan_current(findings: set[tuple[str, str]]) -> None:
         file_path = Path(path)
         if not file_path.is_file():
             continue
-        if file_path.suffix.lower() not in TEXT_SUFFIXES and ".env" not in file_path.name and file_path.name not in TEXT_FILENAMES:
+        is_container_file = file_path.name.lower().startswith(("dockerfile", "containerfile"))
+        if file_path.suffix.lower() not in TEXT_SUFFIXES and ".env" not in file_path.name and file_path.name not in TEXT_FILENAMES and not is_container_file:
             continue
         try:
             with file_path.open("r", encoding="utf-8", errors="ignore") as handle:
