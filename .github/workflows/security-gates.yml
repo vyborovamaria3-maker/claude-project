@@ -296,7 +296,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan all tracked dependency manifests and source files
-        uses: aquasecurity/trivy-action@ed142fd7e8c2b4a5a9a7d2c7c6c3b6e5a1a6c8f2
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scan-ref: .
