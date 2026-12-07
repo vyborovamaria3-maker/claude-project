@@ -99,7 +99,7 @@ def redact_known_test_fixtures(path: str, line: str) -> str:
     # apply to current, diff and history scans; any other value remains strict.
     if path == "cockpit-tools/src-tauri/src/modules/codex_account.rs":
         line = re.sub(
-            r"\\bsk-[A-Za-z0-9_-]{20,}\\b",
+            r"\bsk-[A-Za-z0-9_-]{20,}\b",
             lambda match: "fixture" if hashlib.sha256(match[0].encode()).hexdigest()
             == "13f7e1d8306cc3e62c4ba13234c9a0441816f85067c8d83e448cc216fcbd9243"
             else match[0],
