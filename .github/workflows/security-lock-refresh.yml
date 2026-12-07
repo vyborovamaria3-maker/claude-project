@@ -6,7 +6,9 @@ on:
 
 concurrency:
   group: security-lock-refresh-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # The lock-refresh job pushes a commit to its own PR branch, which emits
+  # another pull_request synchronize event. Do not cancel the writer mid-push.
+  cancel-in-progress: false
 
 permissions:
   contents: write
