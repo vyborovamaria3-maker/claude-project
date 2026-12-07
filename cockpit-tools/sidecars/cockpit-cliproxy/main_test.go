@@ -1896,6 +1896,38 @@ func TestBuiltinTranslatorNormalizesOpenAIResponsesForCodex(t *testing.T) {
 	}
 }
 
+func TestRequestPolicyMiddlewareRejectsMissingAndInvalidAPIKeysBeforeDispatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	m := &manifest{
+		apiKeyByValue: map[string]*apiKeySpec{
+			"valid-client-key": {ID: "key_1", Label: "Test key", Key: "valid-client-key", Enabled: true},
+		},
+	}
+	router := gin.New()
+	router.Use((&requestPolicy{manifest: m}).middleware())
+	handlerCalled := false
+	router.GET("/protected", func(c *gin.Context) {
+		handlerCalled = true
+		c.Status(http.StatusNoContent)
+	})
+
+	for _, key := range []string{"", "invalid-client-key"} {
+		handlerCalled = false
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("key %q status = %d, want 401; body=%s", key, w.Code, w.Body.String())
+		}
+		if handlerCalled {
+			t.Fatalf("handler ran with missing or invalid key %q", key)
+		}
+	}
+}
+
 func TestRequestPolicyMiddlewareSetsCPAUsageAPIKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	m := &manifest{
