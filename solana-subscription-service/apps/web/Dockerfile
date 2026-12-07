@@ -25,7 +25,7 @@ ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
     NEXT_PUBLIC_TREASURY_WALLET=${NEXT_PUBLIC_TREASURY_WALLET}
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build -w @solsub/web
+RUN npm run build -w @solsub/shared && npm run build -w @solsub/web
 
 FROM node:22-alpine AS runner
 RUN apk upgrade --no-cache libcrypto3 libssl3
