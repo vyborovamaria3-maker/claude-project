@@ -6,15 +6,15 @@ services:
     image: postgres:15-alpine
     container_name: ai-reply-guy-db
     environment:
-      POSTGRES_USER: ai_reply_guy
+      POSTGRES_USER: ${POSTGRES_USER:?set_POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}
-      POSTGRES_DB: ai_reply_guy
+      POSTGRES_DB: ${POSTGRES_DB:?set_POSTGRES_DB}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ai_reply_guy"]
+      test: ["CMD-SHELL", "pg_isready -U "${POSTGRES_USER}" -d "${POSTGRES_DB}""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -59,7 +59,7 @@ services:
     build: ./backend
     container_name: ai-reply-guy-backend
     environment:
-      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
+      DATABASE_URL: postgresql://${POSTGRES_USER:?set_POSTGRES_USER}:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set_POSTGRES_DB}
       REDIS_URL: redis://:${REDIS_PASSWORD:?set_REDIS_PASSWORD}@redis:6379/0
       RABBITMQ_URL: amqp://${RABBITMQ_USER:?set_RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set_RABBITMQ_PASSWORD}@rabbitmq:5672/
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set_ENCRYPTION_KEY}
@@ -87,7 +87,7 @@ services:
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set_TELEGRAM_BOT_TOKEN}
       API_URL: http://backend:8000
-      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
+      DATABASE_URL: postgresql://${POSTGRES_USER:?set_POSTGRES_USER}:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set_POSTGRES_DB}
     depends_on:
       - backend
     volumes:
@@ -99,7 +99,7 @@ services:
     build: ./worker
     container_name: ai-reply-guy-worker
     environment:
-      DATABASE_URL: postgresql://ai_reply_guy:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/ai_reply_guy
+      DATABASE_URL: postgresql://${POSTGRES_USER:?set_POSTGRES_USER}:${POSTGRES_PASSWORD:?set_POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set_POSTGRES_DB}
       REDIS_URL: redis://redis:6379/0
       RABBITMQ_URL: amqp://${RABBITMQ_USER:?set_RABBITMQ_USER}:${RABBITMQ_PASSWORD:?set_RABBITMQ_PASSWORD}@rabbitmq:5672/
       LLM_API_KEY: ${LLM_API_KEY:-}
