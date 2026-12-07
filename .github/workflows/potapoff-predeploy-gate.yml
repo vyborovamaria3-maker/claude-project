@@ -131,7 +131,7 @@ jobs:
         env:
           POSTGRES_DB: potapoff_admin_test
           POSTGRES_USER: potapoff_admin
-          POSTGRES_PASSWORD: ci-admin-state-password
+          POSTGRES_PASSWORD: replace-with-ci-test-password-1
         ports:
           - 55434:5432
         options: >-
@@ -140,7 +140,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      ADMIN_STATE_TEST_DSN: postgresql://potapoff_admin:ci-admin-state-password@127.0.0.1:55434/potapoff_admin_test
+      ADMIN_STATE_TEST_DSN: postgresql://potapoff_admin:replace-with-ci-test-password-1@127.0.0.1:55434/potapoff_admin_test
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
