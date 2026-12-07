@@ -13,7 +13,7 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run prisma:generate -w @solsub/api && npm run build -w @solsub/bot
+RUN npm run prisma:generate -w @solsub/api && npm run build -w @solsub/shared && npm run build -w @solsub/bot
 
 FROM node:22-alpine AS runner
 RUN apk upgrade --no-cache libcrypto3 libssl3
@@ -32,5 +32,6 @@ COPY apps/bot/package.json apps/bot/package.json
 RUN npm prune --omit=dev \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     && chown -R node:node /app
+COPY --from=build /app/node_modules/.prisma ./node_modules/.prisma
 USER node
 CMD ["node", "apps/bot/dist/index.js"]
