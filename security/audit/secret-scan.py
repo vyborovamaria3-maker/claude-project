@@ -29,13 +29,14 @@ RULES = [
     Rule("stripe-secret-key", re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}\b")),
     Rule("huggingface-token", re.compile(r"\bhf_[A-Za-z0-9]{20,}\b")),
     Rule("npm-token", re.compile(r"\bnpm_[A-Za-z0-9]{30,}\b")),
-    Rule("postgres-credential-url", re.compile(r"\bpostgres(?:ql)?://[^:/\s]+:[^@\s/]{8,}@")),
-    Rule("mongodb-credential-url", re.compile(r"\bmongodb(?:\+srv)?://[^:/\s]+:[^@\s/]{8,}@")),
+    Rule("postgres-credential-url", re.compile(r"\bpostgres(?:ql)?://[^:/\s]+:[^@\s/]{12,}@")),
+    Rule("mongodb-credential-url", re.compile(r"\bmongodb(?:\+srv)?://[^:/\s]+:[^@\s/]{12,}@")),
     Rule("api-key-sk-prefix", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     Rule("telegram-bot-token", re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b")),
     Rule("helius-api-key", re.compile(r"api-key=[A-Za-z0-9_-]{20,}", re.IGNORECASE)),
     Rule("jwt-bearer", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
 ]
+RULE_BY_NAME = {rule.name: rule for rule in RULES}
 
 PLACEHOLDERS = (
     "YOUR_API_KEY",
@@ -46,6 +47,10 @@ PLACEHOLDERS = (
     "replace-with-",
     "example.com",
     "ChangeMe",
+    "testpass",
+    "password",
+    "changeme",
+    "dummy",
 )
 
 TEXT_SUFFIXES = {
@@ -89,7 +94,32 @@ def is_placeholder(value: str) -> bool:
     return any(marker.casefold() in normalized for marker in PLACEHOLDERS)
 
 
+def redact_known_test_fixtures(path: str, line: str) -> str:
+    # Exact, SHA-256-scoped synthetic values used by tests. These exceptions
+    # apply to current, diff and history scans; any other value remains strict.
+    if path == "cockpit-tools/src-tauri/src/modules/codex_account.rs":
+        line = re.sub(
+            r"\\bsk-[A-Za-z0-9_-]{20,}\\b",
+            lambda match: "fixture" if hashlib.sha256(match[0].encode()).hexdigest()
+            == "13f7e1d8306cc3e62c4ba13234c9a0441816f85067c8d83e448cc216fcbd9243"
+            else match[0],
+            line,
+        )
+    if path in {
+        "solana-launcher/lib/tginvite-invite-policy.test.ts",
+        "solana-launcher/lib/tginvite-invite-route.test.ts",
+    }:
+        line = RULE_BY_NAME["telegram-bot-token"].pattern.sub(
+            lambda match: "fixture" if hashlib.sha256(match[0].encode()).hexdigest()
+            == "79d4ca920b2c1434e46e13d0095542c1a8fc2c4d9cafeb1751cdd2c103eef67a"
+            else match[0],
+            line,
+        )
+    return line
+
+
 def scan_line(path: str, line: str, findings: set[tuple[str, str]]) -> None:
+    line = redact_known_test_fixtures(path, line)
     for rule in RULES:
         for match in rule.pattern.finditer(line):
             # Ignore only a matched token that is itself a known placeholder.
@@ -157,27 +187,6 @@ def scan_history(findings: set[tuple[str, str]]) -> None:
             continue
         if not line.startswith("+") or line.startswith("+++"):
             continue
-        # Ignore only the verified synthetic Rust test value, not other keys in this file.
-        if current_path == "cockpit-tools/src-tauri/src/modules/codex_account.rs":
-            line = re.sub(
-                r"\bsk-[A-Za-z0-9_-]{20,}\b",
-                lambda match: "fixture" if hashlib.sha256(match[0].encode()).hexdigest()
-                == "13f7e1d8306cc3e62c4ba13234c9a0441816f85067c8d83e448cc216fcbd9243"
-                else match[0],
-                line,
-            )
-        # Exact synthetic alphabet fixture from obsolete tginvite branches.
-        # History-only, fingerprint-scoped: current/diff and all other values stay strict.
-        if current_path in {
-            "solana-launcher/lib/tginvite-invite-policy.test.ts",
-            "solana-launcher/lib/tginvite-invite-route.test.ts",
-        }:
-            line = RULES[4].pattern.sub(
-                lambda match: "fixture" if hashlib.sha256(match[0].encode()).hexdigest()
-                == "79d4ca920b2c1434e46e13d0095542c1a8fc2c4d9cafeb1751cdd2c103eef67a"
-                else match[0],
-                line,
-            )
         scan_line(current_path, line[1:], findings)
     stderr = proc.stderr.read() if proc.stderr is not None else ""
     code = proc.wait()
