@@ -1,10 +1,12 @@
 # Required credential rotation
 
+> Revalidated 2026-12-07: this repository record still documents two credentials found in the 2026-08-18 audit. Provider-side rotation status was not available to this GitHub audit. Treat both as **unverified** until the issuing providers confirm revocation of the old values.
+
 Two credentials were found committed in repository content/history during the 2026-08-18 audit. Their literal values are intentionally not reproduced here.
 
 ## 1. Telegram bot credential — SEC-012
 
-Status: **ROTATION REQUIRED**
+Status: **UNVERIFIED — confirm rotation or revoke now**
 
 1. Revoke/regenerate the affected bot token in Telegram BotFather.
 2. Store the replacement token only in the deployment secret store / environment (`BOT_TOKEN` or the service-specific `TELEGRAM_BOT_TOKEN`).
