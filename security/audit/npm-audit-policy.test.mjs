@@ -9,12 +9,16 @@ import { tmpdir } from "node:os";
 const policy = path.join(path.dirname(fileURLToPath(import.meta.url)), "npm-audit-policy.mjs");
 
 function auditJson(entries) {
+  const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: entries.length };
+  for (const [, severity] of entries) counts[severity]++;
   return JSON.stringify({
+    auditReportVersion: 2,
     vulnerabilities: Object.fromEntries(entries.map(([name, severity, via]) => [name, {
       severity,
       via,
       effects: [],
     }])),
+    metadata: { vulnerabilities: counts },
   });
 }
 
@@ -46,7 +50,7 @@ const criticalVia = [{
 }];
 
 test("policy accepts a complete report with no vulnerabilities", () => {
-  const result = runPolicy(JSON.stringify({ vulnerabilities: {} }));
+  const result = runPolicy(auditJson([]));
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /NPM_AUDIT_POLICY_OK/);
 });
@@ -86,6 +90,22 @@ test("policy fails closed on invalid JSON", () => {
   assert.match(result.stderr, /unable to parse npm audit JSON/);
 });
 
+test("policy rejects an empty vulnerability map that omits a reported high finding", () => {
+  const report = JSON.parse(auditJson([["example-package", "high", highVia]]));
+  report.vulnerabilities = {};
+  const result = runPolicy(JSON.stringify(report));
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /totals do not match/);
+});
+
+test("policy rejects a vulnerability with missing severity", () => {
+  const report = JSON.parse(auditJson([["example-package", "high", highVia]]));
+  delete report.vulnerabilities["example-package"].severity;
+  const result = runPolicy(JSON.stringify(report));
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /malformed vulnerability entry/);
+});
+
 test("policy fails closed when a severe finding has no resolvable advisory object", () => {
   const result = runPolicy(auditJson([["mystery-package", "high", ["indirect-root"]]]));
   assert.equal(result.status, 1);
@@ -93,24 +113,15 @@ test("policy fails closed when a severe finding has no resolvable advisory objec
 });
 
 test("policy traces a transitive finding to its severe root advisory", () => {
-  const report = {
-    vulnerabilities: {
-      "root-package": {
-        severity: "high",
-        via: [{
-          severity: "high",
-          name: "root-package",
-          title: "Transitive high severity advisory",
-          url: "https://github.com/advisories/GHSA-3333-3333-3333",
-        }],
-      },
-      "dependent-package": {
-        severity: "high",
-        via: ["root-package"],
-      },
-    },
-  };
-  const result = runPolicy(JSON.stringify(report));
+  const result = runPolicy(auditJson([
+    ["root-package", "high", [{
+      severity: "high",
+      name: "root-package",
+      title: "Transitive high severity advisory",
+      url: "https://github.com/advisories/GHSA-3333-3333-3333",
+    }]],
+    ["dependent-package", "high", ["root-package"]],
+  ]));
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Transitive high severity advisory/);
 });

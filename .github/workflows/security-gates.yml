@@ -225,13 +225,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        requirements:
-          - admin-site/requirements.txt
-          - intelligence/requirements.txt
-          - intelligence/requirements-sentiment.txt
-          - memecoin-intelligence/ai/qwen-service/requirements.txt
-          - solana-launcher/backend/requirements.txt
-          - x-collector/scripts/author-outcomes/requirements.txt
+        include:
+          - requirements: admin-site/requirements.txt
+          - requirements: intelligence/requirements.txt
+          - requirements: intelligence/requirements-sentiment.txt
+          - requirements: memecoin-intelligence/ai/qwen-service/requirements.txt
+          - requirements: requirements.txt
+            directory: solana-launcher/backend
+          - requirements: x-collector/scripts/author-outcomes/requirements.txt
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -242,6 +243,7 @@ jobs:
       - name: Install pip-audit
         run: python -m pip install --disable-pip-version-check --no-cache-dir pip-audit
       - name: Audit requirements
+        working-directory: ${{ matrix.directory || '.' }}
         run: pip-audit -r "${{ matrix.requirements }}"
 
   go-vulnerability-audit:
@@ -260,7 +262,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version: "1.26.0"
+          go-version: "1.26.x"
+          check-latest: true
           cache: true
           cache-dependency-path: ${{ matrix.work-dir }}/go.sum
       - name: Install pinned govulncheck

@@ -28,8 +28,27 @@ if (!report || typeof report !== 'object' ||
 }
 
 const vulnerabilities = report.vulnerabilities;
-const highOrCritical = Object.entries(vulnerabilities).filter(([, value]) =>
-  value && (value.severity === 'high' || value.severity === 'critical')
+const severities = ['info', 'low', 'moderate', 'high', 'critical'];
+const counts = Object.fromEntries(severities.map(severity => [severity, 0]));
+const findings = Object.entries(vulnerabilities);
+for (const [packageName, value] of findings) {
+  if (!value || !severities.includes(value.severity) || !Array.isArray(value.via)) {
+    console.error(`NPM_AUDIT_POLICY_FAIL malformed vulnerability entry for ${packageName}.`);
+    process.exit(2);
+  }
+  counts[value.severity]++;
+}
+
+const reportedCounts = report.metadata?.vulnerabilities;
+if (report.auditReportVersion !== 2 || report.error ||
+    reportedCounts?.total !== findings.length ||
+    severities.some(severity => reportedCounts[severity] !== counts[severity])) {
+  console.error('NPM_AUDIT_POLICY_FAIL npm audit totals do not match the reported vulnerability entries.');
+  process.exit(2);
+}
+
+const highOrCritical = findings.filter(([, value]) =>
+  value.severity === 'high' || value.severity === 'critical'
 );
 
 if (highOrCritical.length === 0) {

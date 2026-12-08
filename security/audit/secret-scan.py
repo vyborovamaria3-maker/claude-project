@@ -37,6 +37,7 @@ RULES = [
     Rule("jwt-bearer", re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")),
 ]
 RULE_BY_NAME = {rule.name: rule for rule in RULES}
+PUBLIC_FIREBASE_KEY_SHA256 = "ca3bdeea0a48d39b9ddaf6e4d452a5f8be6594a5ace1ab9e59d3c7a88b9b6f3c"
 
 PLACEHOLDERS = (
     "YOUR_API_KEY",
@@ -114,7 +115,7 @@ def redact_known_test_fixtures(path: str, line: str) -> str:
     return line
 
 
-def is_known_public_client_key(path: str, rule: Rule, line: str) -> bool:
+def is_known_public_client_key(path: str, rule: Rule, line: str, value: str) -> bool:
     # Windsurf's Firebase key is a public client identifier embedded in the
     # upstream OAuth flow, not a service-account credential. Keep this
     # exception scoped to this exact constant and file; all other Google keys
@@ -122,7 +123,8 @@ def is_known_public_client_key(path: str, rule: Rule, line: str) -> bool:
     return (
         path == "cockpit-tools/src-tauri/src/modules/windsurf_oauth.rs"
         and rule.name == "google-api-key"
-        and "FIREBASE_API_KEY" in line
+        and line.lstrip().startswith("const FIREBASE_API_KEY:")
+        and hashlib.sha256(value.encode()).hexdigest() == PUBLIC_FIREBASE_KEY_SHA256
     )
 
 
@@ -132,9 +134,10 @@ def scan_line(path: str, line: str, findings: set[tuple[str, str]]) -> None:
         for match in rule.pattern.finditer(line):
             # Ignore only a matched token that is itself a known placeholder.
             # A placeholder elsewhere on the same source line must not hide a real key.
-            if is_known_public_client_key(path, rule, line):
+            value = match[0]
+            if is_known_public_client_key(path, rule, line, value):
                 continue
-            if not is_placeholder(match.group(0)):
+            if not is_placeholder(value):
                 findings.add((path, rule.name))
 
 

@@ -86,17 +86,19 @@ jobs:
           - name: memecoin-qwen
             file: memecoin-intelligence/ai/qwen-service/requirements.txt
           - name: solana-launcher-backend
-            file: solana-launcher/backend/requirements.txt
+            directory: solana-launcher/backend
+            file: requirements.txt
           - name: x-collector-archive
             file: x-collector/scripts/archive/requirements.txt
           - name: x-collector-author-outcomes
             file: x-collector/scripts/author-outcomes/requirements.txt
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.11"
       - name: Install pip-audit
         run: python -m pip install --disable-pip-version-check pip-audit
       - name: Audit Python dependency graph
+        working-directory: ${{ matrix.directory || '.' }}
         run: pip-audit --requirement "${{ matrix.file }}"

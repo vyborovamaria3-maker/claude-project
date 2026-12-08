@@ -1,7 +1,9 @@
+import hashlib
 import importlib.util
 from pathlib import Path
 import unittest
 import sys
+from unittest.mock import patch
 
 MODULE_PATH = Path(__file__).with_name("secret-scan.py")
 SPEC = importlib.util.spec_from_file_location("secret_scan", MODULE_PATH)
@@ -32,12 +34,24 @@ class SecretScanTests(unittest.TestCase):
     def test_vendor_public_firebase_client_key_exception_is_path_scoped(self):
         findings = set()
         key = "AIza" + ("A" * 35)
-        secret_scan.scan_line(
-            "cockpit-tools/src-tauri/src/modules/windsurf_oauth.rs",
-            f'const FIREBASE_API_KEY: &str = "{key}";',
-            findings,
-        )
+        with patch.object(secret_scan, "PUBLIC_FIREBASE_KEY_SHA256", hashlib.sha256(key.encode()).hexdigest()):
+            secret_scan.scan_line(
+                "cockpit-tools/src-tauri/src/modules/windsurf_oauth.rs",
+                f'const FIREBASE_API_KEY: &str = "{key}";',
+                findings,
+            )
         self.assertEqual(findings, set())
+
+    def test_different_key_on_firebase_constant_line_is_detected(self):
+        findings = set()
+        known_key = "AIza" + ("A" * 35)
+        unrelated_key = "AIza" + ("B" * 35)
+        path = "cockpit-tools/src-tauri/src/modules/windsurf_oauth.rs"
+        with patch.object(secret_scan, "PUBLIC_FIREBASE_KEY_SHA256", hashlib.sha256(known_key.encode()).hexdigest()):
+            secret_scan.scan_line(
+                path, f'const FIREBASE_API_KEY: &str = "{known_key}"; // {unrelated_key}', findings,
+            )
+        self.assertEqual(findings, {(path, "google-api-key")})
 
     def test_environment_variable_dsn_template_is_not_a_secret(self):
         findings = set()
