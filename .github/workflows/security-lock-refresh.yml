@@ -138,8 +138,27 @@ jobs:
         id: rust-refresh
         working-directory: cockpit-tools/src-tauri
         run: |
-          cargo update -p aws-lc-rs -p bytes -p cookie -p crossbeam-epoch -p h2 -p openssl -p quinn-proto -p quinn-udp -p rustls -p rustls-webpki -p tokio -p serde_json -p tar -p time -p url -p webpki-root-certs -p zstd -p zstd-safe -p zstd-sys -p anyhow -p event-listener -p rand@0.8.5 -p rand@0.9.2 -p rustix -p pin-project-lite
-          cargo metadata --locked --format-version 1 --no-deps > /dev/null
+          # Resolve the changed direct constraints first; then select only the
+          # audited package names that are still present, including multiple versions.
+          cargo update --workspace
+          python3 - <<'PY'
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          names = set("""aws-lc-rs aws-lc-sys bytes cookie crossbeam-epoch h2 openssl
+          quinn-proto quinn-udp rustls rustls-webpki tokio serde_json tar time url
+          webpki-root-certs zstd zstd-safe zstd-sys anyhow event-listener rand
+          rustix pin-project-lite""".split())
+          packages = tomllib.loads(Path("Cargo.lock").read_text())["package"]
+          args = ["cargo", "update"]
+          for pkg in packages:
+              if pkg["name"] in names:
+                  args.extend(["-p", f'{pkg["name"]}@{pkg["version"]}'])
+          if len(args) > 2:
+              subprocess.run(args, check=True)
+          PY
+          cargo metadata --locked --format-version 1 > /dev/null
       - name: Commit Rust lockfile update
         if: ${{ !cancelled() && steps.rust-refresh.outcome == 'success' }}
         env:
