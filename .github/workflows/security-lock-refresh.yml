@@ -29,7 +29,7 @@ jobs:
       github.event.pull_request.user.login == 'vyborovamaria3-maker' &&
       github.actor == 'vyborovamaria3-maker'
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout audit branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -95,7 +95,53 @@ jobs:
           git add mcp-servers/package-lock.json solana-launcher/package-lock.json solana-subscription-service/package-lock.json x-collector/package-lock.json
           if git diff --cached --quiet; then
             echo 'Lockfiles already current.'
-            exit 0
+          else
+            git commit -m 'security: refresh audited npm lockfiles'
+            git push origin HEAD:${{ github.head_ref }}
           fi
-          git commit -m 'security: refresh audited npm lockfiles'
-          git push origin HEAD:${{ github.head_ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+          cache: false
+      - name: Refresh Go security dependencies
+        run: |
+          root=cockpit-tools/sidecars/cockpit-cliproxy
+          go -C "$root/cdk/CLIProxyAPI" get github.com/go-git/go-git/v6@v6.0.0-alpha.5 github.com/go-git/go-billy/v6@v6.0.0-alpha.1 github.com/jackc/pgx/v5@v5.9.2 github.com/cloudflare/circl@v1.6.3 golang.org/x/net@v0.62.0
+          go -C "$root/cdk/CLIProxyAPI" mod tidy
+          go -C "$root" get golang.org/x/net@v0.62.0
+          go -C "$root" mod tidy
+          go -C "$root/cdk/CLIProxyAPI" test ./...
+          go -C "$root" test ./...
+      - name: Commit Go module and checksum updates
+        env:
+          AUDIT_BRANCH: ${{ github.head_ref }}
+        run: |
+          root=cockpit-tools/sidecars/cockpit-cliproxy
+          git add "$root/go.mod" "$root/go.sum" "$root/cdk/CLIProxyAPI/go.mod" "$root/cdk/CLIProxyAPI/go.sum"
+          if ! git diff --cached --quiet; then
+            git commit -m 'security: refresh audited Go dependencies'
+            git push origin "HEAD:$AUDIT_BRANCH"
+          fi
+      - name: Set up Rust
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
+        with:
+          toolchain: stable
+          rustflags: ""
+          cache: false
+      - name: Refresh compatible Rust security dependencies
+        working-directory: cockpit-tools/src-tauri
+        run: |
+          cargo update -p aws-lc-rs -p bytes -p cookie -p crossbeam-epoch -p h2 -p openssl -p quinn-proto -p quinn-udp -p rustls -p rustls-webpki -p tokio
+          cargo metadata --locked --format-version 1 --no-deps > /dev/null
+      - name: Commit Rust lockfile update
+        env:
+          AUDIT_BRANCH: ${{ github.head_ref }}
+        run: |
+          git add cockpit-tools/src-tauri/Cargo.lock
+          if ! git diff --cached --quiet; then
+            git commit -m 'security: refresh compatible Rust dependencies'
+            git push origin "HEAD:$AUDIT_BRANCH"
+          fi
