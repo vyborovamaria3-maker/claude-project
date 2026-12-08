@@ -37,15 +37,12 @@ jobs:
           POSTGRES_USER: potapoff_admin
           POSTGRES_PASSWORD: replace-with-ci-test-password-1
         ports:
-          - 55432:5432
+          - 5432/tcp
         options: >-
           --health-cmd "pg_isready -U potapoff_admin -d potapoff_admin_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    env:
-      ADMIN_STATE_TEST_DSN: postgresql://potapoff_admin:replace-with-ci-test-password-1@127.0.0.1:55432/potapoff_admin_test
-
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -63,6 +60,8 @@ jobs:
           pip install -r admin-site/requirements.txt
 
       - name: Run deep regression suite
+        env:
+          ADMIN_STATE_TEST_DSN: postgresql://potapoff_admin:replace-with-ci-test-password-1@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/potapoff_admin_test
         run: bash admin-site/scripts/test-deep.sh
 
   security:
