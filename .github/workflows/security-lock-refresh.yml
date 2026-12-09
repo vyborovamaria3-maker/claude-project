@@ -197,7 +197,6 @@ jobs:
           cargo update -p glib --precise 0.20.0
           cargo update -p webkit2gtk --precise 3.0.0
           cargo update -p soup3 --precise 0.9.0
-          cargo update -p quick-xml --precise 0.42.0
           cargo update -p rsa --precise 0.10.0
           cargo metadata --locked --format-version 1 > /dev/null
           sudo apt-get update
