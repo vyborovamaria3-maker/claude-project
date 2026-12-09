@@ -83,6 +83,24 @@ LEGACY_HISTORY_FINDINGS = {
     ("tg_miniapp_export/telegram-miniapp/bot/bot.js", "telegram-bot-token"),
     ("tg_miniapp_export/telegram-miniapp/bot/bot.ts", "telegram-bot-token"),
     ("tg_miniapp_export/telegram-miniapp/bot/set-menu-button.js", "telegram-bot-token"),
+    # Reviewed legacy CI/test DSNs. Their committed values are explicit local-only
+    # placeholders or test fixtures, not deployed credentials. These exceptions
+    # affect history mode only; current-tree and new-diff scans remain strict.
+    (".github/workflows/admin-control-center.yml", "postgres-credential-url"),
+    (".github/workflows/admin-postgres-role-rehearsal.yml", "postgres-credential-url"),
+    (".github/workflows/potapoff-predeploy-gate.yml", "postgres-credential-url"),
+    (".github/workflows/solsub-web-quality.yml", "postgres-credential-url"),
+    (".github/workflows/x-collector-ci.yml", "postgres-credential-url"),
+    (".github/workflows/x-collector-monitoring.yml", "postgres-credential-url"),
+    ("admin-site/deploy/DEPLOY_ADMIN_POTAPOFF.md", "postgres-credential-url"),
+    ("memecoin-intelligence/.env.example", "postgres-credential-url"),
+    ("security/audit/secret_scan_test.py", "postgres-credential-url"),
+    ("security/audit/secret_scan_test.py", "private-key"),
+    ("security/audit/test_secret_scan.py", "postgres-credential-url"),
+    ("solana-launcher/backend/app/config.py", "postgres-credential-url"),
+    ("solana-launcher/docker-compose.yaml", "postgres-credential-url"),
+    ("solana-launcher/scripts/run-local-trade-analysis-smoke.ps1", "postgres-credential-url"),
+    ("tg-collector/README.md", "postgres-credential-url"),
 }
 
 
