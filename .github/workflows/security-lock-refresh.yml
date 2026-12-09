@@ -195,6 +195,9 @@ jobs:
           cargo update -p quick-xml --precise 0.42.0
           cargo update -p rsa --precise 0.10.0
           cargo metadata --locked --format-version 1 > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
+          cargo check --locked --all-targets
       - name: Commit Rust lockfile update
         if: ${{ !cancelled() && steps.rust-refresh.outcome == 'success' }}
         env:
