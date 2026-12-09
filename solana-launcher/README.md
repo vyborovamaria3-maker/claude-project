@@ -34,22 +34,17 @@ chmod +x ./deploy.sh
 
 ### 2. Настройка переменных окружения
 
-Отредактируйте `.env`:
+Скопируйте `solana-launcher/.env.legacy-compose.example` в `.env`. Сгенерируйте отдельные значения командой `openssl rand -hex 32` и вставьте их в поля паролей и ключей. Не используйте значения из документации и не коммитьте `.env`.
 
-```bash
-# Сгенерированные ключи
-ENCRYPTION_KEY=<32-байтный ключ>
-JWT_SECRET=<сложный JWT secret>
-
-# Telegram Bot
-TELEGRAM_BOT_TOKEN=ваш-токен-от-@BotFather
-
-# LLM (опционально, можно локально)
-LLM_API_KEY=sk-kлюч-openai
-LLM_PROVIDER=openai
-
-# База данных
-POSTGRES_PASSWORD=secure_password_123
+```dotenv
+POSTGRES_PASSWORD=<unique-random-hex>
+REDIS_PASSWORD=<different-unique-random-hex>
+RABBITMQ_USER=ai_reply_guy
+RABBITMQ_PASSWORD=<different-unique-random-hex>
+ENCRYPTION_KEY=<unique-random-hex>
+JWT_SECRET=<unique-random-hex>
+TELEGRAM_BOT_TOKEN=<token-from-BotFather>
+LLM_API_KEY=
 ```
 
 ### 3. Проверка работы
@@ -72,7 +67,7 @@ docker-compose ps
 - **Backend API**: http://localhost:8000
 - **Web Interface**: http://localhost:3000
 - **Telegram Bot**: @ваш_bot_username
-- **RabbitMQ Management**: http://localhost:15672 (login: ai_reply_guy, password: secure_password_123)
+- **RabbitMQ Management**: http://localhost:15672 (credentials are the values from your private `.env` file)
 
 ## 📁 Структура проекта
 
@@ -143,7 +138,7 @@ psql -U ai_reply_guy -d ai_reply_guy -f migrations/012_ai_reply_guy.sql
 ### Redis & RabbitMQ
 ```bash
 # Redis
-docker-compose run --rm redis redis-cli ping
+docker-compose exec redis sh -c 'redis-cli -a "$REDIS_PASSWORD" ping'
 
 # RabbitMQ
 docker-compose ps | grep rabbitmq

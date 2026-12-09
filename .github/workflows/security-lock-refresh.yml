@@ -6,7 +6,8 @@ on:
 
 concurrency:
   group: security-lock-refresh-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Serialize lockfile writers without cancelling the job that pushes its own PR update.
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -23,12 +24,12 @@ jobs:
     # an account/access-control fence, NOT a commit-provenance fence: it
     # does not verify who authored the commits already on the branch.
     if: >-
-      github.head_ref == 'security/full-audit-20260818' &&
+      github.head_ref == 'security/audit-remediation-20261207' &&
       github.event.pull_request.head.repo.full_name == 'vyborovamaria3-maker/claude-project' &&
       github.event.pull_request.user.login == 'vyborovamaria3-maker' &&
       github.actor == 'vyborovamaria3-maker'
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Checkout audit branch
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -39,20 +40,199 @@ jobs:
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
+      - name: Refresh MCP servers lockfile
+        working-directory: mcp-servers
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Refresh solana-launcher lockfile
         working-directory: solana-launcher
-        run: npm install --package-lock-only --legacy-peer-deps --ignore-scripts
+        run: |
+          npm install --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --legacy-peer-deps --ignore-scripts --no-audit --no-fund
       - name: Refresh subscription-service lockfile
         working-directory: solana-subscription-service
-        run: npm install --package-lock-only --ignore-scripts
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Refresh X Collector lockfile
+        working-directory: x-collector
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm update ws cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Refresh Cockpit Tools lockfile
+        working-directory: cockpit-tools
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Verify patched transitive dependency versions
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const files = [
+            'mcp-servers/package-lock.json',
+            'solana-launcher/package-lock.json',
+            'solana-subscription-service/package-lock.json',
+            'x-collector/package-lock.json',
+            'cockpit-tools/package-lock.json',
+          ];
+          let failed = false;
+          for (const file of files) {
+            const lock = JSON.parse(fs.readFileSync(file, 'utf8'));
+            for (const [path, pkg] of Object.entries(lock.packages || {})) {
+              const name = path.split('/node_modules/').pop();
+              if (name === 'ws' && !['7.5.14', '8.23.1'].includes(pkg.version)) {
+                console.error(`${file}: ${path} remains at vulnerable/unapproved ws@${pkg.version}`);
+                failed = true;
+              }
+              if (name === 'cross-spawn' && !['6.0.7', '7.1.2'].includes(pkg.version)) {
+                console.error(`${file}: ${path} remains at vulnerable/unapproved cross-spawn@${pkg.version}`);
+                failed = true;
+              }
+            }
+          }
+          const cockpitLock = JSON.parse(fs.readFileSync('cockpit-tools/package-lock.json', 'utf8'));
+          const expectedCockpitPackages = {
+            '@tauri-apps/api': '2.13.0',
+            '@tauri-apps/cli': '2.13.0',
+            '@tauri-apps/plugin-updater': '2.14.1',
+          };
+          for (const [name, expected] of Object.entries(expectedCockpitPackages)) {
+            const actual = cockpitLock.packages?.[`node_modules/${name}`]?.version;
+            if (actual !== expected) {
+              console.error(`cockpit-tools lockfile: expected ${name}@${expected}, resolved ${actual}`);
+              failed = true;
+            }
+          }
+          if (failed) process.exit(1);
+          console.log('All ws and cross-spawn lockfile entries are on patched releases.');
+          NODE
       - name: Commit refreshed lockfiles
         run: |
           git config user.name 'security-audit-bot'
           git config user.email 'security-audit-bot@users.noreply.github.com'
-          git add solana-launcher/package-lock.json solana-subscription-service/package-lock.json
+          git add -- mcp-servers/package-lock.json solana-launcher/package-lock.json solana-subscription-service/package-lock.json x-collector/package-lock.json
+          # cockpit-tools is intentionally ignored by the repository-wide .gitignore;
+          # force-stage only this explicitly reviewed lockfile, not the whole nested workspace.
+          git add --force -- cockpit-tools/package-lock.json
           if git diff --cached --quiet; then
             echo 'Lockfiles already current.'
-            exit 0
+          else
+            git commit -m 'security: refresh audited npm lockfiles'
+            git push origin HEAD:${{ github.head_ref }}
           fi
-          git commit -m 'security: refresh audited npm lockfiles'
-          git push origin HEAD:${{ github.head_ref }}
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.26.x"
+          check-latest: true
+          cache: false
+      - name: Refresh Go security dependencies
+        run: |
+          root=cockpit-tools/sidecars/cockpit-cliproxy
+          go -C "$root/cdk/CLIProxyAPI" get github.com/go-git/go-git/v6@v6.0.0-alpha.5 github.com/jackc/pgx/v5@v5.9.2 github.com/cloudflare/circl@v1.6.3 golang.org/x/net@v0.62.0
+          go -C "$root/cdk/CLIProxyAPI" mod tidy
+          go -C "$root" get github.com/jackc/pgx/v5@v5.9.2 golang.org/x/net@v0.62.0
+          go -C "$root" mod tidy
+          verify_module() {
+            local module="$1" expected="$2" actual
+            actual="$(go -C "$root/cdk/CLIProxyAPI" list -m -f '{{.Version}}' "$module")"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Expected $module@$expected, resolved $actual"
+              return 1
+            fi
+          }
+          verify_module github.com/go-git/go-git/v6 v6.0.0-alpha.5
+          verify_module github.com/go-git/go-billy/v6 v6.0.0-alpha.2
+          verify_module github.com/jackc/pgx/v5 v5.9.2
+          verify_module github.com/cloudflare/circl v1.6.3
+          verify_module golang.org/x/net v0.62.0
+          root_pgx="$(go -C "$root" list -m -f '{{.Version}}' github.com/jackc/pgx/v5)"
+          if [ "$root_pgx" != "v5.9.2" ]; then
+            echo "::error::Expected root pgx v5.9.2, resolved $root_pgx"
+            exit 1
+          fi
+          go -C "$root/cdk/CLIProxyAPI" test ./...
+          go -C "$root" test ./...
+      - name: Commit Go module and checksum updates
+        env:
+          AUDIT_BRANCH: ${{ github.head_ref }}
+        run: |
+          root=cockpit-tools/sidecars/cockpit-cliproxy
+          # The parent directory is ignored; stage only these exact dependency files.
+          git add --force -- "$root/go.mod" "$root/go.sum" "$root/cdk/CLIProxyAPI/go.mod" "$root/cdk/CLIProxyAPI/go.sum"
+          if ! git diff --cached --quiet; then
+            git commit -m 'security: refresh audited Go dependencies'
+            git push origin "HEAD:$AUDIT_BRANCH"
+          fi
+      - name: Set up Rust
+        if: ${{ !cancelled() }}
+        id: rust-toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
+        with:
+          toolchain: stable
+          rustflags: '--cfg curve25519_dalek_backend="serial"'
+          cache: false
+      - name: Refresh compatible Rust security dependencies
+        if: ${{ !cancelled() && steps.rust-toolchain.outcome == 'success' }}
+        id: rust-refresh
+        working-directory: cockpit-tools/src-tauri
+        run: |
+          # Resolve the changed direct constraints first; then select only the
+          # audited package names that are still present, including multiple versions.
+          cargo update --workspace
+          python3 - <<'PY'
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          names = set("""aws-lc-rs aws-lc-sys bytes cookie crossbeam-epoch h2 openssl
+          quinn-proto quinn-udp rustls rustls-webpki tokio serde_json tar time url
+          webpki-root-certs zstd zstd-safe zstd-sys anyhow event-listener rand
+          rustix pin-project-lite tauri tauri-build tauri-runtime tauri-runtime-wry
+          tauri-utils tauri-plugin tauri-plugin-updater tauri-plugin-notification
+          tauri-winrt-notification wry gtk glib webkit2gtk javascriptcore-rs soup3
+          plist rsa quick-xml zip zbus zbus_names zvariant zvariant_derive""".split())
+          packages = tomllib.loads(Path("Cargo.lock").read_text())["package"]
+          args = ["cargo", "update"]
+          for pkg in packages:
+              if pkg["name"] in names:
+                  args.extend(["-p", f'{pkg["name"]}@{pkg["version"]}'])
+          if len(args) > 2:
+              subprocess.run(args, check=True)
+          PY
+          cargo update -p tokio --precise 1.51.6
+          cargo update -p url --precise 2.5.9
+          cargo update -p plist --precise 1.10.1
+          cargo update -p tauri --precise 2.13.0
+          cargo update -p tauri-plugin-updater --precise 2.14.1
+          cargo update -p tauri-plugin-notification --precise 2.8.1
+          cargo update -p tauri-build --precise 2.8.0
+          cargo update -p tauri-runtime --precise 2.13.0
+          cargo update -p tauri-runtime-wry --precise 2.13.0
+          cargo update -p tauri-utils --precise 2.11.0
+          cargo update -p tauri-plugin --precise 2.8.0
+          cargo update -p tauri-winrt-notification --precise 0.8.1
+          cargo update -p wry --precise 0.58.2
+          cargo update -p gtk --precise 0.19.0
+          cargo update -p glib --precise 0.22.11
+          cargo update -p webkit2gtk --precise 3.0.0
+          cargo update -p soup3 --precise 0.9.0
+          cargo update -p rsa --precise 0.10.0
+          cargo metadata --locked --format-version 1 > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libwebkit2gtk-4.1-dev
+          cargo check --locked --all-targets
+      - name: Commit Rust lockfile update
+        if: ${{ !cancelled() && steps.rust-refresh.outcome == 'success' }}
+        env:
+          AUDIT_BRANCH: ${{ github.head_ref }}
+        run: |
+          git config user.name 'security-audit-bot'
+          git config user.email 'security-audit-bot@users.noreply.github.com'
+          # Do not force-add anything else from the ignored parent directory.
+          git add --force -- cockpit-tools/src-tauri/Cargo.lock
+          if ! git diff --cached --quiet; then
+            git commit -m 'security: refresh compatible Rust dependencies'
+            git push origin "HEAD:$AUDIT_BRANCH"
+          fi

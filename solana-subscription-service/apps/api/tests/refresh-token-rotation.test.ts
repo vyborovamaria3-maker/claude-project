@@ -20,7 +20,9 @@ vi.stubEnv("TREASURY_USDC_TOKEN_ACCOUNT", "11111111111111111111111111111111");
 vi.stubEnv("USDC_MINT", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 vi.stubEnv("PAYMENT_CONFIRMATION_COMMITMENT", "finalized");
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  evalMock.mockReset();
+});
 
 describe("rotateRefreshToken", () => {
   it("uses one Redis Lua operation to consume and replace a refresh token", async () => {

@@ -35,11 +35,11 @@ from app.postgres_task_queue import PostgresTaskQueue  # noqa: E402
 
 
 FIXTURE = (
-    "postgresql://potapoff_admin:ci-admin-state-password"
+    "postgresql://potapoff_admin:replace-with-ci-test-password-1"
     "@127.0.0.1:55434/potapoff_admin_test"
 )
 BOOTSTRAP_ADMIN_DB = (
-    "postgresql://potapoff_admin:ci-admin-state-password"
+    "postgresql://potapoff_admin:replace-with-ci-test-password-1"
     "@127.0.0.1:55434/admin_roles_ci"
 )
 MIGRATOR_PASSWORD = "a" * 64

@@ -1896,6 +1896,38 @@ func TestBuiltinTranslatorNormalizesOpenAIResponsesForCodex(t *testing.T) {
 	}
 }
 
+func TestRequestPolicyMiddlewareRejectsMissingAndInvalidAPIKeysBeforeDispatch(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	m := &manifest{
+		apiKeyByValue: map[string]*apiKeySpec{
+			"valid-client-key": {ID: "key_1", Label: "Test key", Key: "valid-client-key", Enabled: true},
+		},
+	}
+	router := gin.New()
+	router.Use((&requestPolicy{manifest: m}).middleware())
+	handlerCalled := false
+	router.GET("/protected", func(c *gin.Context) {
+		handlerCalled = true
+		c.Status(http.StatusNoContent)
+	})
+
+	for _, key := range []string{"", "invalid-client-key"} {
+		handlerCalled = false
+		req := httptest.NewRequest(http.MethodGet, "/protected", nil)
+		if key != "" {
+			req.Header.Set("Authorization", "Bearer "+key)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("key %q status = %d, want 401; body=%s", key, w.Code, w.Body.String())
+		}
+		if handlerCalled {
+			t.Fatalf("handler ran with missing or invalid key %q", key)
+		}
+	}
+}
+
 func TestRequestPolicyMiddlewareSetsCPAUsageAPIKey(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	m := &manifest{
@@ -2328,6 +2360,7 @@ func TestRelayServerExecutesNonStreamingRequestThroughRuntime(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5.5","input":"hello","stream":false}`))
 	req.Header.Set("Authorization", "Bearer client-key")
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "tauri://localhost")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -2346,8 +2379,8 @@ func TestRelayServerExecutesNonStreamingRequestThroughRuntime(t *testing.T) {
 	if runtime.lastOpts.Headers.Get("Authorization") != "Bearer client-key" {
 		t.Fatalf("request headers should be forwarded to CPA executor")
 	}
-	if w.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatalf("CORS header should match CPA server behavior")
+	if w.Header().Get("Access-Control-Allow-Origin") != "tauri://localhost" || w.Header().Get("Vary") != "Origin" {
+		t.Fatalf("trusted browser request should receive origin-specific CORS headers")
 	}
 }
 
@@ -3601,6 +3634,7 @@ func TestRelayServerHandlesCORSPreflight(t *testing.T) {
 	router := testRelayRouter(&fakeRuntime{})
 
 	req := httptest.NewRequest(http.MethodOptions, "/v1/responses", nil)
+	req.Header.Set("Origin", "tauri://localhost")
 	req.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -3608,9 +3642,45 @@ func TestRelayServerHandlesCORSPreflight(t *testing.T) {
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("unexpected status: %d", w.Code)
 	}
-	if w.Header().Get("Access-Control-Allow-Origin") != "*" ||
-		w.Header().Get("Access-Control-Allow-Headers") != "*" {
+	if w.Header().Get("Access-Control-Allow-Origin") != "tauri://localhost" ||
+		w.Header().Get("Access-Control-Allow-Headers") != "Authorization, Content-Type, X-Api-Key, X-Goog-Api-Key" ||
+		w.Header().Get("Vary") != "Origin" {
 		t.Fatalf("unexpected CORS headers: %#v", w.Header())
+	}
+}
+
+func TestRelayServerRejectsUntrustedOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := testRelayRouter(&fakeRuntime{})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Origin", "https://attacker.example")
+	req.Header.Set("Authorization", "Bearer client-key")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("untrusted origin status = %d, want 403", w.Code)
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("untrusted origin must not receive CORS access, got %q", got)
+	}
+}
+
+func TestRelayServerAllowsNativeClientWithoutOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := testRelayRouter(&fakeRuntime{})
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer client-key")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("native request status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("native request should not receive a CORS origin header, got %q", got)
 	}
 }
 

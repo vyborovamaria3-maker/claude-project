@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import secrets
 import time
 from typing import Any, Literal
 
@@ -55,13 +56,14 @@ class Runtime:
             MODEL_ID,
             revision=REVISION,
             token=HF_TOKEN,
-            use_fast=True,
+            trust_remote_code=False,
         )
         common: dict[str, Any] = {
             "revision": REVISION,
             "token": HF_TOKEN,
             "device_map": "auto",
-            "low_cpu_mem_usage": True,
+            "trust_remote_code": False,
+            "use_safetensors": True,
         }
         if LOAD_MODE == "4bit":
             compute_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
@@ -72,9 +74,9 @@ class Runtime:
                 bnb_4bit_compute_dtype=compute_dtype,
             )
         elif LOAD_MODE == "bf16":
-            common["torch_dtype"] = torch.bfloat16
+            common["dtype"] = torch.bfloat16
         elif LOAD_MODE == "fp16":
-            common["torch_dtype"] = torch.float16
+            common["dtype"] = torch.float16
         elif LOAD_MODE != "auto":
             raise RuntimeError(f"Unsupported QWEN_LOAD_MODE: {LOAD_MODE}")
 
@@ -95,7 +97,7 @@ class Runtime:
             try:
                 await asyncio.to_thread(self.load_sync)
             except Exception as exc:  # noqa: BLE001
-                self.load_error = str(exc)
+                self.load_error = "Model loading failed"
                 raise
 
     def generate_sync(self, request: ChatRequest) -> tuple[str, int, int]:
@@ -138,7 +140,9 @@ class Runtime:
 def require_api_key(authorization: str | None) -> None:
     if SERVICE_API_KEY is None:
         return
-    if authorization != f"Bearer {SERVICE_API_KEY}":
+    if authorization is None or not secrets.compare_digest(
+        authorization.encode("utf-8"), f"Bearer {SERVICE_API_KEY}".encode("utf-8")
+    ):
         raise HTTPException(status_code=401, detail="Invalid inference service API key")
 
 
@@ -196,6 +200,6 @@ async def chat_completions(request: ChatRequest, authorization: str | None = Hea
             },
         }
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail="Inference service unavailable") from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=500, detail=f"Inference failed: {exc}") from exc
+        raise HTTPException(status_code=500, detail="Inference failed") from exc

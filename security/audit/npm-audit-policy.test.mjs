@@ -6,114 +6,122 @@ import { fileURLToPath } from "node:url";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 
-// Regression coverage for the npm-audit policy gate: explicit, time-bounded,
-// logged exceptions (bigint-buffer, unfixed picomatch ReDoS) must never hide
-// any other high/critical advisory, must fail closed when their acceptance
-// window is missing or expired, and must stay visible in the output.
 const policy = path.join(path.dirname(fileURLToPath(import.meta.url)), "npm-audit-policy.mjs");
 
 function auditJson(entries) {
+  const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0, total: entries.length };
+  for (const [, severity] of entries) counts[severity]++;
   return JSON.stringify({
+    auditReportVersion: 2,
     vulnerabilities: Object.fromEntries(entries.map(([name, severity, via]) => [name, {
       severity,
       via,
       effects: [],
     }])),
+    metadata: { vulnerabilities: counts },
   });
 }
 
-function runPolicy(report, env) {
+function runPolicy(report) {
   const dir = mkdtempSync(path.join(tmpdir(), "audit-policy-"));
   const file = path.join(dir, "audit.json");
   writeFileSync(file, report, "utf8");
   try {
-    const result = spawnSync(process.execPath, [policy, file], {
+    return spawnSync(process.execPath, [policy, file], {
       encoding: "utf8",
-      env: { ...process.env, ...env },
+      env: process.env,
     });
-    return { stdout: result.stdout ?? "", stderr: result.stderr ?? "", status: result.status };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const picomatchVia = [{
+const highVia = [{
   severity: "high",
-  name: "picomatch",
-  title: "picomatch vulnerable to ReDoS through single-branch repeated extglobs",
-  url: "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",
-}];
-const bigintVia = [{
-  severity: "high",
-  name: "bigint-buffer",
-  title: "bigint-buffer vulnerable to buffer overflow",
-  url: "https://github.com/advisories/GHSA-3gc7-fjrx-p6mg",
-}];
-const unknownVia = [{
-  severity: "high",
-  name: "something-else",
-  title: "unrelated critical advisory",
+  name: "example-package",
+  title: "Example high severity advisory",
   url: "https://github.com/advisories/GHSA-0000-0000-0000",
 }];
-const env = {
-  ALLOW_BIGINT_BUFFER_UNTIL: "2099-01-01",
-  ALLOW_PICOMATCH_UNTIL: "2099-01-01",
-};
+const criticalVia = [{
+  severity: "critical",
+  name: "example-critical",
+  title: "Example critical advisory",
+  url: "https://github.com/advisories/GHSA-1111-1111-1111",
+}];
 
-test("policy allows only the documented exceptions and logs the acceptance", () => {
-  const result = runPolicy(auditJson([
-    ["picomatch", "high", picomatchVia],
-    ["bigint-buffer", "high", bigintVia],
-  ]), env);
+test("policy accepts a complete report with no vulnerabilities", () => {
+  const result = runPolicy(auditJson([]));
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout + result.stderr, /NPM_AUDIT_POLICY_ALLOWLIST GHSA-fc5q-39xc-vjpf/);
-  assert.match(result.stdout + result.stderr, /NPM_AUDIT_POLICY_EXCEPTION GHSA-fc5q-39xc-vjpf/);
   assert.match(result.stdout, /NPM_AUDIT_POLICY_OK/);
 });
 
-test("policy fails closed on any unexpected high advisory", () => {
-  const result = runPolicy(auditJson([
-    ["picomatch", "high", picomatchVia],
-    ["some-package", "high", unknownVia],
-  ]), env);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /NPM_AUDIT_POLICY_FAIL unexpected high\/critical advisories/);
-  assert.match(result.stderr, /some-package/);
+test("policy rejects every high severity advisory without an exception", () => {
+  const result = runPolicy(auditJson([["example-package", "high", highVia]]));
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /no advisory waivers are permitted/);
+  assert.match(result.stderr, /Example high severity advisory/);
 });
 
-test("policy fails closed without an acceptance window", () => {
-  const result = runPolicy(auditJson([["picomatch", "high", picomatchVia]]), {
-    ALLOW_BIGINT_BUFFER_UNTIL: "2099-01-01",
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /ALLOW_PICOMATCH_UNTIL=YYYY-MM-DD is required/);
+test("policy rejects every critical severity advisory", () => {
+  const result = runPolicy(auditJson([["example-critical", "critical", criticalVia]]));
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Example critical advisory/);
 });
 
-test("policy fails closed when the acceptance window has expired", () => {
-  const result = runPolicy(auditJson([["picomatch", "high", picomatchVia]]), {
-    ALLOW_BIGINT_BUFFER_UNTIL: "2099-01-01",
-    ALLOW_PICOMATCH_UNTIL: "2026-01-01",
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /picomatch ReDoS exception expired/);
+test("policy accepts moderate-only findings", () => {
+  const result = runPolicy(auditJson([["moderate-package", "moderate", [{
+    severity: "moderate",
+    name: "moderate-package",
+    title: "Moderate advisory",
+    url: "https://github.com/advisories/GHSA-2222-2222-2222",
+  }]]]));
+  assert.equal(result.status, 0, result.stderr);
 });
 
-test("policy fails closed when the npm report lacks the vulnerabilities object", () => {
-  const result = runPolicy(JSON.stringify({ error: { summary: "broken lockfile" } }), env);
-  assert.notEqual(result.status, 0);
+test("policy fails closed when npm report lacks vulnerabilities object", () => {
+  const result = runPolicy(JSON.stringify({ error: { summary: "registry unavailable" } }));
+  assert.equal(result.status, 2);
   assert.match(result.stderr, /does not contain a vulnerabilities object/);
 });
 
-test("policy fails closed on a different picomatch advisory id (strict citation)", () => {
-  const otherPicomatchVia = [{ ...picomatchVia[0], url: "https://github.com/advisories/GHSA-fake-different", title: "some other picomatch ReDoS variant" }];
-  const result = runPolicy(auditJson([["picomatch", "high", otherPicomatchVia]]), env);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /NPM_AUDIT_POLICY_FAIL unexpected high\/critical advisories/);
+test("policy fails closed on invalid JSON", () => {
+  const result = runPolicy("{not-json");
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /unable to parse npm audit JSON/);
+});
+
+test("policy rejects an empty vulnerability map that omits a reported high finding", () => {
+  const report = JSON.parse(auditJson([["example-package", "high", highVia]]));
+  report.vulnerabilities = {};
+  const result = runPolicy(JSON.stringify(report));
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /totals do not match/);
+});
+
+test("policy rejects a vulnerability with missing severity", () => {
+  const report = JSON.parse(auditJson([["example-package", "high", highVia]]));
+  delete report.vulnerabilities["example-package"].severity;
+  const result = runPolicy(JSON.stringify(report));
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /malformed vulnerability entry/);
 });
 
 test("policy fails closed when a severe finding has no resolvable advisory object", () => {
-  const result = runPolicy(auditJson([["mystery-package", "high", ["indirect"]]]), {
-    ALLOW_BIGINT_BUFFER_UNTIL: "2099-01-01",
-  });
-  assert.notEqual(result.status, 0);
+  const result = runPolicy(auditJson([["mystery-package", "high", ["indirect-root"]]]));
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /no traceable severe advisory root/);
+});
+
+test("policy traces a transitive finding to its severe root advisory", () => {
+  const result = runPolicy(auditJson([
+    ["root-package", "high", [{
+      severity: "high",
+      name: "root-package",
+      title: "Transitive high severity advisory",
+      url: "https://github.com/advisories/GHSA-3333-3333-3333",
+    }]],
+    ["dependent-package", "high", ["root-package"]],
+  ]));
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Transitive high severity advisory/);
 });

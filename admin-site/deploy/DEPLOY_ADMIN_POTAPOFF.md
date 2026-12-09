@@ -90,14 +90,14 @@ Configure the worker **only** in `.env.intelligence`:
 
 ```text
 POTAPOFF_INTELLIGENCE_BACKEND=postgres
-POTAPOFF_INTELLIGENCE_POSTGRES_DSN=postgresql://WORKER_ROLE:WORKER_PASSWORD@DB_HOST/intelligence
+POTAPOFF_INTELLIGENCE_POSTGRES_DSN=postgresql://WORKER_ROLE:replace-with-64-char-random-hex@DB_HOST/intelligence
 ```
 
 Configure the admin **only** in `.env`:
 
 ```text
 ADMIN_INTELLIGENCE_BACKEND=postgres
-ADMIN_INTELLIGENCE_POSTGRES_DSN=postgresql://intelligence_reader:READONLY_PASSWORD@DB_HOST/intelligence
+ADMIN_INTELLIGENCE_POSTGRES_DSN=postgresql://intelligence_reader:replace-with-64-char-random-hex@DB_HOST/intelligence
 ```
 
 Initialize the PostgreSQL intelligence schema before normal worker operation:
