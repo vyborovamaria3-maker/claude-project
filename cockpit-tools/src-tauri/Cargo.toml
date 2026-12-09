@@ -11,7 +11,7 @@ name = "antigravity_cockpit_tools_lib"
 crate-type = ["staticlib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.0", features = [] }
 swift-rs = { version = "1.0.7", features = ["build"] }
 
 [dependencies]
@@ -20,7 +20,7 @@ tauri = { version = "2.13.0", features = ["macos-private-api", "tray-icon", "ima
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
-tauri-plugin-notification = "2.8.0"
+tauri-plugin-notification = "2.8.1"
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"
