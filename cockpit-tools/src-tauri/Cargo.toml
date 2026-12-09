@@ -52,6 +52,7 @@ ring = "0.17"
 ed25519-dalek = { version = "2.2", features = ["pkcs8", "rand_core"] }
 crypto_box = { version = "0.9.1", features = ["seal", "std"] }
 rsa = { version = "0.10.0", features = ["pkcs1v15"] }
+crypto-common = { version = "0.2", features = ["getrandom"] }
 serde_urlencoded = "0.7"
 url = "2.5.9"
 regex = "1"
