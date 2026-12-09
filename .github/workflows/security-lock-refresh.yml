@@ -163,8 +163,10 @@ jobs:
           names = set("""aws-lc-rs aws-lc-sys bytes cookie crossbeam-epoch h2 openssl
           quinn-proto quinn-udp rustls rustls-webpki tokio serde_json tar time url
           webpki-root-certs zstd zstd-safe zstd-sys anyhow event-listener rand
-          rustix pin-project-lite tauri tauri-plugin-updater tauri-plugin-notification
-          plist rsa quick-xml""".split())
+          rustix pin-project-lite tauri tauri-build tauri-runtime tauri-runtime-wry
+          tauri-utils tauri-plugin tauri-plugin-updater tauri-plugin-notification
+          tauri-winrt-notification wry gtk glib webkit2gtk javascriptcore-rs soup3
+          plist rsa quick-xml zip zbus zbus_names zvariant zvariant_derive""".split())
           packages = tomllib.loads(Path("Cargo.lock").read_text())["package"]
           args = ["cargo", "update"]
           for pkg in packages:
@@ -178,7 +180,19 @@ jobs:
           cargo update -p plist --precise 1.10.1
           cargo update -p tauri --precise 2.13.0
           cargo update -p tauri-plugin-updater --precise 2.14.1
-          cargo update -p tauri-plugin-notification --precise 2.8.0
+          cargo update -p tauri-plugin-notification --precise 2.8.1
+          cargo update -p tauri-build --precise 2.8.0
+          cargo update -p tauri-runtime --precise 2.13.0
+          cargo update -p tauri-runtime-wry --precise 2.13.0
+          cargo update -p tauri-utils --precise 2.11.0
+          cargo update -p tauri-plugin --precise 2.8.0
+          cargo update -p tauri-winrt-notification --precise 0.8.1
+          cargo update -p wry --precise 0.58.2
+          cargo update -p gtk --precise 0.19.0
+          cargo update -p glib --precise 0.20.0
+          cargo update -p webkit2gtk --precise 3.0.0
+          cargo update -p soup3 --precise 0.9.0
+          cargo update -p quick-xml --precise 0.42.0
           cargo update -p rsa --precise 0.10.0
           cargo metadata --locked --format-version 1 > /dev/null
       - name: Commit Rust lockfile update
