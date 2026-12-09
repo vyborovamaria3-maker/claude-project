@@ -163,7 +163,8 @@ jobs:
           names = set("""aws-lc-rs aws-lc-sys bytes cookie crossbeam-epoch h2 openssl
           quinn-proto quinn-udp rustls rustls-webpki tokio serde_json tar time url
           webpki-root-certs zstd zstd-safe zstd-sys anyhow event-listener rand
-          rustix pin-project-lite""".split())
+          rustix pin-project-lite tauri tauri-plugin-updater tauri-plugin-notification
+          plist rsa quick-xml""".split())
           packages = tomllib.loads(Path("Cargo.lock").read_text())["package"]
           args = ["cargo", "update"]
           for pkg in packages:
@@ -172,6 +173,13 @@ jobs:
           if len(args) > 2:
               subprocess.run(args, check=True)
           PY
+          cargo update -p tokio --precise 1.51.6
+          cargo update -p url --precise 2.5.9
+          cargo update -p plist --precise 1.10.1
+          cargo update -p tauri --precise 2.13.0
+          cargo update -p tauri-plugin-updater --precise 2.14.1
+          cargo update -p tauri-plugin-notification --precise 2.8.0
+          cargo update -p rsa --precise 0.10.0
           cargo metadata --locked --format-version 1 > /dev/null
       - name: Commit Rust lockfile update
         if: ${{ !cancelled() && steps.rust-refresh.outcome == 'success' }}
