@@ -1,6 +1,6 @@
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use getrandom::SysRng;
+use crypto_common::getrandom::SysRng;
 use rsa::pkcs1::{DecodeRsaPrivateKey, EncodeRsaPrivateKey, EncodeRsaPublicKey};
 use rsa::{sha2::Sha256, PrivateKey};
 use serde::{Deserialize, Serialize};
