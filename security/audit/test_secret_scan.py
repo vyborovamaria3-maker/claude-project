@@ -68,6 +68,15 @@ class SecretScanTests(unittest.TestCase):
         secret_scan.scan_line("settings.py", f"API_KEY={key}", findings)
         self.assertIn(("settings.py", "google-api-key"), findings)
 
+    def test_legacy_history_allowlist_does_not_exempt_current_or_diff_scans(self):
+        findings = set()
+        password = "x" * 24
+        dsn = f"postgresql://ci:{password}@127.0.0.1:5432/test"
+        path = ".github/workflows/admin-control-center.yml"
+        secret_scan.scan_line(path, f"ADMIN_STATE_TEST_DSN={dsn}", findings)
+        self.assertIn((path, "postgres-credential-url"), findings)
+        self.assertIn((path, "postgres-credential-url"), secret_scan.LEGACY_HISTORY_FINDINGS)
+
     def test_database_url_credentials_are_detected(self):
         findings = set()
         database_url = "postgresql://service:" + "verylong" + "secret" + "@db.example:5432/app"
