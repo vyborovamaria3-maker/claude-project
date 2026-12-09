@@ -111,7 +111,7 @@ jobs:
           root=cockpit-tools/sidecars/cockpit-cliproxy
           go -C "$root/cdk/CLIProxyAPI" get github.com/go-git/go-git/v6@v6.0.0-alpha.5 github.com/jackc/pgx/v5@v5.9.2 github.com/cloudflare/circl@v1.6.3 golang.org/x/net@v0.62.0
           go -C "$root/cdk/CLIProxyAPI" mod tidy
-          go -C "$root" get golang.org/x/net@v0.62.0
+          go -C "$root" get github.com/jackc/pgx/v5@v5.9.2 golang.org/x/net@v0.62.0
           go -C "$root" mod tidy
           verify_module() {
             local module="$1" expected="$2" actual
@@ -126,6 +126,11 @@ jobs:
           verify_module github.com/jackc/pgx/v5 v5.9.2
           verify_module github.com/cloudflare/circl v1.6.3
           verify_module golang.org/x/net v0.62.0
+          root_pgx="$(go -C "$root" list -m -f '{{.Version}}' github.com/jackc/pgx/v5)"
+          if [ "$root_pgx" != "v5.9.2" ]; then
+            echo "::error::Expected root pgx v5.9.2, resolved $root_pgx"
+            exit 1
+          fi
           go -C "$root/cdk/CLIProxyAPI" test ./...
           go -C "$root" test ./...
       - name: Commit Go module and checksum updates
