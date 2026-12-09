@@ -113,6 +113,19 @@ jobs:
           go -C "$root/cdk/CLIProxyAPI" mod tidy
           go -C "$root" get golang.org/x/net@v0.62.0
           go -C "$root" mod tidy
+          verify_module() {
+            local module="$1" expected="$2" actual
+            actual="$(go -C "$root/cdk/CLIProxyAPI" list -m -f '{{.Version}}' "$module")"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Expected $module@$expected, resolved $actual"
+              return 1
+            fi
+          }
+          verify_module github.com/go-git/go-git/v6 v6.0.0-alpha.5
+          verify_module github.com/go-git/go-billy/v6 v6.0.0-alpha.2
+          verify_module github.com/jackc/pgx/v5 v5.9.2
+          verify_module github.com/cloudflare/circl v1.6.3
+          verify_module golang.org/x/net v0.62.0
           go -C "$root/cdk/CLIProxyAPI" test ./...
           go -C "$root" test ./...
       - name: Commit Go module and checksum updates
