@@ -1,0 +1,6 @@
+[advisories]
+# RUSTSEC-2026-0620 is limited to curve25519-dalek's AVX-512 backend.
+# cockpit-tools/.cargo/config.toml forces the unaffected serial backend because
+# crypto_box 0.9.x still depends on curve25519-dalek 4.x. Remove this exception
+# when crypto_box and the remaining dependency tree can move to >=5.1.0.
+ignore = ["RUSTSEC-2026-0620"]
