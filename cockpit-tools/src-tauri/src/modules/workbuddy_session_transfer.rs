@@ -247,7 +247,7 @@ fn remap_workbuddy_database_user_id(
         return Ok(0);
     }
 
-    let update_count: usize = connection
+    let update_count: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM sessions WHERE user_id != ?1 AND deleted_at IS NULL",
             [target_uid],
