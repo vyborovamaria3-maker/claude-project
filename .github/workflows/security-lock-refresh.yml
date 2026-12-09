@@ -150,7 +150,7 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1
         with:
           toolchain: stable
-          rustflags: ""
+          rustflags: '--cfg curve25519_dalek_backend="serial"'
           cache: false
       - name: Refresh compatible Rust security dependencies
         if: ${{ !cancelled() && steps.rust-toolchain.outcome == 'success' }}
