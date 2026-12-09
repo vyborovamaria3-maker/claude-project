@@ -60,6 +60,10 @@ jobs:
         run: |
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm update ws cross-spawn --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Refresh Cockpit Tools lockfile
+        working-directory: cockpit-tools
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - name: Verify patched transitive dependency versions
         run: |
           node - <<'NODE'
@@ -69,6 +73,7 @@ jobs:
             'solana-launcher/package-lock.json',
             'solana-subscription-service/package-lock.json',
             'x-collector/package-lock.json',
+            'cockpit-tools/package-lock.json',
           ];
           let failed = false;
           for (const file of files) {
@@ -85,6 +90,19 @@ jobs:
               }
             }
           }
+          const cockpitLock = JSON.parse(fs.readFileSync('cockpit-tools/package-lock.json', 'utf8'));
+          const expectedCockpitPackages = {
+            '@tauri-apps/api': '2.13.0',
+            '@tauri-apps/cli': '2.13.0',
+            '@tauri-apps/plugin-updater': '2.14.1',
+          };
+          for (const [name, expected] of Object.entries(expectedCockpitPackages)) {
+            const actual = cockpitLock.packages?.[`node_modules/${name}`]?.version;
+            if (actual !== expected) {
+              console.error(`cockpit-tools lockfile: expected ${name}@${expected}, resolved ${actual}`);
+              failed = true;
+            }
+          }
           if (failed) process.exit(1);
           console.log('All ws and cross-spawn lockfile entries are on patched releases.');
           NODE
@@ -92,7 +110,7 @@ jobs:
         run: |
           git config user.name 'security-audit-bot'
           git config user.email 'security-audit-bot@users.noreply.github.com'
-          git add mcp-servers/package-lock.json solana-launcher/package-lock.json solana-subscription-service/package-lock.json x-collector/package-lock.json
+          git add mcp-servers/package-lock.json solana-launcher/package-lock.json solana-subscription-service/package-lock.json x-collector/package-lock.json cockpit-tools/package-lock.json
           if git diff --cached --quiet; then
             echo 'Lockfiles already current.'
           else
