@@ -54,7 +54,7 @@ Isolated verification on this tranche: Git blob hashes of the three modules copi
 | 17 | Risk | Additive domain proxy read model; structural checks and integration with product risk/alert gates pending |
 | 18 | Entry / execution | Missing-observation gate and research label implemented; complete hard gates, execution integration and shadow validation pending |
 | 19 | Backtesting | Pending common dataset/outcome contracts and economic validation |
-| 20 | Discovery / ranking | Pending |
+| 20 | Discovery / ranking | [Descriptive source rankings](../../intelligence/SOURCE_RANKING_RU.md) from stored TG/X evidence. Calibration, forward validation and live adoption pending |
 | 21 | Dashboard | Targeted truthful display changes; full UI integration pending |
 | 22 | Performance / observability | Pending baseline measurement and profiling |
 | 23 | End-to-end acceptance | Not run |
@@ -104,3 +104,7 @@ npm --silent --prefix x-collector run archive -- origins --mint "$MINT" --telegr
 
 - Comparison uses a repeatable-read snapshot and one first confirmed mention per mint per channel over 30 days. The 60-minute maximum separation is a research assumption. Same known forward pairs are excluded. Unknown origins remain labeled. Both 24h outcomes must be evaluated after 25h for the rate difference (primary minus peer, in fractions). Bounds allow incomplete mature pairs to favor either channel. This is a selected overlap, without liquidity matching or evidence of predictive skill.
 - Telegram exports only visible status IDs in the citation block, grouped by message. The latest 1,000 confirmed matching messages in 30 days are compared with up to 1,000 latest matching archive posts regardless of age. Matching IDs can be posts or direct repost targets. Repeated links within a message count once per direct family. Target-only links do not establish that the target itself mentioned the mint. A citation is not an endorsement. The two databases are read separately. There is no historical replay, independent confirmation count, global ranking change or trading integration.
+
+## Source rankings
+
+The standalone Intelligence report uses the existing read-only connections, Solana ID validator and Launcher AQS. The market-only and full descriptive rankings are separate for Telegram and X. No production scoring, alerts, trading, backfills or migrations are changed. See the linked guide for sample gates and limitations. A successful test against disposable fixtures does not establish real coverage or predictive value.
