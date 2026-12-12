@@ -32,6 +32,8 @@ export interface ProfileInput {
 
 export type AQSConfidence = "Low" | "Medium" | "High";
 
+export type AQSBlocker = "invalid_followers" | "too_few_posts" | "low_coverage";
+
 export interface AQSResult {
   version: "aqs-v3-organic-estimate";
   aqs: number | null;
@@ -42,6 +44,8 @@ export interface AQSResult {
   followerLevelEvidence: "not_sampled";
   confidence: AQSConfidence;
   confidenceInterpretation: "sample_quality_not_calibrated_probability";
+  blockers: AQSBlocker[];
+  excludedPostCount: number;
   sampleSize: number;
   usablePostCount: number;
   metricCoverage: number;
@@ -179,7 +183,7 @@ function computeConfidence(postCount: number, coverage: number): AQSConfidence {
   return "Low";
 }
 function knownMetric(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** Compute AQS from supplied profile + recent-post metrics. */
@@ -227,7 +231,12 @@ export function computeAQS(
   const s4 = computeS4(medianViews, madViews, postCount);
   const s5 = computeS5(medianLikes, followers, postCount);
 
-  const aqs = followers <= 0 || postCount < 8 || metricCoverage < 0.5 ? null : clamp(
+  const blockers: AQSBlocker[] = [];
+  if (!knownMetric(input.followers) || followers === 0) blockers.push("invalid_followers");
+  if (postCount < 8) blockers.push("too_few_posts");
+  if (metricCoverage < 0.5) blockers.push("low_coverage");
+
+  const aqs = blockers.length ? null : clamp(
     0.15 * s1 +
       0.20 * s2 +
       0.25 * s3 +
@@ -240,8 +249,7 @@ export function computeAQS(
   // Restore the audience-size proxy requested by the product owner.
   // AQS is a quality index, not a calibrated fraction of human followers.
   // The range is a scenario band, not a statistical confidence interval.
-  const canEstimate = aqs !== null && Number.isSafeInteger(input.followers) && input.followers > 0;
-  const pointEstimate = canEstimate ? followers * (aqs! / 100) : null;
+  const pointEstimate = aqs === null ? null : followers * (aqs / 100);
   const sampleFactor = Math.min(1, postCount / 20) * metricCoverage;
   const spread = aqs === null ? null :
     followers * (1 - sampleFactor) * 0.25 + followers * (1 - aqs / 100) * 0.15;
@@ -253,14 +261,14 @@ export function computeAQS(
 
   const flags: string[] = [];
 
-  if (aqs === null) flags.push("insufficient usable sample");
+  if (postCount < 8 || metricCoverage < 0.5) flags.push("insufficient usable sample");
   if (aqs !== null && s5 < 30) flags.push("low engagement per follower");
   if (aqs !== null && s2 < 30) flags.push("views far below follower count");
-  if (following > followers * 0.5) flags.push("follow-for-follow pattern");
+  if (!blockers.includes("invalid_followers") && following > followers * 0.5) flags.push("follow-for-follow pattern");
   if (ageYears != null && ageYears < 1) flags.push("very young account");
   if (postCount > 0 && spikeRatio > 5) flags.push("viral spike distortion");
   if (postCount > 0 && coefficientOfVariation > 1.2) flags.push("unstable reach");
-  if (postCount > 0 && likeRate < 0.005) flags.push("suspicious like ratio");
+  if (aqs !== null && avgViews > 0 && likeRate < 0.005) flags.push("suspicious like ratio");
 
   return {
     version: "aqs-v3-organic-estimate",
@@ -272,6 +280,8 @@ export function computeAQS(
     followerLevelEvidence: "not_sampled",
     confidence: aqs === null ? "Low" : computeConfidence(postCount, metricCoverage),
     confidenceInterpretation: "sample_quality_not_calibrated_probability",
+    blockers,
+    excludedPostCount: recentPosts.length - postCount,
     sampleSize: recentPosts.length,
     usablePostCount: postCount,
     metricCoverage,

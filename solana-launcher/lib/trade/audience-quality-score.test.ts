@@ -156,4 +156,26 @@ describe("AQS evidence semantics", () => {
     expect(computeAQS({...profile,followers:NaN}).organicRange).toBeNull();
     expect(computeAQS({...profile,followers:1000.5}).organicRange).toBeNull();
   });
+
+  it("explains coverage and rejects fractional counts at the sample boundary", () => {
+    const valid = profile.recentPosts.slice(0, 8);
+    const missing = valid.map(p => ({ ...p, views: null }));
+    const score = computeAQS({ ...profile, recentPosts: [...valid, ...missing] });
+    expect(score.confidence).toBe("Medium");
+    expect(score.blockers.length).toBe(0);
+    const sparse = computeAQS({ ...profile, recentPosts: [...valid, ...missing, post(2.5, 1, 0)] });
+    expect(sparse.excludedPostCount).toBe(9);
+    expect(sparse.blockers).toContain("low_coverage");
+    expect(sparse.organicFollowersEstimate).toBeNull();
+  });
+
+  it("distinguishes invalid profiles from small samples", () => {
+    const invalid = computeAQS({ ...profile, followers: 0.5 });
+    expect(invalid.blockers).toContain("invalid_followers");
+    expect(invalid.aqs).toBeNull();
+    expect(invalid.flags).not.toContain("follow-for-follow pattern");
+    const small = computeAQS({ ...profile, recentPosts: [post(100, 0, 0)] });
+    expect(small.blockers).toContain("too_few_posts");
+    expect(small.flags).not.toContain("suspicious like ratio");
+  });
 });

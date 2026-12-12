@@ -74,3 +74,29 @@ describe("twitter author impact", () => {
     expect(summary.engagementPerView).toBeGreaterThan(0);
   });
 });
+
+describe("paired reaction evidence", () => {
+  const post = { id: "a", timestamp: null, viewsKnown: true, views: 100, likes: 10,
+    retweets: 0, replies: 0, quotes: 0, bookmarks: 0 };
+
+  it("weights by views and excludes incomplete pairs from both totals", () => {
+    const result = summarizeReactions([
+      post, { ...post, id: "b", views: 900, likes: 0 },
+      { ...post, id: "c", viewsKnown: false, likes: 5000 },
+      { ...post, id: "d", likes: NaN },
+      { ...post, id: "e", views: -1 },
+    ], 100);
+    expect(result.sampleCount).toBe(5);
+    expect(result.knownViewsCount).toBe(3);
+    expect(result.engagementSampleCount).toBe(2);
+    expect(result.engagementPerView).toBe(0.01);
+    expect(result.observedEngagementPerView).toBe(0.01);
+  });
+
+  it("distinguishes zero reactions from an unavailable rate", () => {
+    const empty = summarizeReactions([{ ...post, views: 0 }], 0);
+    expect(empty.engagementPerView).toBe(0);
+    expect(empty.observedEngagementPerView).toBeNull();
+    expect(summarizeReactions([{ ...post, likes: 0 }], 100).observedEngagementPerView).toBe(0);
+  });
+});
