@@ -26,10 +26,17 @@ test("cohort selects confirmed first mentions before LEFT JOIN to outcomes",asyn
     assert.match(sql,/LEFT JOIN tg_token_outcomes/);
     assert.match(sql,/ORDER BY tm.chain_id,tm.mint,tm.message_date,tm.observed_at,tm.message_id/);
     assert.match(sql,/interval '25 hours'/);
+    assert.match(sql,/count\(DISTINCT l.target_key\)=1/);
+    assert.match(sql,/c.forward_message_id>0/);
+    assert.match(sql,/DISTINCT \(mint,channel_id,forward_message_id\)/);
     assert.equal(params[0],"123");
-    return {rows:[{first_mentions:"10",matured:"8",evaluated:"3",wins:"2",risk_assessed:"0",risk_events:"0"}]};
+    return {rows:[{first_mentions:"10",matured:"8",evaluated:"3",wins:"2",risk_assessed:"0",risk_events:"0",forwarded:"4",forward_evaluated:"2",forward_wins:"1",forward_posts:"7",forward_families:"5"}]};
   }} as unknown as Pick<PoolClient,"query">;
   const result=await queryChannelCohort(client,"123");
   assert.equal(result.missingMaturedOutcomes,5);
+  assert.deepEqual(result.forwardEvidence,{
+    tokenPostPairs:7,distinctTokenOrigins:5,repeatTokenForwards:2,
+    firstMentions:4,unknownOriginFirstMentions:6,evaluated:2,wins:1,observedWinRate:0.5,
+  });
   await assert.rejects(queryChannelCohort(client,"0"),/invalid source ID/);
 });

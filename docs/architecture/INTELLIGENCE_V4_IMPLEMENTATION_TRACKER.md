@@ -81,3 +81,9 @@ Next high-priority work: connect existing explicit Telegram forward channel/mess
 ## Author analytics follow-up
 
 Reaction summaries expose observedEngagementPerView (null without qualifying posts) and engagementSampleCount. Pool only positive known views with complete nonnegative integer reaction counts. The legacy engagementPerView retains its zero fallback. All-post averages keep their original population. AQS exposes blockers and excludedPostCount. Missing counts already normalized to zero upstream cannot be recovered here. No follower sampling or calibration was added.
+
+## Direct origin diagnostics (current state only)
+
+- Telegram channel research adds forwardEvidence for the selected channel over 30 days. Count distinct (mint, source channel, source message) among confirmed token/post pairs. Report 24h outcomes for explicit forwards selected as first mentions. Unknown includes originals and incomplete metadata.
+- In x-collector run `npm run archive -- origins --mint <address>`. The latest 1,000 matching archived posts are grouped by explicit retweeted/reposted target IDs only. Quotes and replies do not establish reposts. The live collector mapping alone does not supply repost edges.
+- Direct targets are not proof of independent authorship. Archive edges lack observation times. No historical replay, cross-channel ranking, cross-platform score changes or trading integration. PostgreSQL integration and query plans remain to be checked.
