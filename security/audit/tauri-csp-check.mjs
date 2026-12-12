@@ -39,8 +39,9 @@ for (const [name, sources] of Object.entries(expected)) {
 const dev = readConfig("tauri.dev.conf.json");
 assert.equal(dev.app?.security, undefined,
   "Tauri development overlay must not override the reviewed security policy");
-assert.notEqual(config.app.security.dangerousDisableAssetCspModification, true,
-  "Tauri asset CSP modification must not be disabled");
+assert.ok(config.app.security.dangerousDisableAssetCspModification === undefined ||
+  config.app.security.dangerousDisableAssetCspModification === false,
+  "Tauri asset CSP modification must not be disabled, even for individual directives");
 assert.equal(config.app.security.devCsp, undefined,
   "Separate development CSP requires explicit security review");
 

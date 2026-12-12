@@ -77,6 +77,24 @@ class SecretScanTests(unittest.TestCase):
         self.assertIn((path, "postgres-credential-url"), findings)
         self.assertIn((path, "postgres-credential-url"), secret_scan.LEGACY_HISTORY_FINDINGS)
 
+    def test_history_exception_is_limited_to_audited_ancestry(self):
+        path = ".github/workflows/admin-control-center.yml"
+        password = "x" * 24
+        added_line = f"+DATABASE_URL=postgresql://ci:{password}@127.0.0.1:5432/test"
+        old_commit, new_commit = "a" * 40, "b" * 40
+        findings, legacy = set(), set()
+        secret_scan.scan_history_lines(
+            [f"commit {old_commit}", f"+++ b/{path}", added_line],
+            {old_commit}, findings, legacy,
+        )
+        self.assertEqual(findings, set())
+        self.assertEqual(legacy, {(path, "postgres-credential-url")})
+        secret_scan.scan_history_lines(
+            [f"commit {new_commit}", f"+++ b/{path}", added_line],
+            {old_commit}, findings, legacy,
+        )
+        self.assertEqual(findings, {(path, "postgres-credential-url")})
+
     def test_database_url_credentials_are_detected(self):
         findings = set()
         database_url = "postgresql://service:" + "verylong" + "secret" + "@db.example:5432/app"

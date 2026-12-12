@@ -67,6 +67,7 @@ TEXT_FILENAMES = {
 
 # These findings are confined to legacy commits. Current and diff scans remain
 # strict, so a credential reintroduced into the tree still fails the gate.
+LEGACY_HISTORY_BASELINE = "bf0b8921f387220067850d18354195e79a32f4fc"
 LEGACY_HISTORY_FINDINGS = {
     (".github/workflows/potapoff-predeploy-gate.yml", "telegram-bot-token"),
     ("pumpfun-chart/backend/candle-aggregator.js", "jwt-bearer"),
@@ -202,7 +203,37 @@ def scan_diff(base: str, head: str, findings: set[tuple[str, str]]) -> None:
     scan_patch(output.splitlines(), findings)
 
 
+def scan_history_lines(lines, baseline_commits: set[str], findings: set[tuple[str, str]],
+                       legacy_findings: set[tuple[str, str]]) -> None:
+    current_path = "<history>"
+    current_commit = None
+    for line in lines:
+        if line.startswith("commit "):
+            current_commit = line[7:].strip()
+            current_path = "<history>"
+            continue
+        if line.startswith("+++ b/"):
+            current_path = line[6:].strip()
+            continue
+        if not line.startswith("+") or line.startswith("+++"):
+            continue
+        line_findings: set[tuple[str, str]] = set()
+        scan_line(current_path, line[1:], line_findings)
+        for finding in line_findings:
+            if current_commit in baseline_commits and finding in LEGACY_HISTORY_FINDINGS:
+                legacy_findings.add(finding)
+            else:
+                findings.add(finding)
+
+
 def scan_history(findings: set[tuple[str, str]]) -> None:
+    # The path/rule exceptions are debt from the audited main snapshot only.
+    # Later commits must not inherit these exceptions.
+    baseline_commits = set(subprocess.check_output(
+        ["git", "rev-list", LEGACY_HISTORY_BASELINE], text=True,
+    ).splitlines())
+    if not baseline_commits:
+        raise RuntimeError("legacy history baseline is unavailable")
     proc = subprocess.Popen(
         ["git", "log", "--all", "-p", "--no-ext-diff", "--no-color", "--format=commit %H"],
         stdout=subprocess.PIPE,
@@ -212,18 +243,17 @@ def scan_history(findings: set[tuple[str, str]]) -> None:
         errors="ignore",
     )
     assert proc.stdout is not None
-    current_path = "<history>"
-    for line in proc.stdout:
-        if line.startswith("+++ b/"):
-            current_path = line[6:].strip()
-            continue
-        if not line.startswith("+") or line.startswith("+++"):
-            continue
-        scan_line(current_path, line[1:], findings)
+    legacy_findings: set[tuple[str, str]] = set()
+    scan_history_lines(proc.stdout, baseline_commits, findings, legacy_findings)
     stderr = proc.stderr.read() if proc.stderr is not None else ""
     code = proc.wait()
     if code != 0:
         raise RuntimeError(f"git history scan failed with exit code {code}: {stderr.strip()}")
+    if legacy_findings:
+        print("Known pre-audit historical findings; provider revocation and review remain required.",
+              file=sys.stderr)
+        for path, kind in sorted(legacy_findings):
+            print(f"- {path}: {kind}", file=sys.stderr)
 
 
 def parse_args() -> argparse.Namespace:
@@ -243,9 +273,6 @@ def main() -> int:
         scan_diff(args.base, args.head, findings)
     else:
         scan_history(findings)
-
-    if args.mode == "history":
-        findings.difference_update(LEGACY_HISTORY_FINDINGS)
 
     if findings:
         print(f"Potential secrets detected in {args.mode} scan. Values are intentionally redacted.", file=sys.stderr)
