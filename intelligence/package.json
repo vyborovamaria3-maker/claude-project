@@ -40,6 +40,7 @@
     "refresh-cross-platform": "node scripts/refresh-cross-platform.mjs",
     "analyze-ai": "node scripts/analyze-ai.mjs",
     "dispatch-telegram-alerts": "node scripts/dispatch-telegram-alerts.mjs",
+    "sources:rank": "npm run --silent build && node --experimental-strip-types scripts/rank-sources.mjs",
     "token:report": "npm run build && node scripts/local-token-report.mjs",
     "ai:gateway": "node ai-gateway/start.mjs",
     "etl:fingerprint-backfill": "node scripts/backfill-inbox-fingerprints.mjs"
