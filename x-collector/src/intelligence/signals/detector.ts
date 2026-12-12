@@ -9,6 +9,7 @@ import { SIGNAL_CONFIG, SIGNAL_SOURCE, type SignalScoringConfig } from "./config
 import { calculatePriority, type Priority } from "./priority";
 import { calculateSignalScore, type SignalFactors, type SignalLevel } from "./scorer";
 import { calculateWeightedSignal } from "./weighted-scorer";
+import { BASELINE_WINDOW_COUNT, describeObservedBaseline, type ObservedActivityBaseline } from "./observed-baseline";
 
 export interface SignalMetadata {
   entity_type: EntityType;
@@ -31,6 +32,8 @@ export interface SignalMetadata {
   kolInfluence?: number;
   /** Priority layer v2: LOW | NORMAL | IMPORTANT | URGENT. */
   priority?: Priority;
+  /** Descriptive annotation; does not affect v1/v2 scores or priority. */
+  observedActivityBaseline?: ObservedActivityBaseline;
 }
 
 export interface DetectedSignal {
@@ -67,6 +70,8 @@ export interface DetectOptions {
   /** Порог отсечки score. default SIGNAL_CONFIG.minScore (50) */
   minScore?: number;
   config?: SignalScoringConfig;
+  /** Opt-in research query; not required by the operational signal path. */
+  includeObservedBaseline?: boolean;
 }
 
 export interface ScoreOptions {
@@ -166,6 +171,50 @@ async function fetchEntityMetrics(
     firstSeen: r.first_seen == null ? null : Number(r.first_seen),
     authors: r.authors ?? [],
   }));
+}
+
+/** Bounded, opt-in query: exclude future/unknown timestamps and late arrivals.
+ * The entity-extraction clock is not certified, so this is not a historical
+ * point-in-time training dataset. Only live descriptive annotations are emitted.
+ */
+async function annotateObservedBaselines(signals: DetectedSignal[], now: number, windowMs: number): Promise<void> {
+  if (!signals.length || !Number.isSafeInteger(windowMs) || windowMs<=0 ||
+      !Number.isSafeInteger(windowMs*(BASELINE_WINDOW_COUNT+1))) return;
+  const bucketMaps=new Map<string,Map<number,number>>();
+  const key=(type:string,value:string)=>JSON.stringify([type,value]);
+  try {
+    const rows=await q<{entity_type:string;value:string;bucket:number|string;mentions:number|string}>(
+      `WITH candidates(value,entity_type) AS (
+         SELECT * FROM unnest($1::text[], $2::text[])
+       )
+       SELECT c.entity_type,c.value,
+              (($3::bigint - t.posted_at) / $4::bigint)::int AS bucket,
+              COUNT(DISTINCT t.tweet_id)::int AS mentions
+         FROM candidates c JOIN tweet_entities e ON e.entity_type=c.entity_type AND e.value=c.value
+         JOIN twitter_tweets t ON t.tweet_id=e.tweet_id
+        WHERE t.posted_at IS NOT NULL AND t.first_seen_at IS NOT NULL
+          AND t.posted_at <= $3 AND t.posted_at > $3 - $4 * $5::bigint
+          AND t.first_seen_at <= $3
+        GROUP BY c.entity_type,c.value,bucket`,
+      [signals.map(s=>s.entity),signals.map(s=>s.metadata.entity_type),now,windowMs,BASELINE_WINDOW_COUNT+1],
+    );
+    for(const row of rows){
+      const k=key(row.entity_type,row.value);
+      let buckets=bucketMaps.get(k);
+      if(!buckets){buckets=new Map();bucketMaps.set(k,buckets);}
+      buckets.set(Number(row.bucket),Number(row.mentions));
+    }
+  } catch {
+    // A research enrichment cannot break the existing alert path.
+    log.warn("observed baseline annotation unavailable");
+    for(const signal of signals) signal.metadata.observedActivityBaseline=describeObservedBaseline({
+      asOf:now,windowMs,buckets:new Map(),unavailable:true,
+    });
+    return;
+  }
+  for(const signal of signals) signal.metadata.observedActivityBaseline=describeObservedBaseline({
+    asOf:now,windowMs,buckets:bucketMaps.get(key(signal.metadata.entity_type,signal.entity))??new Map(),
+  });
 }
 
 /**
@@ -297,6 +346,7 @@ export async function detectSignals(options: DetectOptions = {}): Promise<Detect
     const signals = scoreEntities(rows, { hours, now, minScore, config });
     await enrichWithAuthorInfluence(signals, rows, hours);
     applyWeightedScoring(signals);
+    if (options.includeObservedBaseline) await annotateObservedBaselines(signals, now, hours * 3_600_000);
     return signals;
   } catch (e) {
     metrics.signalsErrors += 1;
