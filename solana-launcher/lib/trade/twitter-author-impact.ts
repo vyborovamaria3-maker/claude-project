@@ -31,7 +31,10 @@ export interface ReactionSummary {
   avgReplies: number;
   avgQuotes: number;
   avgBookmarks: number;
+  /** Legacy zero fallback. Check observedEngagementPerView for missing data. */
   engagementPerView: number;
+  observedEngagementPerView: number | null;
+  engagementSampleCount: number;
   viewsPerFollower: number;
   engagementPerFollower: number;
   coefficientOfVariation: number;
@@ -114,8 +117,22 @@ export function summarizeReactions(
   posts: ImpactPostInput[],
   followers: number,
 ): ReactionSummary {
-  const safeFollowers = Math.max(0, followers);
-  const known = posts.filter((post) => post.viewsKnown);
+  const safeFollowers = finiteNonNegative(followers);
+  const known = posts.filter((post) =>
+    post.viewsKnown && Number.isSafeInteger(post.views) && post.views >= 0,
+  );
+  // Pool reactions and views over the same posts, preserving all-post averages.
+  let pairedViews = 0;
+  let pairedReactions = 0;
+  let engagementSampleCount = 0;
+  for (const post of known) {
+    const counts = [post.likes, post.retweets, post.replies, post.quotes, post.bookmarks];
+    if (!post.views || !counts.every(n => Number.isSafeInteger(n) && n >= 0)) continue;
+    pairedViews += post.views;
+    pairedReactions += counts.reduce((sum, n) => sum + n, 0);
+    engagementSampleCount++;
+  }
+  const observedEngagementPerView = pairedViews ? pairedReactions / pairedViews : null;
   const views = known.map((post) => finiteNonNegative(post.views));
   const likes = posts.map((post) => finiteNonNegative(post.likes));
   const retweets = posts.map((post) => finiteNonNegative(post.retweets));
@@ -159,8 +176,9 @@ export function summarizeReactions(
     avgReplies,
     avgQuotes,
     avgBookmarks,
-    engagementPerView:
-      avgViews > 0 ? avgEngagement / avgViews : 0,
+    engagementPerView: observedEngagementPerView ?? 0,
+    observedEngagementPerView,
+    engagementSampleCount,
     viewsPerFollower:
       safeFollowers > 0 ? avgViews / safeFollowers : 0,
     engagementPerFollower:
