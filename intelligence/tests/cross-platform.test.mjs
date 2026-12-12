@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { formatTokenId } from "@claude-project/contracts";
 import {
-  CROSS_PLATFORM_SCORE_VERSION, computeCrossPlatformScores, validateCrossPlatformSnapshot, refreshTokenDailyCrossPlatform,
+  CROSS_PLATFORM_SCORE_VERSION, computeCrossPlatformScores, validateCrossPlatformSnapshot, refreshTokenDailyCrossPlatform, describeRiskDomains,
 } from "../dist/index.js";
 
 const token = formatTokenId("solana", "So11111111111111111111111111111111111111112");
@@ -118,4 +118,15 @@ test("refresh query separates transactions, supported swap evidence, and settled
   assert.equal(snapshot.chainVolumeUsd, null);
   assert.equal(snapshot.firstTradeAt, null);
   assert.equal(snapshot.firstSwapEvidenceAt, "2026-10-22T03:00:00.000Z");
+});
+
+test("risk read model never treats absent chain evidence as structural safety",()=>{
+  const risk=describeRiskDomains({...base,chainRugRisk:null,tgScamRatio:null,xBotRatio:0,sourceCoverage:{x:"partial",tg:"unknown",blockchain:"unknown"}});
+  assert.equal(risk.domains.chainRugProxy.status,"unknown");
+  assert.equal(risk.domains.xBotProxy.value,0);
+  assert.equal(risk.domains.xBotProxy.status,"proxy_observed");
+  assert.equal(risk.canAssertLowStructuralRisk,false);
+  assert.ok(risk.missingProxyDomains.includes("chainRugProxy"));
+  assert.ok(risk.missingStructuralChecks.includes("liquidity"));
+  assert.equal(describeRiskDomains(base).canAssertLowStructuralRisk,false);
 });

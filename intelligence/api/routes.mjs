@@ -1,6 +1,6 @@
 import {parseTokenId} from "@claude-project/contracts";
 import {aiDataCatalog,queryAiTokenContext} from "./ai-context.mjs";
-import {queryTokenTimeline,queryActiveTokenLinks,queryActiveBlockchainSwapEvidence} from "../dist/index.js";
+import {queryTokenTimeline,queryActiveTokenLinks,queryActiveBlockchainSwapEvidence,describeRiskDomains} from "../dist/index.js";
 
 const API_PREFIX="/api/intelligence/v1";
 const UTC=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
@@ -294,7 +294,11 @@ function normalizeSummary(row,request){
       calibration:"not_probability",
       riskScope:"legacy_weighted_proxy_not_structural_safety",
     },
+    riskAssessment:describeRiskDomains({chainRugRisk:numberOrNull(row.chain_rug_risk),
+      tgScamRatio:numberOrNull(row.tg_scam_ratio),xBotRatio:numberOrNull(row.x_bot_ratio),
+      sourceCoverage:safeCoverage(row.source_coverage)}),
     dataConfidence:numberOrNull(row.data_confidence),
+    dataConfidenceInterpretation:"known_field_fraction_not_calibrated_confidence",
     sourceCoverage:safeCoverage(row.source_coverage),
   };
 }
