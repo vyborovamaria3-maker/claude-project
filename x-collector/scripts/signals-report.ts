@@ -25,6 +25,12 @@ function printSignal(s: DetectedSignal) {
   if (m.kolDetected) {
     console.log(`KOLs: ${m.authors.map((h) => `@${h}`).join(", ")} (influence ${s.authorInfluence ?? "-"})`);
   }
+  if (m.observedActivityBaseline) {
+    const b=m.observedActivityBaseline;
+    console.log(`Observed baseline: ${b.status}; history ${b.observedHistoryWindows}/${b.expectedHistoryWindows}; coverage unknown`);
+    console.log(`Current stored tweets: ${b.currentCount ?? "-"}; historical median: ${b.medianCount ?? "-"}; ratio: ${b.ratioToMedian?.toFixed(2) ?? "-"}`);
+    console.log("Research annotation only — not a score or a prediction.");
+  }
   console.log("Factors:");
   const pad = (w: string) => w.padEnd(10);
   console.log(`  ${pad("frequency")}+${s.factors.frequency}`);
@@ -46,6 +52,7 @@ async function main() {
     limit,
     type: type as "ALL",
     minScore: 0,
+    includeObservedBaseline: has("observed-baseline"),
   });
   const signals = all.filter((s) => s.score >= minScore);
   const rejected = all.filter((s) => s.score < minScore);

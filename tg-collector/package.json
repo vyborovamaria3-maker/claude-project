@@ -22,7 +22,8 @@
     "market:refresh": "tsx src/analytics/market-data.ts snapshots",
     "market:outcomes": "tsx src/analytics/market-data.ts outcomes",
     "db:metrics": "tsx src/analytics/db-metrics.ts",
-    "backtest:run": "tsx src/analytics/backtest.ts"
+    "backtest:run": "tsx src/analytics/backtest.ts",
+    "channels:research": "tsx src/analytics/channel-research-report.ts"
   },
   "dependencies": {
     "big-integer": "^1.6.52",
