@@ -46,7 +46,24 @@
     },
     "bigint-buffer": "$bigint-buffer",
     "braces": "$braces",
-    "body-parser": "1.20.9"
+    "body-parser": "1.20.9",
+    "cross-spawn": "^7.1.2",
+    "ws": "^8.23.1",
+    "jayson": {
+      "ws": "^7.5.14"
+    },
+    "react-native": {
+      "ws": "^7.5.14"
+    },
+    "@react-native/dev-middleware": {
+      "ws": "^7.5.14"
+    },
+    "react-devtools-core": {
+      "ws": "^7.5.14"
+    },
+    "metro": {
+      "ws": "^7.5.14"
+    }
   },
   "dependencies": {
     "bigint-buffer": "file:./packages/bigint-safe",

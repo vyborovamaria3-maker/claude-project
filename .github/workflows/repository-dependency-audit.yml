@@ -1,0 +1,104 @@
+name: Repository dependency audit
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repository-dependency-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm-lockfiles:
+    name: npm audit / ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: cockpit-tools
+            directory: cockpit-tools
+            install_args: ""
+          - name: mcp-servers
+            directory: mcp-servers
+            install_args: ""
+          - name: memecoin-intelligence
+            directory: memecoin-intelligence
+            install_args: ""
+          - name: solana-launcher
+            directory: solana-launcher
+            install_args: "--legacy-peer-deps"
+          - name: solana-subscription-service
+            directory: solana-subscription-service
+            install_args: ""
+          - name: telegram-miniapp-backend
+            directory: telegram-miniapp/backend-new
+            install_args: ""
+          - name: telegram-miniapp-bot
+            directory: telegram-miniapp/bot
+            install_args: ""
+          - name: telegram-miniapp-frontend
+            directory: telegram-miniapp/frontend
+            install_args: ""
+          - name: tg-collector
+            directory: tg-collector
+            install_args: ""
+          - name: x-collector
+            directory: x-collector
+            install_args: ""
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ${{ matrix.directory }}/package-lock.json
+      - name: Install locked dependencies without lifecycle scripts
+        working-directory: ${{ matrix.directory }}
+        run: npm ci --ignore-scripts --no-audit --no-fund ${{ matrix.install_args }}
+      - name: Audit complete dependency graph
+        working-directory: ${{ matrix.directory }}
+        run: |
+          npm audit --json > "$RUNNER_TEMP/npm-audit.json" || true
+          node "$GITHUB_WORKSPACE/security/audit/npm-audit-policy.mjs" "$RUNNER_TEMP/npm-audit.json"
+
+  python-requirements:
+    name: pip-audit / ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: admin-site
+            file: admin-site/requirements.txt
+          - name: intelligence
+            file: intelligence/requirements.txt
+          - name: intelligence-sentiment
+            file: intelligence/requirements-sentiment.txt
+          - name: memecoin-qwen
+            file: memecoin-intelligence/ai/qwen-service/requirements.txt
+          - name: solana-launcher-backend
+            directory: solana-launcher/backend
+            file: requirements.txt
+          - name: x-collector-archive
+            file: x-collector/scripts/archive/requirements.txt
+          - name: x-collector-author-outcomes
+            file: x-collector/scripts/author-outcomes/requirements.txt
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.11"
+      - name: Install pip-audit
+        run: python -m pip install --disable-pip-version-check pip-audit
+      - name: Audit Python dependency graph
+        working-directory: ${{ matrix.directory || '.' }}
+        run: pip-audit --requirement "${{ matrix.file }}"

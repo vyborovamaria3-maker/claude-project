@@ -1,5 +1,5 @@
-import TelegramBot from 'node-telegram-bot-api';
 import dotenv from 'dotenv';
+import { Telegraf } from 'telegraf';
 
 dotenv.config();
 
@@ -14,19 +14,10 @@ function requireEnv(name: string): string {
 const BOT_TOKEN = requireEnv('BOT_TOKEN');
 const WEBAPP_URL = requireEnv('WEBAPP_URL');
 
-const bot = new TelegramBot(BOT_TOKEN, { polling: true });
+const bot = new Telegraf(BOT_TOKEN);
 
-let lastPollingErrorLog = 0;
-const POLLING_ERROR_THROTTLE_MS = 60_000;
-
-console.log('🤖 Bot started');
-console.log('📱 WebApp URL:', WEBAPP_URL);
-
-bot.onText(/\/start/, async (msg) => {
-  const chatId = msg.chat.id;
-  const username = msg.from?.username || msg.from?.first_name || 'User';
-
-  console.log(`👤 User ${username} (${msg.from?.id}) started the bot`);
+bot.start(async (ctx) => {
+  const username = ctx.from.username || ctx.from.first_name || 'User';
 
   const welcomeMessage = `
 👋 Привет, ${username}!
@@ -63,12 +54,10 @@ bot.onText(/\/start/, async (msg) => {
     }
   };
 
-  await bot.sendMessage(chatId, welcomeMessage, keyboard);
+  await ctx.reply(welcomeMessage, keyboard);
 });
 
-bot.onText(/\/help/, async (msg) => {
-  const chatId = msg.chat.id;
-
+bot.help(async (ctx) => {
   const helpMessage = `
 ❓ <b>Как пользоваться:</b>
 
@@ -80,57 +69,45 @@ bot.onText(/\/help/, async (msg) => {
 ⚡️ Платёж проходит через Solana Pay — быстро и безопасно.
   `.trim();
 
-  await bot.sendMessage(chatId, helpMessage, { parse_mode: 'HTML' });
+  await ctx.reply(helpMessage, { parse_mode: 'HTML' });
 });
 
-bot.onText(/\/status/, async (msg) => {
-  const chatId = msg.chat.id;
-  const userId = msg.from?.id;
-
-  await bot.sendMessage(
-    chatId,
-    `🔍 Проверка статуса подписки...\n\nUser ID: <code>${userId}</code>\n\nОткройте Mini App для подробной информации.`,
+bot.command('status', async (ctx) => {
+  await ctx.reply(
+    `🔍 Проверка статуса подписки...\n\nUser ID: <code>${ctx.from.id}</code>\n\nОткройте Mini App для подробной информации.`,
     { parse_mode: 'HTML' }
   );
 });
 
-bot.on('message', async (msg) => {
-  if (msg.web_app_data) {
-    console.log('📩 WebApp data received');
-
-    try {
-      const data = JSON.parse(msg.web_app_data.data);
-
-      if (data.action === 'payment_initiated') {
-        await bot.sendMessage(
-          msg.chat.id,
-          '💳 Платёж создан!\n\nПожалуйста, завершите оплату в вашем кошельке.\nПосле подтверждения подписка активируется автоматически.'
-        );
-      }
-    } catch {
-      console.log('Failed to parse WebApp data');
-    }
+bot.on('web_app_data', async (ctx) => {
+  let data;
+  try {
+    data = JSON.parse(ctx.message.web_app_data.data);
+  } catch {
+    console.warn('Failed to parse WebApp data');
+    return;
+  }
+  if (data?.action === 'payment_initiated') {
+    await ctx.reply(
+      '💳 Платёж создан!\n\nПожалуйста, завершите оплату в вашем кошельке.\nПосле подтверждения подписка активируется автоматически.'
+    );
   }
 });
 
-bot.on('polling_error', (error) => {
+let lastUpdateErrorLog = 0;
+bot.catch(() => {
   const now = Date.now();
-  if (now - lastPollingErrorLog > POLLING_ERROR_THROTTLE_MS) {
-    console.error('Polling error:', error);
-    lastPollingErrorLog = now;
+  if (now - lastUpdateErrorLog > 60_000) {
+    console.error('Failed to handle a Telegram update');
+    lastUpdateErrorLog = now;
   }
 });
 
-process.on('SIGINT', () => {
-  console.log('\n🛑 Stopping bot...');
-  bot.stopPolling();
-  process.exit(0);
+void bot.launch({}, () => {
+  process.once('SIGINT', () => bot.stop('SIGINT'));
+  process.once('SIGTERM', () => bot.stop('SIGTERM'));
+  console.log('Telegram Mini App bot is starting polling');
+}).catch(() => {
+  console.error('Telegram Mini App bot failed to start or poll');
+  process.exitCode = 1;
 });
-
-process.on('SIGTERM', () => {
-  console.log('\n🛑 Stopping bot...');
-  bot.stopPolling();
-  process.exit(0);
-});
-
-console.log('✅ Bot is running and waiting for messages...');

@@ -1,0 +1,5 @@
+# RUSTSEC-2026-0620 affects curve25519-dalek's AVX-512 backend only.
+# crypto_box 0.9.x still constrains this project to curve25519-dalek 4.x.
+# Force the unaffected serial backend for every Cargo build under cockpit-tools.
+[build]
+rustflags = ["--cfg", 'curve25519_dalek_backend="serial"']

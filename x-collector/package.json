@@ -108,6 +108,11 @@
   "overrides": {
     "@solana/web3.js": {
       "jayson": "5.0.0"
+    },
+    "cross-spawn": "^7.1.2",
+    "ws": "^8.23.1",
+    "jayson": {
+      "ws": "^7.5.14"
     }
   }
 }

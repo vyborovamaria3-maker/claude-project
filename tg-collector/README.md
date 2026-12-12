@@ -31,7 +31,7 @@ Copy-Item .env.example .env
 ```env
 TG_API_ID=123456
 TG_API_HASH=YOUR_TELEGRAM_API_HASH
-DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/tg_collector
+DATABASE_URL=postgresql://postgres:replace-with-64-char-random-hex@localhost:5432/tg_collector
 TG_SESSION_FILE=.tg-session
 ```
 
@@ -56,7 +56,7 @@ npm run typecheck
 После запуска `tg-collector` укажите **ту же самую БД** в файле `solana-launcher/.env.local`:
 
 ```env
-TG_COLLECTOR_DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/tg_collector
+TG_COLLECTOR_DATABASE_URL=postgresql://postgres:replace-with-64-char-random-hex@localhost:5432/tg_collector
 ```
 
 В отдельном терминале:
@@ -131,7 +131,7 @@ CI не проверяет живую авторизацию MTProto, огран
 В `solana-launcher/.env.local` добавьте:
 
 ```ini
-TG_COLLECTOR_DATABASE_URL=postgresql://postgres:password@127.0.0.1:5432/tg_collector
+TG_COLLECTOR_DATABASE_URL=postgresql://postgres:replace-with-64-char-random-hex@127.0.0.1:5432/tg_collector
 TG_COLLECTOR_ADMIN_TOKEN=your-unique-random-key-at-least-24-characters
 ```
 

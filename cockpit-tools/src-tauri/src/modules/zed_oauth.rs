@@ -1,10 +1,9 @@
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
-use rand::rngs::OsRng;
+use crypto_common::getrandom::SysRng;
 use rsa::pkcs1::{DecodeRsaPrivateKey, EncodeRsaPrivateKey, EncodeRsaPublicKey};
-use rsa::{Oaep, Pkcs1v15Encrypt, RsaPrivateKey, RsaPublicKey};
+use rsa::{sha2::Sha256, PrivateKey};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
@@ -114,9 +113,10 @@ fn decode_url_safe_base64(value: &str) -> Result<Vec<u8>, String> {
 }
 
 fn build_key_pair() -> Result<(String, String), String> {
-    let private_key = RsaPrivateKey::new(&mut OsRng, 2048)
+    let mut rng = SysRng;
+    let private_key = PrivateKey::new(&mut rng, 2048)
         .map_err(|e| format!("生成 Zed RSA 私钥失败: {}", e))?;
-    let public_key = RsaPublicKey::from(&private_key);
+    let public_key = private_key.to_public_key();
 
     let private_der = private_key
         .to_pkcs1_der()
@@ -136,13 +136,13 @@ fn decrypt_access_token(
     encrypted_token: &str,
 ) -> Result<String, String> {
     let private_key_der = decode_url_safe_base64(private_key_der_b64)?;
-    let private_key = RsaPrivateKey::from_pkcs1_der(&private_key_der)
+    let private_key = PrivateKey::from_pkcs1_der(&private_key_der)
         .map_err(|e| format!("解析 Zed RSA 私钥失败: {}", e))?;
     let encrypted = decode_url_safe_base64(encrypted_token)?;
 
     let decrypted = private_key
-        .decrypt(Oaep::new::<Sha256>(), &encrypted)
-        .or_else(|_| private_key.decrypt(Pkcs1v15Encrypt, &encrypted))
+        .oaep_decrypt::<Sha256>(&encrypted)
+        .or_else(|_| private_key.pkcs1v15_decrypt(&encrypted))
         .map_err(|e| format!("解密 Zed access_token 失败: {}", e))?;
 
     String::from_utf8(decrypted).map_err(|e| format!("Zed access_token 不是有效 UTF-8: {}", e))
@@ -576,5 +576,42 @@ pub fn restore_pending_oauth_listener() {
                 state.login_id, state.port, err
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod rsa_migration_tests {
+    use super::*;
+    use rsa::{pkcs1::DecodeRsaPublicKey, PublicKey};
+
+    fn generated_pair() -> (String, PublicKey) {
+        let (private_key_b64, public_key_b64) = build_key_pair().expect("generate RSA key pair");
+        let public_der = decode_url_safe_base64(&public_key_b64).expect("decode public key");
+        let public_key = PublicKey::from_pkcs1_der(&public_der).expect("parse public key");
+        (private_key_b64, public_key)
+    }
+
+    #[test]
+    fn decrypts_oaep_access_token() {
+        let (private_key_b64, public_key) = generated_pair();
+        let ciphertext = public_key
+            .oaep_encrypt::<Sha256>(b"zed-access-token")
+            .expect("encrypt OAEP token");
+        let ciphertext_b64 = URL_SAFE_NO_PAD.encode(ciphertext);
+        let plaintext = decrypt_access_token(&private_key_b64, &ciphertext_b64)
+            .expect("decrypt OAEP token");
+        assert_eq!(plaintext, "zed-access-token");
+    }
+
+    #[test]
+    fn retains_legacy_pkcs1v15_access_token_compatibility() {
+        let (private_key_b64, public_key) = generated_pair();
+        let ciphertext = public_key
+            .pkcs1v15_encrypt(b"legacy-zed-access-token")
+            .expect("encrypt legacy PKCS#1 v1.5 token");
+        let ciphertext_b64 = URL_SAFE_NO_PAD.encode(ciphertext);
+        let plaintext = decrypt_access_token(&private_key_b64, &ciphertext_b64)
+            .expect("decrypt legacy PKCS#1 v1.5 token");
+        assert_eq!(plaintext, "legacy-zed-access-token");
     }
 }

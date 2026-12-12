@@ -19,13 +19,13 @@ jobs:
       postgres:
         image: postgres:17
         env:
-          POSTGRES_USER: collector_test
-          POSTGRES_PASSWORD: collector_test
-          POSTGRES_DB: collector_test
+          POSTGRES_USER: replace-with-ci-test-password-1
+          POSTGRES_PASSWORD: replace-with-ci-test-password-1
+          POSTGRES_DB: replace-with-ci-test-password-1
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U collector_test -d collector_test"
+          --health-cmd "pg_isready -U replace-with-ci-test-password-1 -d replace-with-ci-test-password-1"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -33,8 +33,8 @@ jobs:
       run:
         working-directory: x-collector
     env:
-      DATABASE_URL: postgresql://collector_test:collector_test@localhost:5432/collector_test
-      TEST_DATABASE_URL: postgresql://collector_test:collector_test@localhost:5432/collector_test
+      DATABASE_URL: postgresql://replace-with-ci-test-password-1:replace-with-ci-test-password-1@localhost:5432/replace-with-ci-test-password-1
+      TEST_DATABASE_URL: postgresql://replace-with-ci-test-password-1:replace-with-ci-test-password-1@localhost:5432/replace-with-ci-test-password-1
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38

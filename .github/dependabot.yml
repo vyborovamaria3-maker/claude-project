@@ -1,0 +1,105 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - /cockpit-tools
+      - /mcp-servers
+      - /memecoin-intelligence
+      - /solana-launcher
+      - /solana-subscription-service
+      - /telegram-miniapp/backend-new
+      - /telegram-miniapp/bot
+      - /telegram-miniapp/frontend
+      - /tg-collector
+      - /x-collector
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:20"
+      timezone: UTC
+    open-pull-requests-limit: 10
+    groups:
+      npm-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: pip
+    directories:
+      - /admin-site
+      - /intelligence
+      - /memecoin-intelligence/ai/qwen-service
+      - /solana-launcher/backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:35"
+      timezone: UTC
+    open-pull-requests-limit: 8
+    groups:
+      python-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: gomod
+    directories:
+      - /cockpit-tools/sidecars/cockpit-cliproxy
+      - /cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI
+    schedule:
+      interval: weekly
+      day: monday
+      time: "04:50"
+      timezone: UTC
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: cargo
+    directory: /cockpit-tools/src-tauri
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:05"
+      timezone: UTC
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: docker
+    directories:
+      - /admin-site
+      - /cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI
+      - /intelligence
+      - /memecoin-intelligence
+      - /memecoin-intelligence/ai/qwen-service
+      - /solana-launcher
+      - /solana-launcher/backend
+      - /solana-launcher/frontend
+      - /solana-launcher/worker
+      - /solana-subscription-service/apps/api
+      - /solana-subscription-service/apps/bot
+      - /solana-subscription-service/apps/web
+      - /x-collector
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:20"
+      timezone: UTC
+    open-pull-requests-limit: 8
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:35"
+      timezone: UTC
+    open-pull-requests-limit: 8
+    groups:
+      github-actions-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
