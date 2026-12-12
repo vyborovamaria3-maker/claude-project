@@ -3,15 +3,17 @@ import { z } from 'zod';
 import { analyzeMentions } from '@/server/xanalysis/analytics.js';
 import { analyzeAccountNetwork } from '@/server/xanalysis/network.js';
 import { byInfluence, xSearchUrl, type XMention } from '@/server/xanalysis/xsearch.js';
-import { classifyXLink, fetchPumpToken, SOLANA_ADDRESS_REGEX } from '@/server/xanalysis/pumpfun.js';
+import { classifyXLink, fetchPumpToken } from '@/server/xanalysis/pumpfun.js';
+import { isSolanaPublicKey, partitionTokenMentions, tokenSearchCacheInput } from '@/server/xanalysis/solana-address.js';
 import { getProvider } from '@/server/providers/index.js';
 import { getToken, listTokens, recordSnapshot, removeToken, upsertToken } from './tokenRepository.js';
+import { totalRecordedCounts } from './snapshot-state.js';
 import { pool } from '@/server/db/pool.js';
 import { env } from '@/server/config/env.js';
 import { cacheGet, cacheHealth, cacheSet } from '@/server/cache/redis.js';
 
 const CASHTAG = '$';
-export const addressSchema = z.string().trim().regex(SOLANA_ADDRESS_REGEX, 'Invalid Solana address');
+export const addressSchema = z.string().trim().refine(isSolanaPublicKey, 'Invalid Solana 32-byte public key');
 const provider = getProvider();
 const inFlight = new Map<string, Promise<SearchMentionsResult>>();
 
@@ -54,18 +56,18 @@ async function step(label: string, query: string) {
   };
 }
 function cacheKey(address: string, ticker: string) {
-  const input = `${provider.name}|${address.toLowerCase()}|${ticker.toLowerCase()}|${env.SEARCH_PAGES}|v3.2`;
-  return `analysis:v3.2:${createHash('sha256').update(input).digest('hex')}`;
+  const input = tokenSearchCacheInput(provider.name, address, ticker, env.SEARCH_PAGES, env.MAX_SEARCH_RESULTS);
+  return `analysis:v4.0-exact:${createHash('sha256').update(input).digest('hex')}`;
 }
 
 async function executeSearch(address: string, ticker: string, includeRaw: boolean) {
   try {
     const [addressStep, tickerStep] = await Promise.all([
       step('Contract address', `"${address}"`),
-      ticker ? step('Ticker', CASHTAG + ticker) : Promise.resolve(null),
+      ticker ? step('Ticker (discovery only unless exact address is present)', CASHTAG + ticker) : Promise.resolve(null),
     ]);
-    const raw = [...addressStep.raw, ...(tickerStep?.raw ?? [])];
-    const uniqueRaw = [...new Map(raw.map((mention) => [mention.id, mention])).values()];
+    const { exact: uniqueRaw, unverified } = partitionTokenMentions(address, addressStep.raw, tickerStep?.raw ?? []);
+    const exactIds = new Set(uniqueRaw.map(mention => mention.id));
     const idsAddress = new Set(addressStep.raw.map((mention) => mention.id));
     const idsTicker = new Set(tickerStep?.raw.map((mention) => mention.id) ?? []);
     let overlap = 0; let tickerOnly = 0;
@@ -78,7 +80,14 @@ async function executeSearch(address: string, ticker: string, includeRaw: boolea
     });
     const result = {
       status: 'ok' as const, address, symbol: ticker || null, provider: provider.name,
-      steps: [addressStep, tickerStep].filter(Boolean).map(({ raw: _raw, ...value }: any) => value),
+      steps: [addressStep, tickerStep].flatMap(value => {
+        if (!value) return [];
+        const { raw, ...publicStep } = value;
+        return [{ ...publicStep, attribution: value === addressStep ? 'address_search_candidates' : 'ticker_discovery_candidates',
+          exactAddressPosts: raw.filter(mention => exactIds.has(mention.id)).length }];
+      }),
+      evidenceScope: { method: 'exact_case_sensitive_address_literal', mintAttestation: 'not_performed',
+        historicalCoverage: 'unknown', exactPosts: uniqueRaw.length, excludedUnverifiedPosts: unverified.length },
       communityLinks: communityLinks(uniqueRaw),
       analysis: analyzeMentions(uniqueRaw, { truncated: addressStep.truncated || Boolean(tickerStep?.truncated) }),
       network,
@@ -148,7 +157,9 @@ export async function refreshMetadata(input: unknown) { return addToken(input); 
 export async function tokenDetail(input: unknown) {
   const { address } = z.object({ address: addressSchema }).parse(input); const token = await getToken(address);
   if (!token) return null; const all = await listTokens();
-  return { ...token, rank: all.findIndex((entry) => entry.mintAddress === address) + 1, watchlistSize: all.length, totalMentions: all.reduce((sum, entry) => sum + entry.mentions, 0) };
+  const index = all.findIndex(entry => entry.mintAddress === address);
+  return { ...token, rank: token.mentions === null || index < 0 ? null : index + 1, watchlistSize: all.length,
+    totalMentions: totalRecordedCounts(all.map(entry => entry.mentions)) };
 }
 export { listTokens, removeToken, recordSnapshot };
 export async function health() {

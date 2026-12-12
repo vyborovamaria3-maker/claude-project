@@ -77,9 +77,9 @@ export default function EntryThesisCard({ thesis }: { thesis: EntryThesis }) {
           </div>
 
           <div className={`shrink-0 rounded-xl border px-4 py-3 ${actionClass(thesis.action)}`}>
-            <div className="text-[8px] uppercase tracking-wider opacity-70">Вывод системы</div>
-            <div className="mt-1 text-sm font-bold">{thesis.actionLabel}</div>
-            <div className="mt-1 font-mono text-[10px] opacity-80">уверенность {Math.round(thesis.confidence)}%</div>
+            <div className="text-[8px] uppercase tracking-wider opacity-70">Исследовательская эвристика</div>
+            <div className="mt-1 text-sm font-bold">{thesis.evidenceStatus === "insufficient_evidence" ? "Недостаточно данных" : thesis.actionLabel}</div>
+            <div className="mt-1 font-mono text-[10px] opacity-80">эвристическая оценка {Math.round(thesis.confidence)}/100</div>
           </div>
         </div>
 
@@ -116,7 +116,7 @@ export default function EntryThesisCard({ thesis }: { thesis: EntryThesis }) {
           <ListBlock title="Что сломает входной тезис" rows={thesis.invalidation} icon={<ShieldAlert className="h-3.5 w-3.5 text-danger" />} />
         </div>
 
-        <p className="mt-3 text-[9px] leading-4 text-content-faint">Оценка сравнивает текущую цену с доступным social/on-chain/market сигналом и не является оценкой фундаментальной стоимости или персональной рекомендацией.</p>
+        <p className="mt-3 text-[9px] leading-4 text-content-faint">Исследовательская эвристика: независимая прогнозная валидация, структурная безопасность и возможность исполнения здесь не подтверждены. Баллы не являются вероятностью результата или разрешением на сделку.</p>
       </div>
 
       <details data-collapse="entry-thesis-technical" data-default-open="false" className="group border-t border-bg-border">

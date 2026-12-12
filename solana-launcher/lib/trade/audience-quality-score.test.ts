@@ -26,8 +26,13 @@ describe("computeAQS", () => {
 
     expect(result.aqs).toBeGreaterThan(75);
     expect(result.confidence).toBe("High");
-    expect(result.organicRange.low).toBeGreaterThan(0);
-    expect(result.organicRange.high).toBeLessThanOrEqual(input.followers);
+    expect(result.organicRange).not.toBeNull();
+    expect(result.organicRange!.low).toBeLessThanOrEqual(result.organicFollowersEstimate!);
+    expect(result.organicRange!.high).toBeGreaterThanOrEqual(result.organicFollowersEstimate!);
+    expect(result.organicRange!.high).toBeLessThanOrEqual(input.followers);
+    expect(result.version).toBe("aqs-v3-organic-estimate");
+    expect(result.followerLevelEvidence).toBe("not_sampled");
+    expect(result.usablePostCount).toBe(20);
     expect(result.flags).not.toContain("views far below follower count");
   });
 
@@ -95,8 +100,8 @@ describe("computeAQS", () => {
 
     const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
 
-    expect(result.aqs).toBe(0);
-    expect(result.organicRange).toEqual({ low: 0, high: 0 });
+    expect(result.aqs).toBeNull();
+    expect(result.organicRange).toBeNull();
     expect(result.confidence).toBe("Low");
     expect(Number.isFinite(result.metrics.viewsPerFollower)).toBe(true);
     expect(result.flags).not.toContain("very young account");
@@ -118,5 +123,37 @@ describe("computeAQS", () => {
 
     const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
     expect(result.flags).not.toContain("very young account");
+  });
+});
+
+
+describe("AQS evidence semantics", () => {
+  const profile: ProfileInput = {followers:1000,following:100,postsCount:1000,createdAt:"2020-01-01",verified:false,blueVerified:false,listedCount:5,favouritesCount:0,mediaCount:0,recentPosts:Array.from({length:20},()=>post(500,20,5))};
+  it("does not use follower count to label sample quality",()=>{
+    expect(computeAQS(profile).confidence).toBe("High");
+    expect(computeAQS({...profile,followers:100000}).confidence).toBe("High");
+  });
+  it("does not report follower estimates with missing views",()=>{
+    const result=computeAQS({...profile,recentPosts:profile.recentPosts.map(p=>({...p,views:null}))});
+    expect(result.aqs).toBeNull();expect(result.metricCoverage).toBe(0);expect(result.organicRange).toBeNull();expect(result.organicFollowersEstimate).toBeNull();
+  });
+  it("uses robust reach and engagement proxies",()=>{
+    const first=computeAQS(profile);
+    const second=computeAQS({...profile,recentPosts:[...profile.recentPosts.slice(0,19),post(500000,20000,5000)]});
+    expect(second.aqs).toBe(first.aqs);
+  });
+  it("restores an explicitly heuristic estimate and bounded scenario range",()=>{
+    const result=computeAQS(profile);
+    expect(result.organicFollowersEstimate).toBe(Math.round(profile.followers*result.aqs!/100));
+    expect(result.organicEstimateInterpretation).toBe("scenario_not_measured_real_followers_or_confidence_interval");
+    expect(result.organicRange!.low).toBeGreaterThanOrEqual(0);
+    expect(result.organicRange!.high).toBeLessThanOrEqual(profile.followers);
+    const weaker=computeAQS({...profile,recentPosts:Array.from({length:20},()=>post(10,0,0))});
+    expect(weaker.organicFollowersEstimate!).toBeLessThan(result.organicFollowersEstimate!);
+  });
+  it("keeps estimates unknown for invalid follower counts",()=>{
+    expect(computeAQS({...profile,followers:0}).organicFollowersEstimate).toBeNull();
+    expect(computeAQS({...profile,followers:NaN}).organicRange).toBeNull();
+    expect(computeAQS({...profile,followers:1000.5}).organicRange).toBeNull();
   });
 });

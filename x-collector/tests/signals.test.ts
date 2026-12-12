@@ -5,6 +5,7 @@ import {
   type SignalInput,
 } from "../src/intelligence/signals/scorer";
 import { SIGNAL_CONFIG, totalWeight } from "../src/intelligence/signals/config";
+import { describeObservedBaseline } from "../src/intelligence/signals/observed-baseline";
 import {
   applyAuthorInfluence, buildSignal, scoreEntities, type EntitySignalMetrics,
 } from "../src/intelligence/signals/detector";
@@ -164,4 +165,22 @@ test("signals + KOL: metadata kolDetected/authors/authorInfluence, score не м
   assert.equal(plain[0].metadata.kolDetected, false);
   assert.deepEqual(plain[0].metadata.authors, []);
   assert.equal(plain[0].authorInfluence, undefined);
+});
+
+
+test("observed baseline: sparse counts and missing history are not a 100% spike",()=>{
+  const result=describeObservedBaseline({asOf:NOW,windowMs:3600000,buckets:new Map([[0,2],[1,1]])});
+  assert.equal(result.status,"insufficient");assert.equal(result.ratioToMedian,null);assert.equal(result.coverage,"unknown");
+  assert.equal(result.observedHistoryWindows,1);
+});
+test("observed baseline: robust history excludes unknown and future buckets",()=>{
+  const result=describeObservedBaseline({asOf:NOW,windowMs:3600000,buckets:new Map([[0,20],[1,5],[2,6],[3,5],[4,7],[5,10000],[6,0],[8,100000]])});
+  assert.equal(result.status,"observed_sample");assert.equal(result.medianCount,6);assert.equal(result.medianAbsoluteDeviation,1);
+  assert.equal(result.observedHistoryWindows,5);assert.equal(result.ratioToMedian,20/6);
+});
+test("observed baseline: constant baseline has no standardized deviation and outages are unknown",()=>{
+  const buckets=new Map([[0,10],[1,5],[2,5],[3,5],[4,5]]);
+  assert.equal(describeObservedBaseline({asOf:NOW,windowMs:3600000,buckets}).robustDeviation,null);
+  const outage=describeObservedBaseline({asOf:NOW,windowMs:3600000,buckets,unavailable:true});
+  assert.equal(outage.status,"unavailable");assert.equal(outage.currentCount,null);
 });

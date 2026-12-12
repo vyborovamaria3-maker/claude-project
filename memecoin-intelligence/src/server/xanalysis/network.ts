@@ -1,5 +1,6 @@
 import type { XMention } from './xsearch.js';
 import { aggregateAccountFeatures, type AccountFeatures } from './features.js';
+import { mentionsAddress } from './solana-address.js';
 
 export type AccountRole = 'originator' | 'amplifier' | 'influencer' | 'community' | 'high-risk' | 'participant';
 export type EdgeReason = 'time' | 'text' | 'links' | 'contracts' | 'mentions' | 'hashtags' | 'tickers' | 'fingerprint';
@@ -25,7 +26,10 @@ export type PropagationEvent = {
 };
 export type MacroNetworkAnalysis = {
   nodeCount: number; edgeCount: number; clusterCount: number; networkDensity: number;
-  coordinationScore: number; organicScore: number; likelyOriginator: string | null;
+  coordinationScore: number | null; organicScore: null; likelyOriginator: string | null;
+  scoreInterpretation: 'sample_similarity_heuristic_not_proof_of_coordination';
+  originatorInterpretation: 'earliest_observed_author_in_sample';
+  pairCoverage: number | null;
   medianPropagationDelayMinutes: number | null; copySimilarityPeak: number;
   candidatePairCount: number; possiblePairCount: number; pruningRatio: number; analysisMs: number;
   nodes: NetworkNode[]; edges: NetworkEdge[]; clusters: AccountCluster[]; timeline: PropagationEvent[];
@@ -63,7 +67,7 @@ function sharedCount(left: Set<string>, right: Set<string>): number {
 }
 function escapeRegExp(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 function contextFor(text: string, address: string, symbol: string | null): PropagationEvent['context'] {
-  const hasAddress = text.toLowerCase().includes(address.toLowerCase());
+  const hasAddress = mentionsAddress(text, address);
   const hasTicker = Boolean(symbol && new RegExp(`\\$${escapeRegExp(symbol)}\\b`, 'i').test(text));
   return hasAddress && hasTicker ? 'both' : hasAddress ? 'contract' : hasTicker ? 'ticker' : 'unknown';
 }
@@ -293,7 +297,10 @@ export function analyzeAccountNetwork(rawMentions: XMention[], options: Options)
 
   return {
     nodeCount: nodes.length, edgeCount: edges.length, clusterCount: clusters.length, networkDensity,
-    coordinationScore, organicScore: 100 - coordinationScore, likelyOriginator,
+    coordinationScore: candidates.size ? coordinationScore : null, organicScore: null, likelyOriginator,
+    scoreInterpretation: 'sample_similarity_heuristic_not_proof_of_coordination',
+    originatorInterpretation: 'earliest_observed_author_in_sample',
+    pairCoverage: possiblePairCount ? candidates.size / possiblePairCount : null,
     medianPropagationDelayMinutes: median(gaps), copySimilarityPeak: peakText,
     candidatePairCount: candidates.size, possiblePairCount,
     pruningRatio: possiblePairCount ? 1 - candidates.size / possiblePairCount : 0,

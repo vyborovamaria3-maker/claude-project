@@ -102,6 +102,31 @@ function timestampOrNull(value: unknown): Date | string | null {
   return timestamp(value);
 }
 
+// Additive read model: do not change the versioned historical v2 score or
+// infer structural safety from social proxies. Coverage is the source scope,
+// not proof that a specific safety check was performed.
+export function describeRiskDomains(input: Pick<CrossPlatformSnapshotInput,
+  "chainRugRisk"|"tgScamRatio"|"xBotRatio"|"sourceCoverage">) {
+  const domain = (value: number|null, source: SourceSystem) => {
+    const known = typeof value==="number" && Number.isFinite(value) && value>=0 && value<=1;
+    return {value:known?value:null,status:known?"proxy_observed":"unknown",
+      sourceCoverage:input.sourceCoverage?.[source]??"unknown",unit:"ratio",interpretation:"heuristic_proxy_not_probability"} as const;
+  };
+  const domains={
+    chainRugProxy:domain(input.chainRugRisk,"blockchain"),
+    telegramScamProxy:domain(input.tgScamRatio,"tg"),
+    xBotProxy:domain(input.xBotRatio,"x"),
+  };
+  return {
+    version:"risk-domain-read-model-v1",
+    domains,
+    missingProxyDomains:Object.entries(domains).filter(([,value])=>value.status==="unknown").map(([key])=>key),
+    structuralSafety:"not_assessed_by_this_read_model",
+    missingStructuralChecks:["contract","liquidity","holder_concentration","developer","execution"],
+    canAssertLowStructuralRisk:false,
+  } as const;
+}
+
 export function computeCrossPlatformScores(input: CrossPlatformSnapshotInput): CrossPlatformScores {
   const attentionParts: Array<[string, number | null, number]> = [
     ["tg_mentions", input.tgMentions, 0.4],

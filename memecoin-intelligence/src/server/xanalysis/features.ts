@@ -1,6 +1,7 @@
 import type { XMention } from './xsearch.js';
 
-const CONTRACT_RE = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/g;
+import { addressLiterals } from './solana-address.js';
+export const POST_FEATURE_VERSION = 2;
 const URL_RE = /https?:\/\/[^\s"'<>]+/gi;
 const MENTION_RE = /@([A-Za-z0-9_]{1,15})/g;
 const HASHTAG_RE = /#([\p{L}\p{N}_]+)/gu;
@@ -43,17 +44,17 @@ function cleanUrl(value: string): string {
     for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'ref']) {
       url.searchParams.delete(key);
     }
-    return url.toString().replace(/\/$/, '').toLowerCase();
+    return url.toString().replace(/\/$/, '');
   } catch {
-    return value.replace(/[),.;!?\]]+$/, '').toLowerCase();
+    return value.replace(/[),.;!?\]]+$/, '');
   }
 }
 
 export function normalizeText(text: string): string {
-  return text
+  let normalized = text.replace(URL_RE, ' ');
+  for (const address of addressLiterals(normalized)) normalized = normalized.split(address).join(' ');
+  return normalized
     .toLowerCase()
-    .replace(URL_RE, ' ')
-    .replace(CONTRACT_RE, ' ')
     .replace(/[$#@][\p{L}\p{N}_]+/gu, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -83,7 +84,7 @@ export function fingerprint(value: string): string {
 export function extractPostFeatures(text: string): PostFeatures {
   const normalizedText = normalizeText(text);
   return {
-    contracts: unique(text.match(CONTRACT_RE) ?? []),
+    contracts: addressLiterals(text),
     links: unique((text.match(URL_RE) ?? []).map(cleanUrl)),
     mentions: unique([...text.matchAll(MENTION_RE)].map((match) => match[1].toLowerCase())),
     hashtags: unique([...text.matchAll(HASHTAG_RE)].map((match) => match[1].toLowerCase())),

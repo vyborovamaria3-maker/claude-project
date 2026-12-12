@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { pool, withTransaction } from '@/server/db/pool.js';
 import { env } from '@/server/config/env.js';
-import { extractPostFeatures } from '@/server/xanalysis/features.js';
+import { extractPostFeatures, POST_FEATURE_VERSION } from '@/server/xanalysis/features.js';
 import type { XMention } from '@/server/xanalysis/xsearch.js';
 
 type AccountIdMap = Map<string, string>;
@@ -71,7 +71,7 @@ async function insertFeatures(client: pg.PoolClient, mentions: XMention[]): Prom
         feature_version=EXCLUDED.feature_version,extracted_at=now()`, [
       valid.map((m) => m.id), valid.map((m) => m.createdAt), features.map((f) => f.contracts), features.map((f) => f.links),
       features.map((f) => f.mentions), features.map((f) => f.hashtags), features.map((f) => f.tickers), features.map((f) => f.words),
-      features.map((f) => f.normalizedText), features.map((f) => f.textFingerprint), valid.map(() => 1),
+      features.map((f) => f.normalizedText), features.map((f) => f.textFingerprint), valid.map(() => POST_FEATURE_VERSION),
     ]);
     inserted += rowCount ?? 0;
   }

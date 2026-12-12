@@ -8,6 +8,7 @@ import {
 } from "./social-intelligence";
 import type { LiveIntelligenceModel } from "./live-intelligence";
 import type { SourceNarratives } from "./source-narrative";
+import { hasChainIntelligence } from "./intelligence-coverage";
 
 export type EntryPriceState =
   | "discounted_vs_signal"
@@ -41,6 +42,9 @@ export type EntryThesis = {
   overextensionScore: number;
   evidenceSupportScore: number;
   confidence: number;
+  researchOnly?: true;
+  evidenceStatus?: "insufficient_evidence" | "observational_only";
+  missingRequiredEvidence?: string[];
 };
 
 type BuildEntryThesisArgs = {
@@ -189,6 +193,10 @@ export function buildEntryThesis(args: BuildEntryThesisArgs): EntryThesis {
   const h24 = finite(market?.pair?.change24h);
   const liquidity = finite(market?.pair?.liquidityUsd);
   const chainEvidence = buildChainEvidence(chain);
+  const missingRequiredEvidence: string[] = [];
+  if (!market?.pair || market.meta?.stale === true || h1 === null) missingRequiredEvidence.push("fresh_market_price");
+  if (liquidity === null || liquidity <= 0) missingRequiredEvidence.push("known_positive_liquidity");
+  if (!hasChainIntelligence(chain)) missingRequiredEvidence.push("on_chain_observations");
 
   const runup1h = h1 == null ? 0 : Math.max(0, h1 - 10);
   const runup24h = h24 == null ? 0 : Math.max(0, h24 - 35);
@@ -269,7 +277,7 @@ export function buildEntryThesis(args: BuildEntryThesisArgs): EntryThesis {
   const severeDump = (h1 != null && h1 <= -15) || (h24 != null && h24 <= -40);
   const moderateDump = (h1 != null && h1 <= -8) || (h24 != null && h24 <= -25);
   let priceState: EntryPriceState;
-  if (!market?.pair && impulse == null) {
+  if (missingRequiredEvidence.includes("fresh_market_price") || missingRequiredEvidence.includes("known_positive_liquidity")) {
     priceState = "unknown";
   } else if (severeDump) {
     priceState = "unstable_vs_signal";
@@ -284,7 +292,7 @@ export function buildEntryThesis(args: BuildEntryThesisArgs): EntryThesis {
     && (h24 == null || h24 >= -20)
     && evidenceSupportScore >= 72
     && model.riskScore < 55
-    && (liquidity == null || liquidity >= 35_000)
+    && liquidity != null && liquidity >= 35_000
   ) {
     priceState = "discounted_vs_signal";
   } else {
@@ -303,9 +311,12 @@ export function buildEntryThesis(args: BuildEntryThesisArgs): EntryThesis {
     action = "wait_confirmation";
   }
 
+  if (missingRequiredEvidence.length && severityRank(action) > severityRank("wait_confirmation")) action = "wait_confirmation";
+
   const whyNow: string[] = [];
   const alreadyPricedIn: string[] = [];
-  const confirmationNeeded: string[] = [];
+  const confirmationNeeded: string[] = missingRequiredEvidence.length
+    ? ["Недостаточно обязательных наблюдений: " + missingRequiredEvidence.join(", ") + ". Оценка только исследовательская."] : [];
   const invalidation: string[] = [];
 
   if (h1 != null) {
@@ -405,12 +416,10 @@ export function buildEntryThesis(args: BuildEntryThesisArgs): EntryThesis {
           : "Текущий входной тезис слабый: риск, нестабильность и/или перегрев перевешивают доступные подтверждения. Пока система не видит достаточного основания считать текущую цену качественным моментом входа.";
 
   const confidenceBase = model.confidence * 0.45 + model.stability * 0.25 + Math.min(100, evidenceSupportScore) * 0.3;
-  const qwenConfidence = qwen?.confidence == null ? null : clamp(qwen.confidence * 100);
   const disagreementPenalty = qwenAgreement === "disagree" ? 14 : qwenAgreement === "partial" ? 5 : 0;
   const dataPenalty = (liquidity == null ? 4 : 0) + (market?.meta?.stale ? 8 : 0);
   const confidence = clamp(
     confidenceBase
-      + (qwenAgreement === "agree" && qwenConfidence != null ? Math.min(8, qwenConfidence * 0.08) : 0)
       - disagreementPenalty
       - dataPenalty,
   );
@@ -418,6 +427,9 @@ export function buildEntryThesis(args: BuildEntryThesisArgs): EntryThesis {
   const headline = `${actionLabel(action)} · ${priceStateLabel(priceState)}`;
 
   return {
+    researchOnly: true,
+    evidenceStatus: missingRequiredEvidence.length ? "insufficient_evidence" : "observational_only",
+    missingRequiredEvidence,
     priceState,
     action,
     actionLabel: actionLabel(action),

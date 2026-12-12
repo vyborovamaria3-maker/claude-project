@@ -1,0 +1,79 @@
+# POTAPoff Intelligence 4.0 — implementation tracker
+
+Status: draft foundation tranche, not release approval.
+Base: PR #242 security branch, initial SHA ea89bd4f5ead0402b9a13e1749e970053dfdcbc7.
+Implementation: PR #243; branch intelligence/v4-foundation.
+
+The owner requested comprehensive modernization. The changes below are deliberately bounded; no claim is made that the entire roadmap is implemented. Existing source databases, outbox contracts, trading runtime and applied migrations remain intact. No manual CI dispatch, merge, live deployment or trading.
+
+## Implemented code changes (acceptance pending)
+
+| Commit | Scope |
+|---|---|
+| 0c5c57f | Exact case-sensitive 32-byte Solana address matching; cache v4 namespace; isolate ticker candidates from exact-address metrics; reject mismatched provider metadata; graph context matching |
+| 666e6ee | Nullable manual snapshots and deltas; explicit missing provider failure; UI and API distinguish unknown from zero |
+| cf48f0d | Additive features-v4 nullable contract and scoped zero checks; entry research gate for missing price/liquidity/on-chain observations; remove AI agreement bonus |
+| ab54dd1 | Domain risk read model, legacy risk proxy label; manifest inventory (129 declared core features, 144 display labels, 11 reviewed partial UI dependencies) |
+| 5eb8a7a | AQS v2 robust median-based proxies and usable sample coverage; no organic follower estimate; no network organic complement; null coordination when no pairs examined |
+
+Local checks: six isolated assertion groups passed against two source files whose Git blob SHAs were matched (solana-address.ts, snapshot-state.ts); pure inventory function checked against the repository manifest (144 labels, 11 mapped dependencies, exact FOMO alias). These are not full workspace tests. The regression suites added/updated in the PR, production DB operations, provider integration, and new feature/risk/AQS code still require execution in an appropriate environment.
+
+## Second implementation tranche — owner feedback and social intelligence
+
+The owner explicitly requested that organic follower estimates remain part of the product. Preserve the analytical metric instead of deleting it; distinguish quality-weighted estimates from measured human-follower counts.
+
+| Commit | Scope |
+|---|---|
+| 339d27e | AQS v3 restores organicFollowersEstimate and organicRange, retains robust median-based scoring, states that individual followers are not sampled, and invalidates prior cached results |
+| 2616915 | X observed-activity baseline: seven prior equal-duration buckets, minimum four observed history buckets and five current tweets; median and MAD; opt-in only, no v1/v2 score change |
+| bfc5fcb | X signals-report --observed-baseline option; Telegram current-state first-mention cohort report, outcome and risk coverage, missing-outcome bounds, read-only CLI |
+
+Isolated verification on this tranche: Git blob hashes of the three modules copied into a temporary test directory matched GitHub exactly (AQS b4f2ba8f, X baseline 67fe28e3, TG cohort 5cc8276d). Local Node 22 type stripping executed 7 AQS, 4 baseline and 4 TG assertion groups successfully. Strict standalone TypeScript compilation of AQS and X baseline passed. TG query tests used a mock DB and the actual source version constants; PostgreSQL execution and full workspace tests have NOT run.
+
+## Status by roadmap area
+
+| Stage | Area | Status / next acceptance |
+|---|---|---|
+| 0 | Security release | External owner actions, exact-head CI, release checks remain open in #242 |
+| 1 | Token identity | Address and attribution defects patched; actual mint-account attestation for standalone service still requires integration with existing proof contract |
+| 2 | Data quality | Manual readings, jobs and a new feature schema improved; full source completeness/freshness/invalidation not implemented |
+| 3 | Feature store | Additive v4 contract and partial dependency inventory; producer/consumer rollout, full mapping and validation pending |
+| 4 | X | Exact-address filtering and graph interpretation improved; opt-in observed-window baseline and report added. Full coverage-aware cohort baseline, SQL execution and stable numeric author migration pending |
+| 5 | Telegram | Read-only unique-token first-mention cohort report added; score integration, comparable market cohorts and DB acceptance pending |
+| 6 | KOL / audience | AQS v3 restores organic follower estimate per owner feedback; actual follower-level sampling, KOL matched outcomes, stable IDs and calibration pending |
+| 7 | Blockchain | Existing evidence and forensics preserved; capital flow/pool continuity enhancements pending |
+| 8 | Wallet / developer | Pending verified profiles and coverage analysis |
+| 9 | Origin graph | Pending explicit repost/forward evidence families and point-in-time retractions |
+| 10 | Narratives | Pending representative corpus, clustering, lifecycle validation |
+| 11 | Campaigns / coordination | Macro-network false organic estimate removed; cross-token evidence graph and independent validation pending |
+| 12 | Token lifecycle | Pending |
+| 13 | Market regime | Pending |
+| 14 | FOMO | Alias inventoried; formula/UI consolidation and validation pending |
+| 15 | AI | Agreement bonus removed from entry; representative sampling, batch classification, evaluation pending |
+| 16 | Cross-source fusion | Pending evidence family integration and validation |
+| 17 | Risk | Additive domain proxy read model; structural checks and integration with product risk/alert gates pending |
+| 18 | Entry / execution | Missing-observation gate and research label implemented; complete hard gates, execution integration and shadow validation pending |
+| 19 | Backtesting | Pending common dataset/outcome contracts and economic validation |
+| 20 | Discovery / ranking | Pending |
+| 21 | Dashboard | Targeted truthful display changes; full UI integration pending |
+| 22 | Performance / observability | Pending baseline measurement and profiling |
+| 23 | End-to-end acceptance | Not run |
+
+## Compatibility and limitations
+
+- Exact address literals are observations, not independent on-chain mint attestation or full history.
+- Existing persisted v1–v3 feature definitions and legacy cross-platform score formulas are unchanged. Features-v4 is additive; no automatic producer migration or live backfill.
+- Feature inventory is a partial UI-level DAG. Unreviewed dependencies are not asserted independent. Run `node intelligence/scripts/feature-inventory.mjs` from a checkout.
+- Manual counts are not necessarily comparable collection windows; they must not be described as global activity. Unknown count is null.
+- Risk-domain read model exposes proxy inputs, not a structural safety assessment. Existing legacy risk score remains available for compatibility and must not be interpreted as a probability.
+- AQS v3 preserves the organic follower estimate and range as quality-weighted heuristic scenarios, not measured human followers, probabilities or confidence intervals. It requires at least eight usable posts and at least 50% post metric availability, plus a positive integer follower count for estimates. Network-level organicScore remains null because absence of observed graph links does not measure organic activity. Actual follower-level sampling and empirical calibration are not implemented.
+- X baseline compares only nonempty stored windows with known event and first-seen timestamps. Missing buckets are unknown, not observed zero. This is not an as-of historical training dataset or a market/age-normalized baseline, and does not alter signal weights or priority. CLI: `npm run signals:report -- --observed-baseline` in x-collector.
+- TG cohort counts each token once per channel (earliest confirmed stored publication within the rolling 30-day window), before joining outcomes. The 24-hour outcome horizon is treated as mature after 25 hours. Missing matured outcomes remain in the denominator of the worst/best-case bounds. These are not confidence intervals, executable returns or a historical backtest. CLI: `npm run channels:research -- --source-id=<tg_sources.id>` in tg-collector; read-only. A nonexistent source ID is not distinguished from an empty stored cohort. Full history and mint attestation are not established by this report.
+- Entry gating only limits positive conclusions when required observational inputs are missing; it is not a complete structural, executable or statistically validated trading gate. No authorization to execute orders is implied.
+- Local coverage is intentionally limited; do not promote to production until full compile, database and integration checks, exact-head CI and review are complete.
+
+## Next acceptance actions (not executed)
+
+Run the standalone package network regression, Node Intelligence tests (including feature versions/inventory and cross-platform domains), Launcher typecheck and analysis tests on the exact reviewed SHA in isolated fixtures. Reconcile API consumers with nullable fields and check previous versions remain readable. Verify source provider attestation, full data completeness, and actual producer/consumer contracts before activating features-v4. Keep all research scores explicitly unvalidated until independent point-in-time tests.
+
+Next high-priority work: connect existing explicit Telegram forward channel/message identifiers and verified X repost identifiers into evidence families; preserve unknown origin when the source metadata is missing. Extend channel research to matched market cohorts and integrate AQS into existing consumers without inventing follower-level evidence. The remaining roadmap should continue in small stacked PRs, with proof-backed source contracts, regression tests and explicit operator gates. Do not replace existing services with duplicating implementations.

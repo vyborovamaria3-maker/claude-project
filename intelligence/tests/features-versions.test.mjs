@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { formatTokenId } from "@claude-project/contracts";
-import { FEATURES_V2, FEATURES_V3, validateFeatureSnapshot, queryFeaturesAsOf } from "../dist/index.js";
+import { FEATURES_V2, FEATURES_V3, FEATURES_V4, validateFeatureSnapshot, queryFeaturesAsOf } from "../dist/index.js";
 
 const token = formatTokenId("solana", "So11111111111111111111111111111111111111112");
 const v1Fields = {
@@ -45,4 +45,22 @@ test("library as-of queries exclude features published later",async()=>{
     return {rows:[]};
   }};
   assert.equal(await queryFeaturesAsOf(db,token,"2026-10-22T12:00:00Z",FEATURES_V2.version),null);
+});
+
+test("FEATURES_V4 distinguishes missing and observed zero without changing V1-V3", () => {
+  const features={
+    ...v1Fields, mentions_5m:null,mentions_15m:null,mentions_1h:null,
+    unique_authors:null,unique_sources:null,velocity:null,acceleration:null,data_confidence:null,
+    sentiment_score:null,copypasta_ratio:null,narrative_id:null,velocity_5m:null,velocity_1h:null,
+    embedding_ref:null,cluster_id:null,coherence_score:null,
+    mention_scope_coverage:"unknown",actor_scope_coverage:"unknown",
+  };
+  const input={canonicalTokenId:token,asOf:"2026-10-22T12:00:00Z",
+    maxInputObservedAt:"2026-10-22T11:59:00Z",featureVersion:FEATURES_V4.version,features};
+  assert.equal(validateFeatureSnapshot(input).features.mentions_5m,null);
+  assert.throws(()=>validateFeatureSnapshot({...input,features:{...features,mentions_5m:0}}),/Zero requires/);
+  assert.throws(()=>validateFeatureSnapshot({...input,features:{...features,mention_scope_coverage:"complete"}}),/requires count/);
+  assert.doesNotThrow(()=>validateFeatureSnapshot({...input,features:{...features,mention_scope_coverage:"complete",mentions_5m:0,mentions_15m:0,mentions_1h:0}}));
+  assert.doesNotThrow(()=>validateFeatureSnapshot({...input,features:{...features,mention_scope_coverage:"partial",mentions_5m:1}}));
+  assert.throws(()=>validateFeatureSnapshot({...input,features:{...features,actor_scope_coverage:"fake"}}),/actor_scope_coverage/);
 });

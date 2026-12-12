@@ -95,3 +95,9 @@ assert(qwenSynthesis.includes("Qwen-сервис выключен"), "Qwen synth
 assert(socialAiRoute.includes("if (!snapshot && !messages.length) return null"), "social AI route must allow snapshot-only full intelligence");
 
 console.log("[live-intelligence-regression] OK: entry coverage, null-safe evidence, reliable chronology, current-mint-safe caller history, extended provenance and snapshot-only Qwen are guarded");
+
+const entryBaseV4 = read("lib/trade/entry-thesis.ts");
+assert(entryBaseV4.includes('missingRequiredEvidence.push("known_positive_liquidity")'),"unknown liquidity must be explicitly gated");
+assert(entryBaseV4.includes('severityRank(action) > severityRank("wait_confirmation")'),"missing evidence must cap positive entry conclusions");
+assert(!entryBaseV4.includes('Math.min(8, qwenConfidence * 0.08)'),"AI agreement must not add confidence");
+assert(entryCard.includes("Исследовательская эвристика"),"entry conclusions must be labelled research-only");
