@@ -75,16 +75,34 @@ jobs:
             'x-collector/package-lock.json',
             'cockpit-tools/package-lock.json',
           ];
+          const parseVersion = version => version.split('.').map(part => Number.parseInt(part, 10));
+          const isAtLeast = (version, minimum) => {
+            const actual = parseVersion(version);
+            const required = parseVersion(minimum);
+            for (let i = 0; i < Math.max(actual.length, required.length); i++) {
+              const a = actual[i] ?? 0;
+              const b = required[i] ?? 0;
+              if (a !== b) return a > b;
+            }
+            return true;
+          };
+          const isPatchedWs = version =>
+            (version.startsWith('7.') && isAtLeast(version, '7.5.14')) ||
+            (version.startsWith('8.') && isAtLeast(version, '8.23.1'));
+          const isPatchedCrossSpawn = version =>
+            (version.startsWith('6.') && isAtLeast(version, '6.0.7')) ||
+            (version.startsWith('7.') && isAtLeast(version, '7.1.2'));
+
           let failed = false;
           for (const file of files) {
             const lock = JSON.parse(fs.readFileSync(file, 'utf8'));
             for (const [path, pkg] of Object.entries(lock.packages || {})) {
               const name = path.split('/node_modules/').pop();
-              if (name === 'ws' && !['7.5.14', '8.23.1'].includes(pkg.version)) {
+              if (name === 'ws' && !isPatchedWs(pkg.version)) {
                 console.error(`${file}: ${path} remains at vulnerable/unapproved ws@${pkg.version}`);
                 failed = true;
               }
-              if (name === 'cross-spawn' && !['6.0.7', '7.1.2'].includes(pkg.version)) {
+              if (name === 'cross-spawn' && !isPatchedCrossSpawn(pkg.version)) {
                 console.error(`${file}: ${path} remains at vulnerable/unapproved cross-spawn@${pkg.version}`);
                 failed = true;
               }
@@ -130,9 +148,9 @@ jobs:
       - name: Refresh Go security dependencies
         run: |
           root=cockpit-tools/sidecars/cockpit-cliproxy
-          go -C "$root/cdk/CLIProxyAPI" get github.com/go-git/go-git/v6@v6.0.0-alpha.5 github.com/jackc/pgx/v5@v5.9.2 github.com/cloudflare/circl@v1.6.3 golang.org/x/net@v0.62.0
+          go -C "$root/cdk/CLIProxyAPI" get github.com/go-git/go-git/v6@v6.0.0-alpha.5 github.com/jackc/pgx/v5@v5.9.2 github.com/cloudflare/circl@v1.6.3 golang.org/x/net@v0.64.0
           go -C "$root/cdk/CLIProxyAPI" mod tidy
-          go -C "$root" get github.com/jackc/pgx/v5@v5.9.2 golang.org/x/net@v0.62.0
+          go -C "$root" get github.com/jackc/pgx/v5@v5.9.2 golang.org/x/net@v0.64.0
           go -C "$root" mod tidy
           verify_module() {
             local module="$1" expected="$2" actual
@@ -146,10 +164,15 @@ jobs:
           verify_module github.com/go-git/go-billy/v6 v6.0.0-alpha.2
           verify_module github.com/jackc/pgx/v5 v5.9.2
           verify_module github.com/cloudflare/circl v1.6.3
-          verify_module golang.org/x/net v0.62.0
+          verify_module golang.org/x/net v0.64.0
           root_pgx="$(go -C "$root" list -m -f '{{.Version}}' github.com/jackc/pgx/v5)"
           if [ "$root_pgx" != "v5.9.2" ]; then
             echo "::error::Expected root pgx v5.9.2, resolved $root_pgx"
+            exit 1
+          fi
+          root_xnet="$(go -C "$root" list -m -f '{{.Version}}' golang.org/x/net)"
+          if [ "$root_xnet" != "v0.64.0" ]; then
+            echo "::error::Expected root golang.org/x/net v0.64.0, resolved $root_xnet"
             exit 1
           fi
           go -C "$root/cdk/CLIProxyAPI" test ./...
