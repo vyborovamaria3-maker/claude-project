@@ -1,5 +1,6 @@
 import type { XMention } from './xsearch.js';
 import { aggregateAccountFeatures, type AccountFeatures } from './features.js';
+import { mentionsAddress } from './solana-address.js';
 
 export type AccountRole = 'originator' | 'amplifier' | 'influencer' | 'community' | 'high-risk' | 'participant';
 export type EdgeReason = 'time' | 'text' | 'links' | 'contracts' | 'mentions' | 'hashtags' | 'tickers' | 'fingerprint';
@@ -63,7 +64,7 @@ function sharedCount(left: Set<string>, right: Set<string>): number {
 }
 function escapeRegExp(value: string) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 function contextFor(text: string, address: string, symbol: string | null): PropagationEvent['context'] {
-  const hasAddress = text.toLowerCase().includes(address.toLowerCase());
+  const hasAddress = mentionsAddress(text, address);
   const hasTicker = Boolean(symbol && new RegExp(`\\$${escapeRegExp(symbol)}\\b`, 'i').test(text));
   return hasAddress && hasTicker ? 'both' : hasAddress ? 'contract' : hasTicker ? 'ticker' : 'unknown';
 }

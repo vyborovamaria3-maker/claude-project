@@ -16,12 +16,13 @@
  * only way to find a token's community without a human pasting the link.
  */
  
+import { isSolanaPublicKey } from './solana-address.js';
+export { SOLANA_ADDRESS_REGEX } from './solana-address.js';
+
 const PUMP_API = 'https://frontend-api-v3.pump.fun';
 const REQUEST_TIMEOUT_MS = 12_000;
  
-/** Solana mint addresses are base58, 32-44 chars. */
-export const SOLANA_ADDRESS_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
- 
+
 export type XLinkKind = 'community' | 'profile' | 'post' | 'search' | 'unknown';
  
 export type XLink = {
@@ -142,6 +143,7 @@ function toHttpUrl(value: unknown): string | null {
  * Throws on network failure or an unexpected upstream status.
  */
 export async function fetchPumpToken(mintAddress: string): Promise<PumpToken | null> {
+  if (!isSolanaPublicKey(mintAddress)) throw new TypeError('Invalid Solana public key');
   const response = await fetch(`${PUMP_API}/coins/${encodeURIComponent(mintAddress)}`, {
     headers: {
       accept: 'application/json',
@@ -160,7 +162,7 @@ export async function fetchPumpToken(mintAddress: string): Promise<PumpToken | n
   const coin = (await response.json()) as Record<string, unknown>;
  
   const mint = toTrimmedString(coin.mint);
-  if (!mint) return null;
+  if (!isSolanaPublicKey(mint) || coin.mint !== mintAddress) throw new Error('pump.fun returned mismatched or invalid mint');
  
   const xLink = classifyXLink(coin.twitter);
  
