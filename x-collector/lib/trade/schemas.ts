@@ -54,6 +54,7 @@ export const TweetSchema = z.object({
   media: z.array(z.object({type:z.enum(["photo","video"]),url:z.string().url().nullable()})).optional(),
   relatedPostIds: z.array(z.string().regex(/^\d+$/)).optional(),
   replyToPostId: z.string().regex(/^[1-9][0-9]{0,24}$/).optional(),
+  repostedPostId: z.string().regex(/^[1-9][0-9]{0,24}$/).optional(),
   quotedPostId: z.string().regex(/^[1-9][0-9]{0,24}$/).optional(),
 });
 

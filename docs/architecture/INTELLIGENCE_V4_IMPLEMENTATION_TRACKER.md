@@ -85,5 +85,22 @@ Reaction summaries expose observedEngagementPerView (null without qualifying pos
 ## Direct origin diagnostics (current state only)
 
 - Telegram channel research adds forwardEvidence for the selected channel over 30 days. Count distinct (mint, source channel, source message) among confirmed token/post pairs. Report 24h outcomes for explicit forwards selected as first mentions. Unknown includes originals and incomplete metadata.
-- In x-collector run `npm run archive -- origins --mint <address>`. The latest 1,000 matching archived posts are grouped by explicit retweeted/reposted target IDs only. Quotes and replies do not establish reposts. The live collector mapping alone does not supply repost edges.
+- In x-collector run `npm run archive -- origins --mint <address>`. The latest 1,000 matching archived posts are grouped by explicit retweeted/reposted target IDs only. Quotes and replies do not establish reposts. The original collector mapping omitted repost edges. See the HTTP follow-up below.
 - Direct targets are not proof of independent authorship. Archive edges lack observation times. No historical replay, cross-channel ranking, cross-platform score changes or trading integration. PostgreSQL integration and query plans remain to be checked.
+
+## Direct links and matched channel reports
+
+X HTTP timeline, list and search pages now map explicit legacy repost targets by identical wrapper ID. Quoted posts, counts and DOM clues do not establish reposts. Archive references are retained across included duplicates and both reference field names. Existing rows are not backfilled. A parser that only supplies the original post ID cannot identify the wrapper. No collector or provider is activated by these changes.
+
+From the repository root, with independent read access configured in each package, set SOURCE_ID and PEER_ID to different Telegram source IDs and MINT to the exact Solana address. Both optional arguments can be omitted for the original reports.
+
+```sh
+report=$(mktemp) || exit 1
+trap 'rm -f "$report"' EXIT
+npm --silent --prefix tg-collector run channels:research -- \
+  --source-id="$SOURCE_ID" --compare-source-id="$PEER_ID" --x-mint="$MINT" > "$report" &&
+npm --silent --prefix x-collector run archive -- origins --mint "$MINT" --telegram "$report"
+```
+
+- Comparison uses a repeatable-read snapshot and one first confirmed mention per mint per channel over 30 days. The 60-minute maximum separation is a research assumption. Same known forward pairs are excluded. Unknown origins remain labeled. Both 24h outcomes must be evaluated after 25h for the rate difference (primary minus peer, in fractions). Bounds allow incomplete mature pairs to favor either channel. This is a selected overlap, without liquidity matching or evidence of predictive skill.
+- Telegram exports only visible status IDs in the citation block, grouped by message. The latest 1,000 confirmed matching messages in 30 days are compared with up to 1,000 latest matching archive posts regardless of age. Matching IDs can be posts or direct repost targets. Repeated links within a message count once per direct family. Target-only links do not establish that the target itself mentioned the mint. A citation is not an endorsement. The two databases are read separately. There is no historical replay, independent confirmation count, global ranking change or trading integration.

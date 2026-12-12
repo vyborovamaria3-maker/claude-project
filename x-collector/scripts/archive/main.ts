@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { validMint } from "../../lib/archive/model";
-import { originQuery, summarizeOrigins, type OriginRow } from "../../lib/archive/origins";
+import { compareTelegram, originQuery, summarizeOrigins, type OriginRow } from "../../lib/archive/origins";
 import fs from "node:fs/promises";
 import { parseArgv, intFlag } from "../../lib/trade/cli";
 import { closePool, q } from "../../lib/trade/pg";
@@ -43,7 +43,9 @@ async function main() {
         if (!flags.mint || !validMint(flags.mint))
             throw new Error("origins requires --mint <Solana address>");
         const rows = await q<OriginRow>(originQuery, [flags.mint]);
-        console.log(JSON.stringify({ mint: flags.mint, ...summarizeOrigins(rows) }, null, 2));
+        const telegram = flags.telegram === undefined ? undefined :
+            compareTelegram(rows, flags.mint, JSON.parse(await fs.readFile(flags.telegram, "utf8")));
+        console.log(JSON.stringify({ mint: flags.mint, ...summarizeOrigins(rows), telegram }, null, 2));
     }
     else if (command === "mentions") {
         if (!flags.mint || !flags.before || !Number.isFinite(Date.parse(flags.before)))
