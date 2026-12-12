@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { PoolClient } from "pg";
-import { queryChannelCohort,summarizeChannelCohort } from "../src/analytics/channel-research.js";
+import { compareChannels, queryComparison, queryChannelCohort,summarizeChannelCohort } from "../src/analytics/channel-research.js";
 
 test("missing matured outcomes stay in the cohort instead of being treated as wins or losses",()=>{
   const result=summarizeChannelCohort({firstMentions:12,matured:10,evaluated:4,wins:3,riskAssessed:2,riskEvents:1});
@@ -39,4 +39,43 @@ test("cohort selects confirmed first mentions before LEFT JOIN to outcomes",asyn
     firstMentions:4,unknownOriginFirstMentions:6,evaluated:2,wins:1,observedWinRate:0.5,
   });
   await assert.rejects(queryChannelCohort(client,"0"),/invalid source ID/);
+});
+
+test("same-mint comparison keeps missing outcomes and excludes shared forwards", () => {
+  const row = (mint:string,win:boolean|null,origin:string|null=null) =>
+    ({mint,published_ms:"0",matured:true,win,origin});
+  const a = [row("A",true), row("B",null), row("C",true,"7:21"), row("D",true),
+    row("E",true),row("Case",true)];
+  const b = [{...row("A",false),published_ms:"3600000"}, row("B",false), row("C",true,"7:21"),
+    {...row("D",true),published_ms:"3600001"}, {...row("E",false),matured:false},row("case",true)];
+  const r = compareChannels(a,b);
+  assert.equal(r.sharedTokens,5);
+  assert.equal(r.outsideHour,1);
+  assert.equal(r.excludedSameForward,1);
+  assert.equal(r.pending,1);
+  assert.equal(r.pairedCoverage,0.5);
+  assert.equal(r.winRateDifference,1);
+  assert.deepEqual(r.maturedDifferenceBounds,{low:0,high:1});
+  assert.equal(compareChannels(b,a).winRateDifference,-1);
+  assert.equal(compareChannels([],[]).winRateDifference,null);
+});
+
+test("comparison rejects self comparisons before querying", async () => {
+  const client = {query(){throw new Error("unexpected query");}} as unknown as Pick<PoolClient,"query">;
+  await assert.rejects(queryComparison(client,"123","123"),/different sources/);
+  await assert.rejects(queryComparison(client,"123","-1"),/invalid source/);
+});
+
+test("comparison uses the same first-mention rules and sample versions for both channels",async()=>{
+  const calls:unknown[][]=[];
+  const client={async query(sql:string,params:unknown[]){
+    calls.push(params);
+    assert.match(sql,/LEFT JOIN tg_token_outcomes/);
+    assert.match(sql,/CASE WHEN evaluated THEN price_24h>price_at_mention END/);
+    return {rows:[{mint:"ABC",published_ms:"10",origin:null,matured:true,win:params[0]==="1"}]};
+  }} as unknown as Pick<PoolClient,"query">;
+  const result=await queryComparison(client,"1","2");
+  assert.equal(result.winRateDifference,1);
+  assert.deepEqual(calls.map(params=>params[0]),["1","2"]);
+  assert.deepEqual(calls[0].slice(1),calls[1].slice(1));
 });

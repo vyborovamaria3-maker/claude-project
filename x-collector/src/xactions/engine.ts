@@ -1,3 +1,4 @@
+import { directReposts } from "./reposts";
 import { normalizeXActionsProfile, normalizeXActionsTweet, explicitVerificationEvidence, type XActionsNormalizedProfile, type XActionsHttpProfile, type XActionsHttpTweet } from "./normalize";
 import { toCollectorError } from "./errors";
 import type { AccountProfileData, RawTweet } from "../../lib/trade/twitter-scraper";
@@ -88,6 +89,16 @@ export function verifyHttpPageEnd(rows: unknown[], count: number, cursor: string
   if (!Number.isSafeInteger(count) || count < 0) throw new Error("XActions: invalid parsed page count");
 }
 
+function normalizedPosts(rows: unknown[], tweets: XActionsHttpTweet[]): RawTweet[] {
+  const reposts = directReposts(rows);
+  return tweets.map(input => {
+    const post = normalizeXActionsTweet(input);
+    const target = reposts.get(post.id);
+    if (target) post.repostedPostId = target;
+    return post;
+  });
+}
+
 export class XActionsReadEngine {
   constructor(
     private readonly client: ReadClient,
@@ -160,7 +171,7 @@ export class XActionsReadEngine {
     const rows = instructions(this.parsers.userTimelineInstructions(data));
     const page = this.parsers.parseTimelineInstructions(normalizeTimelineInstructions(rows));
     verifyHttpPageEnd(rows, page.tweets.length, page.cursor);
-    return { items: page.tweets.map(tweet => normalizeXActionsTweet(tweet)), nextCursor: page.cursor, rawResponse };
+    return { items: normalizedPosts(rows, page.tweets), nextCursor: page.cursor, rawResponse };
   }
 
   /**
@@ -192,7 +203,7 @@ export class XActionsReadEngine {
     const page = this.parsers.parseTimelineInstructions(normalizeTimelineInstructions(rawInstructions));
     if (isSearchCursorOnlyEnd(rawInstructions, page.tweets.length)) return { items: [], nextCursor: null, rawResponse };
     verifyHttpPageEnd(rawInstructions, page.tweets.length, page.cursor);
-    return { items: page.tweets.map(tweet => normalizeXActionsTweet(tweet)), nextCursor: page.cursor, rawResponse };
+    return { items: normalizedPosts(rawInstructions, page.tweets), nextCursor: page.cursor, rawResponse };
   }
 
   /** One page of X List members, with the opaque bottom cursor exposed. */
@@ -220,6 +231,6 @@ export class XActionsReadEngine {
     if (!Array.isArray(rawInstructions)) throw new Error("XActions: list timeline response shape changed");
     const page = this.parsers.parseTimelineInstructions(normalizeTimelineInstructions(rawInstructions));
     verifyHttpPageEnd(rawInstructions, page.tweets.length, page.cursor);
-    return { items: page.tweets.map(tweet => normalizeXActionsTweet(tweet)), nextCursor: page.cursor, rawResponse };
+    return { items: normalizedPosts(rawInstructions, page.tweets), nextCursor: page.cursor, rawResponse };
   }
 }

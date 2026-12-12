@@ -92,7 +92,8 @@ export async function storePage(c: PoolClient, source: string, page: ArchivePage
     path: string;
     parserVersion?: string;
 }, received: Date, observed: Date | null, metadata: RawPageMetadata = {}) {
-    const posts = new Map([...page.data, ...(page.includes?.tweets ?? []), ...(page.includes?.posts ?? [])].map(p => [p.id, p]));
+    const observations = [...page.data, ...(page.includes?.tweets ?? []), ...(page.includes?.posts ?? [])];
+    const posts = new Map(observations.map(p => [p.id, p]));
     // One query per entity type rather than per post: bounded by the caller's page.
     const users=[...new Map((page.includes?.users??[]).map(u=>[u.id,u])).values()];
     const handles=new Map(users.map(u=>[u.id,u.username]));
@@ -103,7 +104,7 @@ export async function storePage(c: PoolClient, source: string, page: ArchivePage
         const m=p.public_metrics,observedAt=observed??(p.metrics_observed_at?new Date(p.metrics_observed_at):null);
         const snapshotKey=createHash("sha256").update(raw.hash+"|"+(observedAt?.toISOString()??"unknown")).digest("hex");
         metrics.push({id:p.id,observed_at:observedAt?.toISOString()??null,likes:m?.like_count??null,views:m?.impression_count??null,reposts:m?.repost_count??m?.retweet_count??null,replies:m?.reply_count??null,quotes:m?.quote_count??null,snapshot_key:snapshotKey});
-        for(const r of p.referenced_posts??p.referenced_tweets??[])edges.push({id:p.id,target:r.id,kind:r.type});
+
         for(const m of (p.note_post?.entities??p.note_tweet?.entities??p.entities)?.mentions??[])if(m.id)edges.push({id:p.id,target:m.id,kind:"mentions_user"});
         for(const mint of addresses(text))links.push({id:p.id,mint});
     }
@@ -125,6 +126,12 @@ export async function storePage(c: PoolClient, source: string, page: ArchivePage
        SELECT x.id,$2,$3,x.observed_at,x.likes,x.views,x.reposts,x.replies,x.quotes,$4,x.snapshot_key
        FROM jsonb_to_recordset($1::jsonb) AS x(id text,observed_at timestamptz,likes bigint,views bigint,reposts bigint,replies bigint,quotes bigint,snapshot_key text)
        ON CONFLICT DO NOTHING`,[JSON.stringify(metrics),source,received,raw.hash]);
+    }
+    // A duplicate in includes may omit references. Preserve both dialects and
+    // any conflicting targets; the origin report treats conflicts as unknown.
+    for (const p of observations) {
+        for (const r of [...(p.referenced_posts ?? []), ...(p.referenced_tweets ?? [])])
+            edges.push({id:p.id,target:r.id,kind:r.type});
     }
     if(edges.length)await c.query(`INSERT INTO archive_edges(post_id,target_id,kind)
       SELECT DISTINCT x.id,x.target,x.kind FROM jsonb_to_recordset($1::jsonb) AS x(id text,target text,kind text) ON CONFLICT DO NOTHING`,[JSON.stringify(edges)]);

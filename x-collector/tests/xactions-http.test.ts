@@ -33,6 +33,7 @@ test("XActions tweet normalization preserves IDs and does not invent missing met
   assert.equal(item.replyToPostId,'9007199254740994');
   assert.equal(item.quotedPostId,'9007199254740995');
   assert.equal(TweetSchema.parse(item).replyToPostId,'9007199254740994');
+  assert.equal(TweetSchema.parse({...item,repostedPostId:"9007199254740996"}).repostedPostId,"9007199254740996");
   assert.equal(TweetSchema.parse(item).quotedPostId,'9007199254740995');
   assert.deepEqual(item.links, ["https://example.com/"]);
   assert.deepEqual(item.media, [{ type: "video", url: "https://video.twimg.com/a.mp4" }]);

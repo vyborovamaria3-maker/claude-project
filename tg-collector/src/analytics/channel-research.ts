@@ -32,19 +32,12 @@ export function summarizeChannelCohort(counts:CohortCounts){
   };
 }
 
-/**
- * Current-state research profile, NOT a historical as-of backtest.
- * Select the earliest confirmed mention in the rolling cohort BEFORE looking
- * at outcomes, so a later successful call cannot replace an unpriced first one.
- * No claim is made that stored mentions cover the channel's full history.
- */
-export async function queryChannelCohort(tx:Pick<PoolClient,"query">,sourceId:string){
+function validateSourceId(sourceId:string) {
   if(!/^[1-9][0-9]{0,18}$/.test(sourceId)||BigInt(sourceId)>9223372036854775807n)
     throw new TypeError("invalid source ID");
-  const result=await tx.query<{
-    first_mentions:string;matured:string;evaluated:string;wins:string;risk_assessed:string;risk_events:string;
-    forwarded:string;forward_evaluated:string;forward_wins:string;forward_posts:string;forward_families:string;
-  }>(`WITH candidates AS (
+}
+
+const measurements = `WITH candidates AS (
       SELECT DISTINCT ON (tm.chain_id,tm.mint,tm.message_id)
         tm.source_id,tm.message_id,tm.chain_id,tm.mint,tm.message_date,tm.analysis_version,tm.observed_at,
         m.forward_message_id
@@ -77,7 +70,20 @@ export async function queryChannelCohort(tx:Pick<PoolClient,"query">,sourceId:st
     ), measured AS (
       SELECT *, (matured AND outcome_status IN ('complete','risk_confirmed')
         AND price_at_mention>0 AND price_24h>0) AS evaluated FROM cohort
-    )
+    )`;
+
+/**
+ * Current-state research profile, NOT a historical as-of backtest.
+ * Select the earliest confirmed mention in the rolling cohort BEFORE looking
+ * at outcomes, so a later successful call cannot replace an unpriced first one.
+ * No claim is made that stored mentions cover the channel's full history.
+ */
+export async function queryChannelCohort(tx:Pick<PoolClient,"query">,sourceId:string){
+  validateSourceId(sourceId);
+  const result=await tx.query<{
+    first_mentions:string;matured:string;evaluated:string;wins:string;risk_assessed:string;risk_events:string;
+    forwarded:string;forward_evaluated:string;forward_wins:string;forward_posts:string;forward_families:string;
+  }>(`${measurements}
     SELECT count(*)::text AS first_mentions,
       (SELECT count(*) FROM attributed WHERE channel_id IS NOT NULL)::text AS forward_posts,
       (SELECT count(DISTINCT (mint,channel_id,forward_message_id)) FROM attributed
@@ -106,4 +112,72 @@ export async function queryChannelCohort(tx:Pick<PoolClient,"query">,sourceId:st
     },windowDays:30,horizonHours:24,horizonMaturityHours:25,
     ...summarizeChannelCohort({firstMentions:Number(row.first_mentions),matured:Number(row.matured),
       evaluated:Number(row.evaluated),wins:Number(row.wins),riskAssessed:Number(row.risk_assessed),riskEvents:Number(row.risk_events)})};
+}
+
+export type MatchedObservation = {
+  mint: string;
+  published_ms: string;
+  origin: string | null;
+  matured: boolean;
+  win: boolean | null;
+};
+
+export function compareChannels(primary: MatchedObservation[], peer: MatchedObservation[]) {
+  const byMint = new Map(peer.map(row => [row.mint, row]));
+  let sharedTokens = 0, outsideHour = 0, sameForward = 0, pending = 0;
+  let matured = 0, evaluated = 0, primaryWins = 0, peerWins = 0, unknownOrigins = 0;
+  for (const a of primary) {
+    const b = byMint.get(a.mint);
+    if (!b) continue;
+    sharedTokens++;
+    if (Math.abs(Number(a.published_ms) - Number(b.published_ms)) > 3_600_000) {
+      outsideHour++;
+      continue;
+    }
+    if (a.origin !== null && a.origin === b.origin) {
+      sameForward++;
+      continue;
+    }
+    if (!a.origin || !b.origin) unknownOrigins++;
+    if (!a.matured || !b.matured) {
+      pending++;
+      continue;
+    }
+    matured++;
+    if (a.win === null || b.win === null) continue;
+    evaluated++;
+    if (a.win) primaryWins++;
+    if (b.win) peerWins++;
+  }
+  const delta = primaryWins - peerWins;
+  const missing = matured - evaluated;
+  return {
+    scope: "same_mint_first_mentions_within_60_minutes_descriptive",
+    primaryTokens: primary.length, peerTokens: peer.length, sharedTokens, outsideHour,
+    excludedSameForward: sameForward, unknownOrigins, pending, matured, evaluated, missing,
+    pairedCoverage: matured ? evaluated / matured : null,
+    primaryWinRate: evaluated ? primaryWins / evaluated : null,
+    peerWinRate: evaluated ? peerWins / evaluated : null,
+    winRateDifference: evaluated ? delta / evaluated : null,
+    // Conservative extremes for incomplete pairs, not a confidence interval.
+    maturedDifferenceBounds: matured ? {
+      low: (delta - missing) / matured, high: (delta + missing) / matured,
+    } : null,
+    sampleQuality: evaluated < 20 ? "limited_sample" : "descriptive_sample",
+  };
+}
+
+export async function queryComparison(tx: Pick<PoolClient,"query">, sourceId:string, peerId:string) {
+  validateSourceId(sourceId);
+  validateSourceId(peerId);
+  if (sourceId === peerId) throw new TypeError("Choose two different sources");
+  async function observations(id: string) {
+    const result = await tx.query<MatchedObservation>(`${measurements}
+      SELECT mint, (extract(epoch FROM message_date)*1000)::text AS published_ms,
+        channel_id || ':' || forward_message_id::text AS origin,
+        matured, CASE WHEN evaluated THEN price_24h>price_at_mention END AS win
+      FROM measured`, [id, ANALYSIS_VERSION, OUTCOME_VERSION]);
+    return result.rows;
+  }
+  return { peerId, ...compareChannels(await observations(sourceId), await observations(peerId)) };
 }
