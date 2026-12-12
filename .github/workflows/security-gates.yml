@@ -155,7 +155,7 @@ jobs:
           image-ref: solsub-api-security:${{ github.sha }}
           format: table
           exit-code: "1"
-          ignore-unfixed: true
+          ignore-unfixed: false
           vuln-type: "os,library"
           severity: "HIGH,CRITICAL"
       - name: Production dependency audit
@@ -164,6 +164,37 @@ jobs:
           node ../security/audit/npm-audit-policy.mjs "$RUNNER_TEMP/subscription-npm-audit.json"
       - name: Full dependency audit (including development tooling)
         run: npm audit --audit-level=high
+
+  subscription-runtime-images:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    name: Subscription runtime image / ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [bot, web]
+    defaults:
+      run:
+        working-directory: solana-subscription-service
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and smoke-test production image
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          bash scripts/security-runtime-image-smoke.sh "$APP" "solsub-$APP-security:$GITHUB_SHA"
+      - name: Scan runtime image for HIGH/CRITICAL vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: solsub-${{ matrix.app }}-security:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          vuln-type: "os,library"
+          severity: "HIGH,CRITICAL"
 
   legacy-miniapp-security:
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'

@@ -1,3 +1,12 @@
+// RUSTSEC-2026-0620: the audit exception is valid only with the serial backend.
+// Fail the application build if Cargo is invoked with overriding RUSTFLAGS
+// or from a directory that does not load cockpit-tools/.cargo/config.toml.
+#[cfg(not(all(
+    curve25519_dalek_backend = "serial",
+    not(any(curve25519_dalek_backend = "simd", curve25519_dalek_backend = "fiat"))
+)))]
+compile_error!("Cockpit requires curve25519_dalek_backend=serial until RUSTSEC-2026-0620 is resolved.");
+
 mod commands;
 pub mod error;
 mod models;
