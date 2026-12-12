@@ -59,4 +59,18 @@ try {
   globalThis.fetch = async () => new Response(JSON.stringify({mint:a}), {status:200});
   assert.equal((await fetchPumpToken(a)).mintAddress, a);
 } finally { globalThis.fetch = originalFetch; }
-console.log('Network and token identity tests OK');
+const snapshotSource = fs.readFileSync('src/server/services/snapshot-state.ts', 'utf8');
+fs.writeFileSync(path.join(directory,'snapshot-state.js'),ts.transpileModule(snapshotSource,{
+  compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
+}).outputText);
+const { observedCount, readingDelta, totalRecordedCounts } = await import(pathToFileURL(path.join(directory,'snapshot-state.js')));
+assert.equal(observedCount(null),null);
+assert.equal(observedCount('0'),0);
+assert.equal(observedCount('9007199254740992'),null);
+assert.equal(readingDelta(4,null),null);
+assert.equal(readingDelta(0,4),-4);
+assert.equal(totalRecordedCounts([null,0]),null);
+assert.equal(totalRecordedCounts([0,4]),4);
+assert.equal(totalRecordedCounts([Number.MAX_SAFE_INTEGER,1]),null);
+fs.rmSync(directory,{recursive:true,force:true});
+console.log('Network, token identity and snapshot-state tests OK');

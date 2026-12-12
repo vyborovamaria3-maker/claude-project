@@ -177,6 +177,7 @@ const FEATURE_KEYS=new Set([
   "sentiment_bullish_ratio","bot_ratio","smart_money_bought_at","liquidity_usd","volume_24h_usd",
   "holder_concentration","decoder_coverage","history_coverage","data_confidence","sentiment_score",
   "copypasta_ratio","narrative_id","velocity_5m","velocity_1h","embedding_ref","cluster_id","coherence_score",
+  "mention_scope_coverage","actor_scope_coverage",
 ]);
 function safeFeatures(value){
   const source=safeObject(value);
@@ -291,6 +292,7 @@ function normalizeSummary(row,request){
       reason:safeObject(row.score_reason),
       interpretation:{attention:"heuristic",credibility:"heuristic",risk:"heuristic",momentum:"heuristic"},
       calibration:"not_probability",
+      riskScope:"legacy_weighted_proxy_not_structural_safety",
     },
     dataConfidence:numberOrNull(row.data_confidence),
     sourceCoverage:safeCoverage(row.source_coverage),
@@ -376,7 +378,7 @@ export async function queryTokenApi(pool,request){
     const result=await pool.query(`SELECT canonical_token_id,as_of,max_input_observed_at,computed_at,feature_version,features
       FROM chain_token_features WHERE canonical_token_id=$1 AND as_of <= $2 AND max_input_observed_at <= $2
         AND computed_at <= $2
-      ORDER BY as_of DESC,CASE feature_version WHEN 'features-v3' THEN 3 WHEN 'features-v2' THEN 2 ELSE 1 END DESC,computed_at DESC
+      ORDER BY as_of DESC,CASE feature_version WHEN 'features-v4' THEN 4 WHEN 'features-v3' THEN 3 WHEN 'features-v2' THEN 2 ELSE 1 END DESC,computed_at DESC
       LIMIT 1`,[request.tokenId,request.asOf]);
     const row=result.rows[0];
     if(!row)return {schemaVersion:"token-intelligence-v1",tokenId:request.tokenId,asOf:request.asOf,dataAvailable:false};

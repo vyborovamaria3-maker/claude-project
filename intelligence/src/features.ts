@@ -47,12 +47,32 @@ export const FEATURES_V3 = {
   },
 } as const;
 
-export type FeatureVersion = typeof FEATURES_V1.version | typeof FEATURES_V2.version | typeof FEATURES_V3.version;
+// New version: absence is not a measured zero. Coverage describes the
+// declared feature scope, not global social or blockchain completeness.
+export const FEATURES_V4 = {
+  version: "features-v4",
+  fields: {
+    ...FEATURES_V3.fields,
+    mentions_5m: "nonnegative_integer_or_null",
+    mentions_15m: "nonnegative_integer_or_null",
+    mentions_1h: "nonnegative_integer_or_null",
+    unique_authors: "nonnegative_integer_or_null",
+    unique_sources: "nonnegative_integer_or_null",
+    velocity: "finite_number_or_null",
+    acceleration: "finite_number_or_null",
+    data_confidence: "ratio_or_null",
+    mention_scope_coverage: "coverage_state",
+    actor_scope_coverage: "coverage_state",
+  },
+} as const;
+
+export type FeatureVersion = typeof FEATURES_V1.version | typeof FEATURES_V2.version | typeof FEATURES_V3.version | typeof FEATURES_V4.version;
 type FeatureDefinition = { version: FeatureVersion; fields: Record<string, string> };
 const FEATURE_DEFINITIONS: Record<FeatureVersion, FeatureDefinition> = {
   "features-v1": FEATURES_V1 as unknown as FeatureDefinition,
   "features-v2": FEATURES_V2 as unknown as FeatureDefinition,
   "features-v3": FEATURES_V3 as unknown as FeatureDefinition,
+  "features-v4": FEATURES_V4 as unknown as FeatureDefinition,
 };
 
 export type FeatureSnapshot = {
@@ -66,6 +86,8 @@ export type FeatureSnapshot = {
 function isValid(value: unknown, rule: string): boolean {
   if (rule.endsWith("_or_null") && value === null) return true;
   switch (rule) {
+    case "coverage_state":return value==="complete"||value==="partial"||value==="unknown";
+    case "nonnegative_integer_or_null":
     case "nonnegative_integer":return typeof value==="number" && Number.isSafeInteger(value) && value>=0;
     case "nonnegative_number_or_null":return typeof value==="number" && Number.isFinite(value) && value>=0;
     case "finite_number":return typeof value==="number" && Number.isFinite(value);
@@ -102,6 +124,22 @@ export function validateFeatureSnapshot(input: FeatureSnapshot): {
   for (const [field,rule] of Object.entries(fields)) {
     if (!Object.hasOwn(input.features,field)||!isValid(input.features[field],rule)) {
       throw new TypeError("Invalid or missing feature: "+field);
+    }
+  }
+  if (input.featureVersion===FEATURES_V4.version) {
+    const f=input.features;
+    for (const [coverage, keys] of [
+      ["mention_scope_coverage", ["mentions_5m","mentions_15m","mentions_1h"]],
+      ["actor_scope_coverage", ["unique_authors","unique_sources"]],
+    ] as const) {
+      for (const key of keys) {
+        if (f[key]===0 && f[coverage]!=="complete") {
+          throw new TypeError("Zero requires complete declared scope: "+key);
+        }
+        if (f[key]===null && f[coverage]==="complete") {
+          throw new TypeError("Complete declared scope requires count: "+key);
+        }
+      }
     }
   }
   const buys=input.features.smart_money_bought_at;
