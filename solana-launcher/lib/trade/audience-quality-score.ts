@@ -33,9 +33,13 @@ export interface ProfileInput {
 export type AQSConfidence = "Low" | "Medium" | "High";
 
 export interface AQSResult {
-  version: "aqs-v2-proxy";
+  version: "aqs-v3-organic-estimate";
   aqs: number | null;
-  organicRange: null;
+  organicFollowersEstimate: number | null;
+  organicRange: { low: number; high: number } | null;
+  organicEstimateMethod: "quality_weighted_followers_heuristic_v1";
+  organicEstimateInterpretation: "scenario_not_measured_real_followers_or_confidence_interval";
+  followerLevelEvidence: "not_sampled";
   confidence: AQSConfidence;
   confidenceInterpretation: "sample_quality_not_calibrated_probability";
   sampleSize: number;
@@ -233,6 +237,20 @@ export function computeAQS(
     100,
   );
 
+  // Restore the audience-size proxy requested by the product owner.
+  // AQS is a quality index, not a calibrated fraction of human followers.
+  // The range is a scenario band, not a statistical confidence interval.
+  const canEstimate = aqs !== null && Number.isSafeInteger(input.followers) && input.followers > 0;
+  const pointEstimate = canEstimate ? followers * (aqs! / 100) : null;
+  const sampleFactor = Math.min(1, postCount / 20) * metricCoverage;
+  const spread = aqs === null ? null :
+    followers * (1 - sampleFactor) * 0.25 + followers * (1 - aqs / 100) * 0.15;
+  const organicFollowersEstimate = pointEstimate === null ? null : Math.round(pointEstimate);
+  const organicRange = pointEstimate === null || spread === null ? null : {
+    low: Math.max(0, Math.floor(pointEstimate - spread)),
+    high: Math.min(followers, Math.ceil(pointEstimate + spread)),
+  };
+
   const flags: string[] = [];
 
   if (aqs === null) flags.push("insufficient usable sample");
@@ -245,9 +263,13 @@ export function computeAQS(
   if (postCount > 0 && likeRate < 0.005) flags.push("suspicious like ratio");
 
   return {
-    version: "aqs-v2-proxy",
+    version: "aqs-v3-organic-estimate",
     aqs,
-    organicRange: null,
+    organicFollowersEstimate,
+    organicRange,
+    organicEstimateMethod: "quality_weighted_followers_heuristic_v1",
+    organicEstimateInterpretation: "scenario_not_measured_real_followers_or_confidence_interval",
+    followerLevelEvidence: "not_sampled",
     confidence: aqs === null ? "Low" : computeConfidence(postCount, metricCoverage),
     confidenceInterpretation: "sample_quality_not_calibrated_probability",
     sampleSize: recentPosts.length,

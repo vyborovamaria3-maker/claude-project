@@ -218,7 +218,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "invalid X handle" }, { status: 400 });
   }
 
-  const cacheKey = `aqs-v2-proxy:${mint}:${author}:${limit}`;
+  const cacheKey = `aqs-v3-organic-estimate:${mint}:${author}:${limit}`;
   const cached = CACHE.get(cacheKey);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return NextResponse.json({
@@ -468,6 +468,7 @@ export async function GET(request: NextRequest) {
       "Price changes are measured after publication timestamps and do not prove causation.",
       "Token-post matching uses strict cashtag/hashtag or contract-address matches.",
       "Price coverage depends on available Pump.fun candle history.",
+      "Audience quality and organic follower estimates are heuristic projections from profile and post statistics; individual followers were not sampled and the range is not a confidence interval.",
     ],
   };
 
