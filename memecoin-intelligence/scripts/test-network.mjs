@@ -24,6 +24,9 @@ let result = analyzeAccountNetwork([], { address, symbol: 'TEST' });
 assert.equal(result.nodeCount, 0);
 assert.equal(result.likelyOriginator, null);
 assert.equal(result.candidatePairCount, 0);
+assert.equal(result.coordinationScore, null);
+assert.equal(result.organicScore, null);
+assert.equal(result.pairCoverage, null);
 
 result = analyzeAccountNetwork([
   mention('1', 'a', `${address} same launch text #moon`, new Date('2026-07-31T10:00:00Z')),
@@ -33,6 +36,8 @@ result = analyzeAccountNetwork([
 assert.equal(result.likelyOriginator, 'a');
 assert.equal(result.medianPropagationDelayMinutes, 2.5);
 assert.ok(result.edgeCount > 0);
+assert.equal(result.organicScore, null);
+assert.equal(result.originatorInterpretation, 'earliest_observed_author_in_sample');
 assert.ok(result.pruningRatio >= 0 && result.pruningRatio <= 1);
 const { isSolanaPublicKey, mentionsAddress, partitionTokenMentions, tokenSearchCacheInput } = await import(pathToFileURL(path.join(directory, 'solana-address.js')));
 const { fetchPumpToken } = await import(pathToFileURL(path.join(directory, 'pumpfun.js')));

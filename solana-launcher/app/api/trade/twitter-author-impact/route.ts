@@ -218,7 +218,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "invalid X handle" }, { status: 400 });
   }
 
-  const cacheKey = `${mint}:${author}:${limit}`;
+  const cacheKey = `aqs-v2-proxy:${mint}:${author}:${limit}`;
   const cached = CACHE.get(cacheKey);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return NextResponse.json({
@@ -322,7 +322,7 @@ export async function GET(request: NextRequest) {
     favouritesCount,
     mediaCount,
     recentPosts: posts.map((tweet) => ({
-      views: tweet.viewsKnown ? tweet.views : 0,
+      views: tweet.viewsKnown ? tweet.views : null,
       likes: tweet.likes,
       retweets: tweet.retweets,
       replies: tweet.replies,

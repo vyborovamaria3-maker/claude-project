@@ -9,7 +9,7 @@
  */
 
 export interface RecentPostInput {
-  views: number;
+  views: number | null;
   likes: number;
   retweets: number;
   replies: number;
@@ -33,9 +33,14 @@ export interface ProfileInput {
 export type AQSConfidence = "Low" | "Medium" | "High";
 
 export interface AQSResult {
-  aqs: number;
-  organicRange: { low: number; high: number };
+  version: "aqs-v2-proxy";
+  aqs: number | null;
+  organicRange: null;
   confidence: AQSConfidence;
+  confidenceInterpretation: "sample_quality_not_calibrated_probability";
+  sampleSize: number;
+  usablePostCount: number;
+  metricCoverage: number;
   signals: { s1: number; s2: number; s3: number; s4: number; s5: number };
   metrics: {
     avgViews: number;
@@ -116,14 +121,13 @@ function computeS1(input: ProfileInput, ageYears: number | null): number {
   const scoreAge = ageYears == null ? 0 : clamp(ageYears / 5, 0, 1) * 100;
   const scorePosts = clamp(postsCount / 5000, 0, 1) * 100;
   const scoreListed = clamp(listedCount / 500, 0, 1) * 100;
-  const bonusVerified = input.verified || input.blueVerified ? 10 : 0;
+  // Verification is not evidence of audience authenticity.
 
   return clamp(
     0.30 * scoreRatio +
       0.25 * scoreAge +
       0.15 * scorePosts +
-      0.20 * scoreListed +
-      bonusVerified,
+      0.30 * scoreListed,
     0,
     100,
   );
@@ -152,11 +156,9 @@ function computeS3(
 }
 
 /** Consistency signal S4. */
-function computeS4(cv: number, spikeRatio: number, postCount: number): number {
-  if (postCount === 0) return 0;
-  const scoreCv = clamp(1 - cv / 1.5, 0, 1) * 100;
-  const scoreSpike = clamp(1 - (spikeRatio - 1) / 9, 0, 1) * 100;
-  return 0.6 * scoreCv + 0.4 * scoreSpike;
+function computeS4(medianViews: number, madViews: number, postCount: number): number {
+  if (postCount === 0 || medianViews <= 0) return 0;
+  return clamp(1 - madViews / medianViews, 0, 1) * 100;
 }
 
 /** Engagement-per-follower signal S5. */
@@ -166,11 +168,14 @@ function computeS5(avgLikes: number, followers: number, postCount: number): numb
   return clamp(epf / 0.02, 0, 1) * 100;
 }
 
-/** Confidence based on sample size and follower count. */
-function computeConfidence(postCount: number, followers: number): AQSConfidence {
-  if (postCount >= 20 && followers >= 10_000) return "High";
-  if (postCount >= 8 && followers >= 1_000) return "Medium";
+/** Sample quality, not a probability or an estimate of actual followers. */
+function computeConfidence(postCount: number, coverage: number): AQSConfidence {
+  if (postCount >= 20 && coverage >= 0.8) return "High";
+  if (postCount >= 8 && coverage >= 0.5) return "Medium";
   return "Low";
+}
+function knownMetric(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
 }
 
 /** Compute AQS from supplied profile + recent-post metrics. */
@@ -182,15 +187,20 @@ export function computeAQS(
   const following = nonNegative(input.following);
   const recentPosts = Array.isArray(input.recentPosts) ? input.recentPosts : [];
 
-  const views = recentPosts.map((post) => nonNegative(post.views));
-  const likes = recentPosts.map((post) => nonNegative(post.likes));
-  const retweets = recentPosts.map((post) => nonNegative(post.retweets));
+  const usable = recentPosts.filter((post) => knownMetric(post.views) && knownMetric(post.likes) && knownMetric(post.retweets));
+  const views = usable.map((post) => post.views as number);
+  const likes = usable.map((post) => post.likes);
+  const retweets = usable.map((post) => post.retweets);
 
-  const postCount = recentPosts.length;
+  const postCount = usable.length;
+  const metricCoverage = recentPosts.length ? postCount / recentPosts.length : 0;
   const avgViews = mean(views);
   const medianViews = median(views);
   const avgLikes = mean(likes);
   const avgRetweets = mean(retweets);
+  const medianLikes = median(likes);
+  const medianRetweets = median(retweets);
+  const madViews = median(views.map((value) => Math.abs(value - medianViews)));
   const stdViews = std(views);
 
   const coefficientOfVariation =
@@ -208,12 +218,12 @@ export function computeAQS(
   const ageYears = accountAgeYears(input.createdAt, nowMs);
 
   const s1 = computeS1(input, ageYears);
-  const s2 = computeS2(avgViews, followers, postCount);
-  const s3 = computeS3(avgLikes, avgRetweets, avgViews, postCount);
-  const s4 = computeS4(coefficientOfVariation, spikeRatio, postCount);
-  const s5 = computeS5(avgLikes, followers, postCount);
+  const s2 = computeS2(medianViews, followers, postCount);
+  const s3 = computeS3(medianLikes, medianRetweets, medianViews, postCount);
+  const s4 = computeS4(medianViews, madViews, postCount);
+  const s5 = computeS5(medianLikes, followers, postCount);
 
-  const aqs = clamp(
+  const aqs = followers <= 0 || postCount < 8 || metricCoverage < 0.5 ? null : clamp(
     0.15 * s1 +
       0.20 * s2 +
       0.25 * s3 +
@@ -223,19 +233,11 @@ export function computeAQS(
     100,
   );
 
-  const confidenceFactor = clamp(postCount / 20, 0.3, 1.0);
-  const pointEstimate = followers * (aqs / 100);
-  const spread =
-    followers * (1 - confidenceFactor) * 0.25 +
-    followers * (1 - aqs / 100) * 0.15;
-
-  const organicLow = Math.max(0, Math.round(pointEstimate - spread));
-  const organicHigh = Math.min(followers, Math.round(pointEstimate + spread));
-
   const flags: string[] = [];
 
-  if (s5 < 30) flags.push("low engagement per follower");
-  if (s2 < 30) flags.push("views far below follower count");
+  if (aqs === null) flags.push("insufficient usable sample");
+  if (aqs !== null && s5 < 30) flags.push("low engagement per follower");
+  if (aqs !== null && s2 < 30) flags.push("views far below follower count");
   if (following > followers * 0.5) flags.push("follow-for-follow pattern");
   if (ageYears != null && ageYears < 1) flags.push("very young account");
   if (postCount > 0 && spikeRatio > 5) flags.push("viral spike distortion");
@@ -243,9 +245,14 @@ export function computeAQS(
   if (postCount > 0 && likeRate < 0.005) flags.push("suspicious like ratio");
 
   return {
+    version: "aqs-v2-proxy",
     aqs,
-    organicRange: { low: organicLow, high: organicHigh },
-    confidence: computeConfidence(postCount, followers),
+    organicRange: null,
+    confidence: aqs === null ? "Low" : computeConfidence(postCount, metricCoverage),
+    confidenceInterpretation: "sample_quality_not_calibrated_probability",
+    sampleSize: recentPosts.length,
+    usablePostCount: postCount,
+    metricCoverage,
     signals: { s1, s2, s3, s4, s5 },
     metrics: {
       avgViews,
