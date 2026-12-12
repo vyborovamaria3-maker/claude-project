@@ -7,12 +7,13 @@ import { queueConnection } from './queues.js';
 
 export const analysisWorker = new Worker('analysis', async (job) => {
   const { runId, address, symbol, persist = true } = job.data as { runId: string; address: string; symbol?: string; persist?: boolean };
-  await pool.query(`UPDATE analysis_runs SET status='running',started_at=now() WHERE id=$1`, [runId]);
+  await pool.query(`UPDATE analysis_runs SET status='running',started_at=now(),error=NULL,completed_at=NULL WHERE id=$1`, [runId]);
   try {
     const result = await searchMentions({ address, symbol }, { bypassCache: true, includeRaw: persist });
     if (result.status === 'error') throw new Error(result.message);
-    if (persist && result.status === 'ok' && result.rawMentions) await ingestMentions(result.rawMentions);
-    const stored = result.status === 'ok' ? { ...result, rawMentions: undefined } : result;
+    if (result.status === 'no_key') throw new Error('analysis_provider_not_configured');
+    if (persist && result.rawMentions) await ingestMentions(result.rawMentions);
+    const stored = { ...result, rawMentions: undefined };
     await pool.query(`UPDATE analysis_runs SET status='completed',metrics=$2,completed_at=now() WHERE id=$1`, [runId, stored]);
     return stored;
   } catch (error) {

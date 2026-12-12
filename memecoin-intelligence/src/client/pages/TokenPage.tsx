@@ -34,14 +34,14 @@ type TokenDetail = {
   usdMarketCap: number | null;
   launchedAt: string | null;
   metadataSyncedAt: string | null;
-  mentions: number;
-  prevMentions: number;
-  delta: number;
+  mentions: number | null;
+  prevMentions: number | null;
+  delta: number | null;
   lastRecordedAt: string | null;
   createdAt: string;
-  rank: number;
+  rank: number | null;
   watchlistSize: number;
-  totalMentions: number;
+  totalMentions: number | null;
 };
  
 const numberFormat = new Intl.NumberFormat('en-US');
@@ -124,8 +124,8 @@ export default function TokenPage() {
     );
   }
  
-  const share = token.totalMentions > 0 ? (token.mentions / token.totalMentions) * 100 : 0;
-  const changePct = token.prevMentions > 0 ? (token.delta / token.prevMentions) * 100 : null;
+  const share = token.totalMentions !== null && token.totalMentions > 0 && token.mentions !== null ? (token.mentions / token.totalMentions) * 100 : null;
+  const changePct = token.prevMentions !== null && token.prevMentions > 0 && token.delta !== null ? (token.delta / token.prevMentions) * 100 : null;
  
   return (
     <Page
@@ -144,7 +144,7 @@ export default function TokenPage() {
           <div className="min-w-0 space-y-1.5">
             <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-chalk-faint">
               <span className="inline-flex size-1.5 animate-pulse-signal rounded-full bg-signal" />
-              Rank {token.rank} of {token.watchlistSize}
+              Rank {token.rank ?? 'unknown'} of {token.watchlistSize}
             </div>
             <h1 className="font-display text-4xl font-semibold tracking-tight text-chalk">
               ${token.symbol}
@@ -181,18 +181,18 @@ export default function TokenPage() {
         className="grid animate-fade-in grid-cols-2 gap-3 lg:grid-cols-4"
         aria-label="Token metrics"
       >
-        <Metric label="Mentions" value={numberFormat.format(token.mentions)} />
+        <Metric label="Mentions" value={token.mentions === null ? '—' : numberFormat.format(token.mentions)} />
         <Metric
           label="Change"
-          value={`${token.delta > 0 ? '+' : ''}${numberFormat.format(token.delta)}`}
-          tone={token.delta > 0 ? 'up' : token.delta < 0 ? 'down' : 'flat'}
+          value={token.delta === null ? '—' : `${token.delta > 0 ? '+' : ''}${numberFormat.format(token.delta)}`}
+          tone={token.delta === null ? 'flat' : token.delta > 0 ? 'up' : token.delta < 0 ? 'down' : 'flat'}
         />
         <Metric
           label="Change %"
           value={changePct === null ? '—' : `${changePct > 0 ? '+' : ''}${changePct.toFixed(1)}%`}
           tone={changePct === null ? 'flat' : changePct > 0 ? 'up' : changePct < 0 ? 'down' : 'flat'}
         />
-        <Metric label="Share of voice" value={`${share.toFixed(1)}%`} />
+        <Metric label="Share of recorded counts" value={share === null ? '—' : `${share.toFixed(1)}%`} />
       </section>
  
       <section className="animate-fade-in rounded-[var(--radius-card)] border border-ink-600 bg-ink-800 p-5">
@@ -215,20 +215,20 @@ export default function TokenPage() {
         <section className="animate-fade-in rounded-[var(--radius-card)] border border-ink-600 bg-ink-800 p-5">
           <h2 className="text-sm font-semibold text-chalk">Last two readings</h2>
           <p className="mt-1 text-xs text-chalk-faint">
-            Only the current and previous counts are stored — full history is not tracked yet.
+            Latest two manual readings; collection coverage and comparability are not attested.
           </p>
  
           <div className="mt-5 space-y-3">
             <ReadingBar
               label="Current"
               value={token.mentions}
-              max={Math.max(token.mentions, token.prevMentions, 1)}
+              max={Math.max(token.mentions ?? 0, token.prevMentions ?? 0, 1)}
               accent
             />
             <ReadingBar
               label="Previous"
               value={token.prevMentions}
-              max={Math.max(token.mentions, token.prevMentions, 1)}
+              max={Math.max(token.mentions ?? 0, token.prevMentions ?? 0, 1)}
             />
           </div>
         </section>
@@ -241,7 +241,7 @@ export default function TokenPage() {
             <DetailRow label="Last reading" value={formatAbsolute(token.lastRecordedAt)} />
             <DetailRow label="Metadata synced" value={formatAbsolute(token.metadataSyncedAt)} />
             <DetailRow label="Added" value={formatAbsolute(token.createdAt)} />
-            <DetailRow label="Tracked volume" value={numberFormat.format(token.totalMentions)} />
+            <DetailRow label="Tracked volume" value={token.totalMentions === null ? '—' : numberFormat.format(token.totalMentions)} />
           </dl>
         </section>
       </div>
@@ -331,18 +331,18 @@ function ReadingBar({
   accent = false,
 }: {
   label: string;
-  value: number;
+  value: number | null;
   max: number;
   accent?: boolean;
 }) {
-  const width = Math.max((value / max) * 100, value > 0 ? 2 : 0);
+  const width = value === null ? 0 : Math.max((value / max) * 100, value > 0 ? 2 : 0);
  
   return (
     <div>
       <div className="flex items-baseline justify-between">
         <span className="text-[11px] uppercase tracking-[0.18em] text-chalk-faint">{label}</span>
         <span className="tabular text-sm font-medium text-chalk">
-          {numberFormat.format(value)}
+          {value === null ? '—' : numberFormat.format(value)}
         </span>
       </div>
       <div className="mt-1.5 h-2 overflow-hidden rounded-[var(--radius-panel)] bg-ink-700">
@@ -373,11 +373,11 @@ function RecordControl({
   onSaved,
 }: {
   tokenId: string;
-  mentions: number;
+  mentions: number | null;
   onSaved: () => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
-  const [value, setValue] = useState(String(mentions));
+  const [value, setValue] = useState(mentions === null ? '' : String(mentions));
  
   const { mutate: recordMentions, isPending } = useMutation({
     ...apiMutation('xanalysis.recordMentions'),
@@ -391,7 +391,7 @@ function RecordControl({
  
   const submit = () => {
     const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed < 0) {
+    if (!value.trim() || !Number.isSafeInteger(parsed) || parsed < 0) {
       toast.error('Enter a valid mention count');
       return;
     }
@@ -404,7 +404,7 @@ function RecordControl({
         variant="outline"
         leftIcon={<RefreshCw className="size-4" />}
         onClick={() => {
-          setValue(String(mentions));
+          setValue(mentions === null ? '' : String(mentions));
           setIsEditing(true);
         }}
       >

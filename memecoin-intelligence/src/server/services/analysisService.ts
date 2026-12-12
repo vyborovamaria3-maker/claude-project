@@ -7,6 +7,7 @@ import { classifyXLink, fetchPumpToken } from '@/server/xanalysis/pumpfun.js';
 import { isSolanaPublicKey, partitionTokenMentions, tokenSearchCacheInput } from '@/server/xanalysis/solana-address.js';
 import { getProvider } from '@/server/providers/index.js';
 import { getToken, listTokens, recordSnapshot, removeToken, upsertToken } from './tokenRepository.js';
+import { totalRecordedCounts } from './snapshot-state.js';
 import { pool } from '@/server/db/pool.js';
 import { env } from '@/server/config/env.js';
 import { cacheGet, cacheHealth, cacheSet } from '@/server/cache/redis.js';
@@ -156,7 +157,9 @@ export async function refreshMetadata(input: unknown) { return addToken(input); 
 export async function tokenDetail(input: unknown) {
   const { address } = z.object({ address: addressSchema }).parse(input); const token = await getToken(address);
   if (!token) return null; const all = await listTokens();
-  return { ...token, rank: all.findIndex((entry) => entry.mintAddress === address) + 1, watchlistSize: all.length, totalMentions: all.reduce((sum, entry) => sum + entry.mentions, 0) };
+  const index = all.findIndex(entry => entry.mintAddress === address);
+  return { ...token, rank: token.mentions === null || index < 0 ? null : index + 1, watchlistSize: all.length,
+    totalMentions: totalRecordedCounts(all.map(entry => entry.mentions)) };
 }
 export { listTokens, removeToken, recordSnapshot };
 export async function health() {

@@ -1,4 +1,5 @@
 import { pool } from '@/server/db/pool.js';
+import { observedCount, readingDelta } from './snapshot-state.js';
 
 export type TokenRow = {
   id: string;
@@ -13,15 +14,15 @@ export type TokenRow = {
   launched_at: Date | null;
   metadata_synced_at: Date | null;
   created_at: Date;
-  mentions: string;
-  prev_mentions: string;
+  mentions: string | null;
+  prev_mentions: string | null;
   last_recorded_at: Date | null;
 };
 
 const SELECT = `
   SELECT t.*,
-    COALESCE(s.mentions_count, 0)::text AS mentions,
-    COALESCE(prev.mentions_count, 0)::text AS prev_mentions,
+    s.mentions_count::text AS mentions,
+    prev.mentions_count::text AS prev_mentions,
     s.captured_at AS last_recorded_at
   FROM tokens t
   LEFT JOIN LATERAL (
@@ -34,8 +35,8 @@ const SELECT = `
   ) prev ON true`;
 
 export function serializeToken(row: TokenRow) {
-  const mentions = Number(row.mentions ?? 0);
-  const prevMentions = Number(row.prev_mentions ?? 0);
+  const mentions = observedCount(row.mentions);
+  const prevMentions = observedCount(row.prev_mentions);
   return {
     id: row.id,
     mintAddress: row.mint_address,
@@ -50,14 +51,15 @@ export function serializeToken(row: TokenRow) {
     metadataSyncedAt: row.metadata_synced_at,
     mentions,
     prevMentions,
-    delta: mentions - prevMentions,
+    delta: readingDelta(mentions, prevMentions),
+    readingStatus: mentions === null ? 'unknown' : 'recorded_manual',
     lastRecordedAt: row.last_recorded_at,
     createdAt: row.created_at,
   };
 }
 
 export async function listTokens() {
-  const { rows } = await pool.query<TokenRow>(`${SELECT} ORDER BY COALESCE(s.mentions_count,0) DESC, t.symbol`);
+  const { rows } = await pool.query<TokenRow>(`${SELECT} ORDER BY s.mentions_count DESC NULLS LAST, t.symbol, t.id`);
   return rows.map(serializeToken);
 }
 

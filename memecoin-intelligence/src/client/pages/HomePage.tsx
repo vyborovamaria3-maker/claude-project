@@ -33,8 +33,8 @@ type WatchedToken = {
   xLinkKind: string | null;
   communityUrl: string | null;
   usdMarketCap: number | null;
-  mentions: number;
-  delta: number;
+  mentions: number | null;
+  delta: number | null;
   lastRecordedAt: string | null;
 };
  
@@ -125,7 +125,7 @@ export default function HomePage() {
         </div>
         <h1 className="text-3xl font-semibold text-chalk">X Analysis</h1>
         <p className="max-w-2xl text-sm leading-relaxed text-chalk-dim">
-          Paste a pump.fun contract address. We resolve the token on-chain identity and surface
+          Paste a pump.fun contract address. We look up provider token metadata and surface
           its X community group when the creator set one.
         </p>
       </header>
@@ -360,13 +360,13 @@ function Watchlist({ tokens, isLoading }: { tokens: WatchedToken[]; isLoading: b
                 <div className="flex items-center gap-5">
                   <div className="text-right">
                     <div className="tabular text-lg font-semibold text-chalk">
-                      {numberFormat.format(token.mentions)}
+                      {token.mentions === null ? '—' : numberFormat.format(token.mentions)}
                     </div>
                     <div className="text-[11px] uppercase tracking-[0.18em] text-chalk-faint">
                       mentions
                     </div>
                   </div>
-                  <DeltaChip delta={token.delta} hasHistory={token.lastRecordedAt !== null} />
+                  <DeltaChip delta={token.delta} />
                 </div>
               </Link>
             </li>
@@ -377,12 +377,12 @@ function Watchlist({ tokens, isLoading }: { tokens: WatchedToken[]; isLoading: b
   );
 }
  
-function DeltaChip({ delta, hasHistory }: { delta: number; hasHistory: boolean }) {
-  if (!hasHistory || delta === 0) {
+function DeltaChip({ delta }: { delta: number | null }) {
+  if (delta === null || delta === 0) {
     return (
       <span className="tabular inline-flex items-center gap-1 rounded-[var(--radius-panel)] bg-ink-700 px-2 py-1 text-xs text-chalk-faint">
         <Minus className="size-3" aria-hidden="true" />
-        flat
+        {delta === null ? 'unknown' : 'flat'}
       </span>
     );
   }

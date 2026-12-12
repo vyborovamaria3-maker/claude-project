@@ -42,6 +42,7 @@ type CascadeStep = {
   query: string;
   searchUrl: string;
   total: number;
+  exactAddressPosts?: number;
   truncated: boolean;
   mentions: Mention[];
   topAuthors: TopAuthor[];
@@ -55,6 +56,7 @@ type SearchResult =
       address: string;
       symbol: string | null;
       steps: CascadeStep[];
+      evidenceScope?: { exactPosts: number; excludedUnverifiedPosts: number; mintAttestation: string; historicalCoverage: string };
       communityLinks: { url: string; id: string; postedBy: string; postUrl: string }[];
     };
 
@@ -113,6 +115,9 @@ export default function MentionResults({ address, symbol }: { address: string; s
 
   return (
     <Shell busy={isFetching}>
+      <div className="border-b border-ink-700 px-5 py-4 text-xs text-chalk-dim">
+        {data.evidenceScope ? <>Exact address-literal sample: {data.evidenceScope.exactPosts} posts; {data.evidenceScope.excludedUnverifiedPosts} candidates excluded from token analytics. On-chain mint attestation and full history are not established.</> : 'Legacy search result: attribution and history coverage are unknown.'}
+      </div>
       {data.communityLinks.length > 0 && (
         <div className="space-y-2 border-b border-ink-700 px-5 py-4">
           <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-signal">
@@ -146,6 +151,7 @@ export default function MentionResults({ address, symbol }: { address: string; s
                 <span className="text-sm font-medium text-chalk">{step.label}</span>
               </div>
               <div className="tabular mt-1 truncate text-[11px] text-chalk-faint">{step.query}</div>
+              <div className="mt-1 text-[11px] text-chalk-faint">Search candidates, not verified token mentions. Exact address matches: {step.exactAddressPosts ?? 'unknown'}.</div>
             </div>
             <a href={step.searchUrl} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-[11px] text-chalk-faint hover:text-chalk-dim">
               open in X <ExternalLink className="size-3" aria-hidden="true" />
