@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { validMint } from "../../lib/archive/model";
+import { originQuery, summarizeOrigins, type OriginRow } from "../../lib/archive/origins";
 import fs from "node:fs/promises";
 import { parseArgv, intFlag } from "../../lib/trade/cli";
 import { closePool, q } from "../../lib/trade/pg";
@@ -37,6 +39,12 @@ async function main() {
             queued += await planArchive("conversation_id:" + row.conversation_id, flags.start ?? "2024-10-08T00:00:00+03:00", flags.end ?? "2026-10-09T00:00:00+03:00", intFlag(flags, "days", 1, 1, 31));
         console.log({ conversations: rows.length, queued, next_after:rows.at(-1)?.conversation_id??null });
     }
+    else if (command === "origins") {
+        if (!flags.mint || !validMint(flags.mint))
+            throw new Error("origins requires --mint <Solana address>");
+        const rows = await q<OriginRow>(originQuery, [flags.mint]);
+        console.log(JSON.stringify({ mint: flags.mint, ...summarizeOrigins(rows) }, null, 2));
+    }
     else if (command === "mentions") {
         if (!flags.mint || !flags.before || !Number.isFinite(Date.parse(flags.before)))
             throw new Error("mentions requires --mint --before timestamp");
@@ -51,6 +59,6 @@ async function main() {
     else if (command === "status")
         console.log(JSON.stringify({ jobs: await q("SELECT state,COUNT(*)::int jobs,SUM(pages) pages,SUM(posts_seen) posts_seen FROM archive_jobs GROUP BY state"), sources: await q("SELECT id,name,url,license,kind FROM archive_sources"), imports: await q("SELECT * FROM archive_imports") }, null, 2));
     else
-        throw new Error("archive: plan | plan-threads | run | bridge | import | mentions | resume JOB_ID | status");
+        throw new Error("archive: plan | plan-threads | run | bridge | import | origins | mentions | resume JOB_ID | status");
 }
 main().catch(e => { console.error(e instanceof Error ? e.message : "archive failed"); process.exitCode = 1; }).finally(closePool);
