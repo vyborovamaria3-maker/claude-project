@@ -440,7 +440,6 @@ async def backtest_kol_signals(
                 "latest stored attribution snapshot; historical confidence look-ahead remains"
                 if strict_attribution_time
                 else "identity, confidence and verification use the current attribution snapshot"
-            )
             ),
         },
         "signals": returned_signals,
