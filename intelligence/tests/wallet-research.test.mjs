@@ -630,10 +630,10 @@ test("cross-developer launch sampling caps each creator so one prolific creator 
   const db=new Database(":memory:");
   try{
     tables(db);rawTables(db);
-    const creatorA=key("I"),creatorB=key("J");
-    const mints=[key("K"),key("L"),key("M"),key("N"),key("O")];
+    const creatorA=key("V"),creatorB=key("W");
+    const mints=[key("K"),key("L"),key("M"),key("N"),key("P")];
     const created=[start-300000,start-400000,start-500000,start-600000,start-700000];
-    const buyers=[key("P"),key("Q"),key("R"),key("S"),key("T")];
+    const buyers=[key("Q"),key("R"),key("S"),key("T"),key("U")];
     const insertToken=db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)");
     const insertTrade=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
     for(let i=0;i<4;i++){
@@ -657,7 +657,7 @@ test("cross-developer funding links distinct creators through a shared source wi
   const db=new Database(":memory:");
   try{
     tables(db);rawTables(db);
-    const otherDev=key("I"),priorMint=key("H"),priorBuyer=key("J");
+    const otherDev=key("V"),priorMint=key("H"),priorBuyer=key("J");
     const sameDevMint=key("K"),sameDevBuyer=key("L");
     const ambiguousMint=key("M"),conflictingDev=key("N");
     const priorCreated=start-100000,sameDevCreated=start-200000;
@@ -668,7 +668,7 @@ test("cross-developer funding links distinct creators through a shared source wi
     const insert=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
     insert.run(priorMint,sig("7"),priorBuyer,priorCreated+15,"buy",20);
     insert.run(sameDevMint,sig("8"),sameDevBuyer,sameDevCreated+15,"buy",20);
-    insert.run(ambiguousMint,sig("9"),key("O"),priorCreated-9990,"buy",20);
+    insert.run(ambiguousMint,sig("9"),key("P"),priorCreated-9990,"buy",20);
 
     const currentTransfer=transfer(sender,buyer,"A",start+5);
     const priorTransfer=transfer(sender,priorBuyer,"B",priorCreated+5);
