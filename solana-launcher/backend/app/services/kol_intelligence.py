@@ -116,17 +116,21 @@ async def build_kol_token_intelligence(
             occurred_at = _as_utc(event.occurred_at)
             if occurred_at is None or occurred_at < cutoff:
                 continue
-            handle = profile.twitter_handle
+            handle = profile.twitter_handle.strip().lstrip("@")
+            identity = handle.casefold()
+            if not identity:
+                continue
+            handles_by_identity.setdefault(identity, handle)
             value = float(event.value_usd) if event.value_usd is not None else None
             if event.side == "buy":
-                buyers.add(handle)
+                buyers.add(identity)
                 if attribution.confidence >= 90:
-                    high_confidence_buyers.add(handle)
+                    high_confidence_buyers.add(identity)
                 if value is not None and value >= 0:
                     buy_value += value
                     valued_buys += 1
             elif event.side == "sell":
-                sellers.add(handle)
+                sellers.add(identity)
                 if value is not None and value >= 0:
                     sell_value += value
                     valued_sells += 1
