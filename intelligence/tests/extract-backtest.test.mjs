@@ -44,10 +44,25 @@ test("no synthetic losses on missing exits or ambiguous signatures",()=>{
 });
 
 test("raw UInt64 amounts serialized as decimal strings remain exact and usable",()=>{
-  const stringAmounts={...data,trades:data.trades.map(t=>({...t,tokens:String(t.tokens),lamports:String(t.lamports)}))};
+  const stringAmounts={...data,trades:[
+    {...data.trades[0],tokens:"9007199254740993",lamports:"9007199254740993"},
+    {...data.trades[1],tokens:"9007199254740993",lamports:"27021597764222979"},
+    {...data.trades[2],tokens:"9007199254740993",lamports:"36028797018963972"}
+  ]};
   const r=evaluate(stringAmounts,[report(300,10)]);
   assert.equal(r.stats.matched,1);
   assert.equal(r.pairedBaseline.meanChangePct,100);
+});
+
+test("invalid raw amounts are rejected instead of rounded or coerced",()=>{
+  const invalid={...data,trades:[
+    {...data.trades[0],tokens:"18446744073709551616"},
+    {...data.trades[1],lamports:"-1"},
+    {...data.trades[2],tokens:"0"}
+  ]};
+  const r=evaluate(invalid,[report(300,10)]);
+  assert.equal(r.stats.rejectedTrades,3);
+  assert.equal(r.stats.paired,0);
 });
 
 test("bounded Extract queries normalize both PumpSwap pair orientations",async()=>{
@@ -59,9 +74,10 @@ test("bounded Extract queries normalize both PumpSwap pair orientations",async()
     assert.equal(opts.headers["X-API-Key"],key);
     assert.ok(!opts.body.includes(key));
     calls.push(opts.body);
-    return new Response(calls.length===1?JSON.stringify(launch):"");
+    return new Response(calls.length===1?JSON.stringify({...launch,created:String(created)}):"");
   });
   assert.equal(sample.trades.length,0);
+  assert.equal(sample.launches[0].created,created);
   assert.match(calls[1],/failed=0/);
   assert.match(calls[2],/if\(base_token = 'So11111111111111111111111111111111111111112', quote_token, base_token\) AS mint/);
   assert.match(calls[2],/base_token = 'So11111111111111111111111111111111111111112' AND quote_token IN/);
