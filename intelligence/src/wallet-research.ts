@@ -197,7 +197,7 @@ function launchFundingEvidence(
     }
   }
   const creatorFunders=[...creatorBySender.values()].sort((a,b)=>b.observedSol-a.observedSol ||
-    a.sender.localeCompare(b.sender)).slice(0,limit);
+    a.sender.localeCompare(b.sender)).slice(0,walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit);
   const incoming=new Map<string,Pair[]>();
   for(const edge of pairs.values()){
     if(!incoming.has(edge.to))incoming.set(edge.to,[]);
