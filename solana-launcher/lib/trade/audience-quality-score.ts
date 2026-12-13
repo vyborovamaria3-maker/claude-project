@@ -64,6 +64,7 @@ export interface AQSResult {
     retweetRate: number;
     coefficientOfVariation: number;
     spikeRatio: number;
+    viewsSampleCount: number;
   };
   flags: string[];
 }
@@ -224,7 +225,7 @@ export function computeAQS(
 
   const viewsPerFollower = avgViews / Math.max(followers, 1);
   const engagementPerFollower = avgLikes / Math.max(followers, 1);
-  const likeRate = avgLikes / Math.max(avgViews, 1);
+  const likeRate = avgViewLikes / Math.max(avgViews, 1);
   const retweetRate = avgRetweets / Math.max(avgViews, 1);
 
   const ageYears = accountAgeYears(input.createdAt, nowMs);
@@ -301,6 +302,7 @@ export function computeAQS(
       retweetRate,
       coefficientOfVariation,
       spikeRatio,
+      viewsSampleCount: postCount,
     },
     flags,
   };
