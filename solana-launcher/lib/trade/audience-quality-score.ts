@@ -35,13 +35,9 @@ export type AQSConfidence = "Low" | "Medium" | "High";
 export type AQSBlocker = "invalid_followers" | "too_few_posts" | "low_coverage";
 
 export interface AQSResult {
-  version: "aqs-v3-organic-estimate";
+  version: "aqs-v4-audience-quality-proxy";
   aqs: number | null;
-  organicFollowersEstimate: number | null;
-  organicRange: { low: number; high: number } | null;
-  organicEstimateMethod: "quality_weighted_followers_heuristic_v1";
-  organicEstimateInterpretation: "scenario_not_measured_real_followers_or_confidence_interval";
-  followerLevelEvidence: "not_sampled";
+  interpretation: "engagement_quality_proxy_not_verified_followers";
   confidence: AQSConfidence;
   confidenceInterpretation: "sample_quality_not_calibrated_probability";
   blockers: AQSBlocker[];
@@ -54,6 +50,10 @@ export interface AQSResult {
     avgViews: number;
     medianViews: number;
     avgLikes: number;
+    medianLikes: number;
+    medianRetweets: number;
+    madViews: number;
+    accountAgeYears: number | null;
     viewsPerFollower: number;
     engagementPerFollower: number;
     likeRate: number;
@@ -246,18 +246,6 @@ export function computeAQS(
     100,
   );
 
-  // Restore the audience-size proxy requested by the product owner.
-  // AQS is a quality index, not a calibrated fraction of human followers.
-  // The range is a scenario band, not a statistical confidence interval.
-  const pointEstimate = aqs === null ? null : followers * (aqs / 100);
-  const sampleFactor = Math.min(1, postCount / 20) * metricCoverage;
-  const spread = aqs === null ? null :
-    followers * (1 - sampleFactor) * 0.25 + followers * (1 - aqs / 100) * 0.15;
-  const organicFollowersEstimate = pointEstimate === null ? null : Math.round(pointEstimate);
-  const organicRange = pointEstimate === null || spread === null ? null : {
-    low: Math.max(0, Math.floor(pointEstimate - spread)),
-    high: Math.min(followers, Math.ceil(pointEstimate + spread)),
-  };
 
   const flags: string[] = [];
 
@@ -271,13 +259,9 @@ export function computeAQS(
   if (aqs !== null && avgViews > 0 && likeRate < 0.005) flags.push("suspicious like ratio");
 
   return {
-    version: "aqs-v3-organic-estimate",
+    version: "aqs-v4-audience-quality-proxy",
     aqs,
-    organicFollowersEstimate,
-    organicRange,
-    organicEstimateMethod: "quality_weighted_followers_heuristic_v1",
-    organicEstimateInterpretation: "scenario_not_measured_real_followers_or_confidence_interval",
-    followerLevelEvidence: "not_sampled",
+    interpretation: "engagement_quality_proxy_not_verified_followers",
     confidence: aqs === null ? "Low" : computeConfidence(postCount, metricCoverage),
     confidenceInterpretation: "sample_quality_not_calibrated_probability",
     blockers,
@@ -290,6 +274,10 @@ export function computeAQS(
       avgViews,
       medianViews,
       avgLikes,
+      medianLikes,
+      medianRetweets,
+      madViews,
+      accountAgeYears: ageYears,
       viewsPerFollower,
       engagementPerFollower,
       likeRate,
