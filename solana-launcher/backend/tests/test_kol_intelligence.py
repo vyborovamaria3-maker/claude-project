@@ -600,6 +600,47 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
                     ),
                 ]
             )
+        first_wallet = (
+            await session.execute(
+                select(Wallet).where(Wallet.wallet_address == "early_score_wallet")
+            )
+        ).scalar_one()
+        duplicate_profile = KOLProfile(
+            twitter_handle="duplicate_score_kol",
+            confidence=99,
+            verified=True,
+        )
+        session.add(duplicate_profile)
+        await session.flush()
+        session.add(
+            KOLWalletAttribution(
+                kol_id=duplicate_profile.id,
+                analytics_wallet_id=first_wallet.id,
+                address=first_wallet.wallet_address,
+                chain="solana",
+                confidence=99,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(minutes=15),
+                last_seen_at=now,
+            )
+        )
+        session.add(
+            KOLTradeEvent(
+                analytics_wallet_id=first_wallet.id,
+                chain="solana",
+                address=first_wallet.wallet_address,
+                tx_signature="duplicate-wallet-later-buy",
+                event_index=1,
+                side="buy",
+                mint_address="TiedEntryMint1111111111111111111111111111111",
+                amount=1,
+                price_usd=1.0,
+                value_usd=1.0,
+                source="test",
+                occurred_at=now - timedelta(minutes=10),
+            )
+        )
         await session.commit()
         result = await build_kol_wallet_scores(session, lookback_days=90)
         filtered = await build_kol_wallet_scores(
@@ -610,11 +651,16 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
 
     by_handle = {item["handle"]: item for item in result["items"]}
     assert result["status"] == "ok"
-    assert result["coverage"]["eligibleUniqueEvents"] == 9
+    assert result["coverage"]["eligibleUniqueEvents"] == 10
     assert by_handle["early_score_kol"]["earlyEntryScore"] == 75.0
     assert by_handle["middle_score_kol"]["earlyEntryScore"] == 50.0
     assert by_handle["late_score_kol"]["earlyEntryScore"] == 25.0
-    assert all(item["earlyEntrySampleMints"] == 2 for item in result["items"])
+    assert by_handle["duplicate_score_kol"]["earlyEntrySampleMints"] == 0
+    assert all(
+        item["earlyEntrySampleMints"] == 2
+        for item in result["items"]
+        if item["handle"] != "duplicate_score_kol"
+    )
     assert all(item["consistencySampleTrades"] == 1 for item in result["items"])
     assert all(item["sampleConfidence"] == "low" for item in result["items"])
     assert by_handle["early_score_kol"]["consistencyScore"] == 10.0
