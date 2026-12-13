@@ -10,8 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analytics import Wallet
 from app.models.kol_intelligence import KOLProfile, KOLTradeEvent, KOLWalletAttribution
-from app.services.kol_intelligence import _attribution_rank, _as_utc, canonical_kol_event_rows
-from app.services.kol_metrics import _fifo_realized, _positive, utcnow
+from app.services.kol_intelligence import _as_utc, canonical_kol_event_rows
+from app.services.kol_metrics import _fifo_realized, utcnow
 
 
 async def build_kol_wallet_scores(
@@ -19,6 +19,7 @@ async def build_kol_wallet_scores(
     *,
     lookback_days: int = 90,
     limit: int = 100,
+    handle: str | None = None,
 ) -> dict[str, Any]:
     """Calculate explainable early-entry and consistency scores from observed swap events.
 
@@ -44,6 +45,7 @@ async def build_kol_wallet_scores(
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
                     KOLTradeEvent.occurred_at >= cutoff,
+                    *([KOLProfile.twitter_handle == handle.strip().lstrip('@').casefold()] if handle else []),
                 )
                 .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
             )
@@ -90,7 +92,6 @@ async def build_kol_wallet_scores(
         ordered = sorted(firsts.items(), key=lambda item: (item[1], item[0]))
         cohort_times = [timestamp for _wallet_id, timestamp in ordered]
         median_timestamp = cohort_times[len(cohort_times) // 2]
-        last_timestamp = cohort_times[-1]
         denominator = max(1, len(ordered) - 1)
         for rank, (attribution_id, timestamp) in enumerate(ordered):
             entry_scores[attribution_id].append(100.0 * (1.0 - rank / denominator))
