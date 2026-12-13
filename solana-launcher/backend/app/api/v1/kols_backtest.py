@@ -20,7 +20,7 @@ async def internal_kol_backtest(
     cooldown_minutes: int = Query(default=60, alias="cooldownMinutes", ge=15, le=1440),
     cost_bps: int = Query(default=50, alias="costBps", ge=0, le=1000),
     max_signals: int = Query(default=300, alias="maxSignals", ge=10, le=1000),
-    strict_attribution_time: bool = Query(default=False, alias="strictAttributionTime"),
+    strict_attribution_time: bool = Query(default=True, alias="strictAttributionTime"),
     session: AsyncSession = Depends(get_db),
     x_kol_internal_key: str | None = Header(default=None, alias="X-KOL-Internal-Key"),
 ) -> dict:
