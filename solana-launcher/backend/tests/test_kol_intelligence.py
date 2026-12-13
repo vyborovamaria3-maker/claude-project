@@ -623,3 +623,73 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
     assert result["methodology"]["ownershipClaim"] is False
     assert len(filtered["items"]) == 1
     assert filtered["items"][0]["earlyEntryScore"] == 75.0
+
+
+
+@pytest.mark.asyncio
+async def test_wallet_consistency_is_withheld_until_full_trade_backfill(test_app):
+    from app.services.kol_wallet_scores import build_kol_wallet_scores
+
+    now = datetime.now(UTC)
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address="incomplete_backfill_wallet",
+            first_seen_date=now - timedelta(days=2),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="incomplete_backfill_kol", confidence=95)
+        session.add_all([wallet, profile])
+        await session.flush()
+        session.add(
+            KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet.wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(days=2),
+                last_seen_at=now,
+            )
+        )
+        session.add_all(
+            [
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet.wallet_address,
+                    tx_signature="incomplete-history-buy",
+                    event_index=1,
+                    side="buy",
+                    mint_address="IncompleteHistoryMint111111111111111111111111",
+                    amount=1,
+                    price_usd=1,
+                    value_usd=1,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=10),
+                ),
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet.wallet_address,
+                    tx_signature="incomplete-history-sell",
+                    event_index=1,
+                    side="sell",
+                    mint_address="IncompleteHistoryMint111111111111111111111111",
+                    amount=1,
+                    price_usd=2,
+                    value_usd=2,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5),
+                ),
+            ]
+        )
+        await session.commit()
+        result = await build_kol_wallet_scores(session)
+
+    item = result["items"][0]
+    assert item["historyComplete"] is False
+    assert item["consistencyScore"] is None
+    assert item["consistencySampleTrades"] == 0
+    assert result["coverage"]["walletsWithCompleteBackfill"] == 0
