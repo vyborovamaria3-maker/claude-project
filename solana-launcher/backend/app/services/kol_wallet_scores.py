@@ -1,0 +1,204 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import UTC, datetime, timedelta
+from math import isfinite
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.analytics import Wallet
+from app.models.kol_intelligence import KOLProfile, KOLTradeEvent, KOLWalletAttribution
+from app.services.kol_intelligence import _attribution_rank, _as_utc, canonical_kol_event_rows
+from app.services.kol_metrics import _fifo_realized, _positive, utcnow
+
+
+async def build_kol_wallet_scores(
+    session: AsyncSession,
+    *,
+    lookback_days: int = 90,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Calculate explainable early-entry and consistency scores from observed swap events.
+
+    Early entry is relative only to the eligible KOL-wallet cohort observed for each mint.
+    It is not a claim that the wallet bought before the wider market. Consistency is based
+    on fully matched, fully priced FIFO sell events in the trailing 30 days.
+    """
+    lookback_days = max(7, min(int(lookback_days), 365))
+    limit = max(1, min(int(limit), 500))
+    now = utcnow()
+    cutoff = now - timedelta(days=lookback_days)
+    raw_rows = list(
+        (
+            await session.execute(
+                select(KOLTradeEvent, Wallet, KOLWalletAttribution, KOLProfile)
+                .join(Wallet, Wallet.id == KOLTradeEvent.analytics_wallet_id)
+                .join(
+                    KOLWalletAttribution,
+                    KOLWalletAttribution.analytics_wallet_id == Wallet.id,
+                )
+                .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
+                .where(
+                    KOLWalletAttribution.chain == "solana",
+                    KOLWalletAttribution.confidence >= 50,
+                    KOLTradeEvent.occurred_at >= cutoff,
+                )
+                .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
+            )
+        ).tuples().all()
+    )
+    eligible_rows = [
+        row
+        for row in raw_rows
+        if (
+            (event_at := _as_utc(row[0].occurred_at)) is not None
+            and (first_seen := _as_utc(row[2].first_seen_at)) is not None
+            and event_at >= first_seen
+        )
+    ]
+    canonical_rows = canonical_kol_event_rows(eligible_rows)
+
+    events_by_attribution: dict[int, list[KOLTradeEvent]] = defaultdict(list)
+    attribution_info: dict[int, dict[str, Any]] = {}
+    first_by_mint_wallet: dict[str, dict[int, datetime]] = defaultdict(dict)
+    for event, wallet, attribution, profile in canonical_rows:
+        attribution_id = int(attribution.id)
+        occurred_at = _as_utc(event.occurred_at)
+        if occurred_at is None:
+            continue
+        events_by_attribution[attribution_id].append(event)
+        attribution_info[attribution_id] = {
+            "handle": profile.twitter_handle,
+            "wallet": wallet.wallet_address,
+            "confidence": float(attribution.confidence or 0.0),
+            "verified": bool(attribution.verified),
+        }
+        existing = first_by_mint_wallet[event.mint_address].get(attribution_id)
+        if existing is None or occurred_at < existing:
+            first_by_mint_wallet[event.mint_address][attribution_id] = occurred_at
+
+    entry_scores: dict[int, list[float]] = defaultdict(list)
+    lead_minutes: dict[int, list[float]] = defaultdict(list)
+    eligible_mints = 0
+    for _mint, firsts in first_by_mint_wallet.items():
+        # A minimum cohort avoids awarding a score from a two-wallet comparison.
+        if len(firsts) < 3:
+            continue
+        eligible_mints += 1
+        ordered = sorted(firsts.items(), key=lambda item: (item[1], item[0]))
+        cohort_times = [timestamp for _wallet_id, timestamp in ordered]
+        median_timestamp = cohort_times[len(cohort_times) // 2]
+        last_timestamp = cohort_times[-1]
+        denominator = max(1, len(ordered) - 1)
+        for rank, (attribution_id, timestamp) in enumerate(ordered):
+            entry_scores[attribution_id].append(100.0 * (1.0 - rank / denominator))
+            lead_minutes[attribution_id].append(
+                (median_timestamp - timestamp).total_seconds() / 60.0
+            )
+
+    scores: list[dict[str, Any]] = []
+    consistency_coverage = 0
+    for attribution_id, info in attribution_info.items():
+        events = sorted(
+            events_by_attribution[attribution_id],
+            key=lambda event: (_as_utc(event.occurred_at) or now, event.id),
+        )
+        realized = _fifo_realized(events)
+        daily: dict[str, float] = defaultdict(float)
+        closed = wins = losses = 0
+        recent_cutoff = now - timedelta(days=30)
+        for event in events:
+            occurred_at = _as_utc(event.occurred_at)
+            if occurred_at is None or occurred_at < recent_cutoff or event.side != "sell":
+                continue
+            profit = realized.get(event.id)
+            if profit is None or not isfinite(profit):
+                continue
+            closed += 1
+            wins += int(profit > 0)
+            losses += int(profit < 0)
+            daily[occurred_at.date().isoformat()] += profit
+
+        profitable_days = sum(value > 0 for value in daily.values())
+        observed_days = len(daily)
+        if closed:
+            consistency_coverage += 1
+            win_rate = wins / closed * 100
+            profitable_day_rate = (
+                profitable_days / observed_days * 100 if observed_days else 0.0
+            )
+            raw_consistency = 0.6 * win_rate + 0.4 * profitable_day_rate
+            reliability = min(1.0, closed / 10.0)
+            consistency_score = raw_consistency * reliability
+        else:
+            win_rate = None
+            profitable_day_rate = None
+            consistency_score = None
+
+        entries = entry_scores.get(attribution_id, [])
+        leads = lead_minutes.get(attribution_id, [])
+        scores.append(
+            {
+                **info,
+                "earlyEntryScore": round(sum(entries) / len(entries), 2) if entries else None,
+                "earlyEntrySampleMints": len(entries),
+                "medianLeadMinutesVsCohort": (
+                    round(sorted(leads)[len(leads) // 2], 2) if leads else None
+                ),
+                "consistencyScore": (
+                    round(consistency_score, 2) if consistency_score is not None else None
+                ),
+                "consistencySampleTrades": closed,
+                "winRatePct": round(win_rate, 2) if win_rate is not None else None,
+                "profitableDaysPct": (
+                    round(profitable_day_rate, 2)
+                    if profitable_day_rate is not None
+                    else None
+                ),
+                "profitableDays": profitable_days,
+                "observedTradingDays": observed_days,
+                "sampleConfidence": (
+                    "high" if closed >= 20 else "medium" if closed >= 5 else "low"
+                ),
+            }
+        )
+
+    scores.sort(
+        key=lambda item: (
+            item["earlyEntryScore"] if item["earlyEntryScore"] is not None else -1,
+            item["consistencyScore"] if item["consistencyScore"] is not None else -1,
+            item["wallet"],
+        ),
+        reverse=True,
+    )
+    return {
+        "status": "ok" if canonical_rows else "no_local_trade_history",
+        "generatedAt": now.isoformat(),
+        "methodology": {
+            "earlyEntry": (
+                "rank of each wallet's first observed trade per mint against eligible "
+                "attributed KOL wallets in the same local event cohort; minimum 3 wallets "
+                "per mint; not a comparison against the full market"
+            ),
+            "consistency": (
+                "60% fully matched FIFO sell win rate plus 40% profitable-day rate, "
+                "multiplied by min(closed sell events / 10, 1); trailing 30 days"
+            ),
+            "lookaheadGuard": (
+                "events before first_seen_at are excluded; cohort coverage and current "
+                "attribution confidence can still bias historical samples"
+            ),
+            "ownershipClaim": False,
+        },
+        "coverage": {
+            "joinedRows": len(raw_rows),
+            "eligibleUniqueEvents": len(canonical_rows),
+            "wallets": len(scores),
+            "mintsWithThreeOrMoreWallets": eligible_mints,
+            "walletsWithClosedSellSamples": consistency_coverage,
+            "lookbackDays": lookback_days,
+        },
+        "items": scores[:limit],
+    }
