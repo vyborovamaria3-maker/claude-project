@@ -201,6 +201,71 @@ function crossLaunchFunding(x) {
     Неполное покрытие не позволяет трактовать отсутствие совпадений как доказанное отсутствие связи.</small>`;
 }
 
+function crossDeveloperFunding(x) {
+  if(!x)return "";
+  const status={
+    history_unavailable:"История запусков других разработчиков недоступна.",
+    no_other_developer_launches:"В доступном окне не найдено подходящих запусков других разработчиков.",
+    current_funding_unavailable:"Текущая выборка переводов недоступна; связи с текущим разработчиком проверить нельзя.",
+    partial_connections_observed:"Общие источники с текущим разработчиком обнаружены, но покрытие неполное.",
+    connections_observed:"Общие источники обнаружены у текущего и других разработчиков.",
+    partial_shared_sources_observed:"Общие источники найдены между другими разработчиками, но покрытие неполное.",
+    shared_sources_between_other_developers:"Общие источники обнаружены между другими разработчиками; связи с текущим не установлены.",
+    partial_coverage:"Покрытие неполное. Отсутствие общих источников не подтверждено.",
+    no_shared_funding_sources:"В доступных полностью покрытых выборках общие источники не выявлены.",
+  }[x.status]??"Статус покрытия неизвестен.";
+  const typeName={
+    early_buyer_funding:"финансирование ранних покупателей",
+    two_hop_relay:"цепочка из двух переводов",
+    multi_hop_route:"многошаговый маршрут",
+    creator_prelaunch_funding:"финансирование создателя до запуска",
+  };
+  const renderRoot=r=>`<details><summary>${short(r.root)} · ${fmt(r.creatorCount)} разработчиков
+    <small>Запусков · ${fmt(r.launchCount)} · текущий разработчик · ${r.currentDeveloperIncluded?"да":"нет"}
+    · типы наблюдений · ${r.evidenceTypes.map(t=>typeName[t]??t).join(", ")}</small></summary>
+    <div class="body"><small>Общий адрес-источник</small>${id(r.root)}
+    ${r.creators.map(c=>`<section><small>${c.currentDeveloper?"Текущий разработчик":"Другой разработчик"} · запусков · ${fmt(c.launchCount)}</small>
+      ${id(c.creator)}
+      <p>${c.evidenceTypes.map(t=>typeName[t]??t).join(" · ")}</p>
+      ${c.launches.map(l=>`<div><small>${l.current?"Текущий запуск":"Другой запуск"} · ${utc(l.created)}</small>${id(l.mint)}
+        <p>Прямые переводы покупателям · ${fmt(l.directTransferCount)} · получателей · ${fmt(l.directRecipientCount)}
+        · объём прямых переводов · ${fmt(l.directObservedSol)} SOL
+        <br>Двухшаговых цепочек · ${fmt(l.relayPathCount)}
+        · многошаговых маршрутов · ${fmt(l.multiHopPathCount)}
+        <br>Переводов создателю до запуска · ${fmt(l.creatorFundingTransferCount)}
+        · объём · ${fmt(l.creatorObservedSol)} SOL</p>
+        ${l.directRecipients.map(id).join("")}
+        ${l.examples.map(e=>`<p><small>${typeName[e.type]??e.type} · ${fmt(e.hopCount)} переводов</small>
+          ${e.wallets.map(id).join(" → ")}</p>`).join("")}
+      </div>`).join("")}
+    </section>`).join("")}</div></details>`;
+  const current=x.currentDeveloperSharedSources.map(renderRoot).join("");
+  const all=x.sharedSources.filter(r=>!r.currentDeveloperIncluded).map(renderRoot).join("");
+  const pairs=x.currentDeveloperCreatorPairs.map(p=>`<details><summary>${short(p.creatorA)} ↔ ${short(p.creatorB)}
+    <small>Общих источников · ${fmt(p.sharedRootCount)} · прямых · ${fmt(p.sharedDirectSourceCount)}
+    · двухшаговых · ${fmt(p.sharedRelayRootCount)} · многошаговых · ${fmt(p.sharedMultiHopRootCount)}</small></summary>
+    <div class="body">${id(p.creatorA)}${id(p.creatorB)}
+      <small>Общие адреса-источники</small>${p.roots.map(id).join("")}</div></details>`).join("");
+  return `<h2>Финансирование между разными разработчиками</h2>
+    <div class="grid">${metric("Других разработчиков с данными",fmt(x.otherDeveloperCount))}
+      ${metric("Общих источников",fmt(x.sharedFundingSourceCount))}
+      ${metric("Связанных с текущим разработчиком",fmt(x.currentDeveloperSharedFundingSourceCount))}
+      ${metric("Связанных разработчиков",fmt(x.currentDeveloperConnectedCreatorCount))}
+      ${metric("Общих многошаговых корней",fmt(x.sharedMultiHopRootCount))}
+      ${metric("Покрытие истории переводов",pct(x.fundingEvidenceCoveragePct))}</div>
+    <small>${status} Рассмотрено других запусков · ${fmt(x.launchesExamined)};
+    пригодная история переводов · ${fmt(x.launchesWithFundingEvidence)};
+    без пригодной истории · ${fmt(x.launchesFundingUnavailable)};
+    усечение списка запусков · ${x.launchesTruncated?"да":"нет"};
+    усечённых графов · ${fmt(x.truncatedLaunchCount)};
+    покрытие текущих проекций отслеживаемых кошельков · ${pct(x.walletProjectionCoveragePct)}.</small>
+    ${current?"<h3>Общие источники с текущим разработчиком</h3>"+current:
+      "<p>Общие источники с текущим разработчиком в доступных данных не выявлены.</p>"}
+    ${pairs?"<h3>Связанные пары разработчиков</h3>"+pairs:""}
+    ${all?"<h3>Совпадения между другими разработчиками</h3>"+all:""}
+    <small>Совпадение источника означает только повторение адреса в наблюдаемых переводах. Это может быть биржа, платёжный сервис, общий hot wallet или другой инфраструктурный адрес. Оно не доказывает общего владельца, координацию, инсайдерство, манипуляцию или причинную связь. Объёмы разных маршрутов не суммируются в прослеженный капитал.</small>`;
+}
+
 function patterns(p) {
   if (!p) return "";
   const {snipers:s,bundles:b,roundTrips:r,selling:x,history:h}=p;
@@ -279,6 +344,7 @@ ${concentration(r.concentration)}
 ${repeatHistory(r.repeatHistory,r.sources)}
 ${fundingGraph(r.fundingGraph)}
 ${crossLaunchFunding(r.crossLaunchFunding)}
+${crossDeveloperFunding(r.crossDeveloperFunding)}
 ${patterns(r.patterns)}
 <h2>Ранние покупатели</h2>
 <small>Актуальные данные по кошелькам · ${fmt(coverage.buyerProjectionsCurrent)} из ${fmt(o.buyerProfiles)}.
