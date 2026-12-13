@@ -122,7 +122,10 @@ try {
   const before = fs.readFileSync(filename);
   const cli = JSON.parse(execFileSync(process.execPath, [script, "--db", filename, "--kind", "token"], { encoding: "utf8" }));
   assert.equal(cli.targets.length, 1);
-  assert.deepEqual(fs.readFileSync(filename), before, "CLI must not alter existing DB");
+  const cliGraph = JSON.parse(execFileSync(process.execPath, [script, "--db", filename, "--wallet-graph", "--graph-wallet-limit", "10"], { encoding: "utf8" }));
+  assert.ok(cliGraph.walletFlowGraph);
+  assert.equal(cliGraph.walletFlowGraph.coverage.chainComplete, false);
+  assert.deepEqual(fs.readFileSync(filename), before, "CLI and graph mode must not alter existing DB");
   const missing = path.join(tmp, "missing.db");
   assert.notEqual(spawnSync(process.execPath, [script, "--db", missing]).status, 0);
   assert(!fs.existsSync(missing), "missing DB must not be created");
