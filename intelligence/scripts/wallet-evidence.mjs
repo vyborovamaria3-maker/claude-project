@@ -220,10 +220,10 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
   // years of unrelated turnover after the end of the follow-up window.
   const created = resolveCreator(claims,now).created;
   const cutoff = created === null ? now : Math.min(now,created+walletPolicy.followSeconds-1);
-  let trades = readTradeWindow(db,read,forensicReady,mint,1,cutoff);
+  let trades = read ? read(mint,1,cutoff) : [];
   let tradeSource = trades.length ? "token_trade_tables" : "none";
   if (!trades.length && forensicReady) {
-    trades = forensicTrades(db,mint,cutoff);
+    trades = forensicTrades(db,mint,1,cutoff);
     if (trades.length) tradeSource = "current_forensic_activities";
   }
   const cohort = collectCohort(claims,trades,now);
