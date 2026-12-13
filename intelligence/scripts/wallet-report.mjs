@@ -23,7 +23,7 @@ export function parseWalletArgs(args) {
   if (values.limit!==undefined && !/^(?:[1-9]\d?|100)$/.test(values.limit)) throw new RangeError("invalid_limit");
   if (values["chain-full"]==="") throw new TypeError("invalid_launch_file");
   if (values["wallet-label-limit"]!==undefined &&
-      !/^(?:[1-9]\\d?|100)$/.test(values["wallet-label-limit"])) throw new RangeError("invalid_wallet_label_limit");
+      !/^(?:[1-9]\d?|100)$/.test(values["wallet-label-limit"])) throw new RangeError("invalid_wallet_label_limit");
   if (values["wallet-label-limit"]!==undefined && !values["resolve-wallet-labels"])
     throw new TypeError("wallet_label_limit_requires_resolution");
   return {chainFullPath:values["chain-full"],mint:parsed.mint,limit:Number(values.limit??20),
