@@ -847,6 +847,14 @@ export interface WashTradingV2 {
   tradeSizeEntropy: number | null;
   suspiciousPairs: number | null;
   matchedPairEvents: number | null;
+  suspiciousPairMatchedEvents: number | null;
+  observedTokenGrossVolume: number | null;
+  flaggedWalletTokenGrossVolume: number | null;
+  flaggedWalletTokenNetVolume: number | null;
+  flaggedWalletGrossVolumeSharePct: number | null;
+  flaggedWalletNetExposurePct: number | null;
+  lowNetExposureWalletCount: number | null;
+  lowNetExposureFlaggedVolumeSharePct: number | null;
 }
 
 function notionalSimilarity(a: RawTrade, b: RawTrade): number | null {
@@ -880,6 +888,14 @@ export function computeWashTradingV2(
       tradeSizeEntropy: null,
       suspiciousPairs: null,
       matchedPairEvents: null,
+      suspiciousPairMatchedEvents: null,
+      observedTokenGrossVolume: null,
+      flaggedWalletTokenGrossVolume: null,
+      flaggedWalletTokenNetVolume: null,
+      flaggedWalletGrossVolumeSharePct: null,
+      flaggedWalletNetExposurePct: null,
+      lowNetExposureWalletCount: null,
+      lowNetExposureFlaggedVolumeSharePct: null,
     };
   }
 
@@ -901,13 +917,15 @@ export function computeWashTradingV2(
   let matchedPairEvents = 0;
 
   for (const trade of scopedTrades) {
-    if (!observedSuspiciousWallets.has(trade.trader) || !finite(trade.slot) || !finite(trade.amountTokens) || !(trade.amountTokens > 0)) continue;
+    if (!observedSuspiciousWallets.has(trade.trader) || !finite(trade.amountTokens) || !(trade.amountTokens > 0)) continue;
     if (trade.type !== "buy" && trade.type !== "sell") continue;
+    // Inventory turnover uses every observed buy/sell amount. Slot data is only
+    // required for temporal pair matching, never for gross/net exposure.
     const gross = grossToken.get(trade.trader) ?? 0;
     const net = netToken.get(trade.trader) ?? 0;
     grossToken.set(trade.trader, gross + trade.amountTokens);
     netToken.set(trade.trader, net + (trade.type === "buy" ? trade.amountTokens : -trade.amountTokens));
-    if (trade.type !== "buy") continue;
+    if (trade.type !== "buy" || !finite(trade.slot)) continue;
     const list = buysBySlot.get(trade.slot) ?? [];
     list.push(trade);
     buysBySlot.set(trade.slot, list);
@@ -939,6 +957,7 @@ export function computeWashTradingV2(
     unorderedPairs.add([a, b].sort().join("|"));
   }
   let suspiciousPairs = 0;
+  let suspiciousPairMatchedEvents = 0;
   for (const pair of unorderedPairs) {
     const [a, b] = pair.split("|");
     const ab = directed.get(`${a}|${b}`) ?? 0;
@@ -947,8 +966,28 @@ export function computeWashTradingV2(
     const bExposure = normalizedExposure(b);
     if (ab >= WASH_PAIR_THRESHOLD && ba >= WASH_PAIR_THRESHOLD && aExposure != null && bExposure != null && aExposure <= 0.2 && bExposure <= 0.2) {
       suspiciousPairs += 1;
+      suspiciousPairMatchedEvents += ab + ba;
     }
   }
+
+  const observedTokenGrossVolume = scopedTrades.reduce((sum, trade) =>
+    sum + (trade.type === "buy" || trade.type === "sell") && finite(trade.amountTokens) && trade.amountTokens > 0
+      ? trade.amountTokens : 0, 0);
+  const flaggedWalletTokenGrossVolume = [...observedSuspiciousWallets]
+    .reduce((sum, wallet) => sum + (grossToken.get(wallet) ?? 0), 0);
+  const flaggedWalletTokenNetVolume = [...observedSuspiciousWallets]
+    .reduce((sum, wallet) => sum + Math.abs(netToken.get(wallet) ?? 0), 0);
+  const lowNetExposureWallets = [...observedSuspiciousWallets]
+    .filter(wallet => normalizedExposure(wallet) != null && normalizedExposure(wallet)! <= 0.2);
+  const lowNetExposureTokenGrossVolume = lowNetExposureWallets
+    .reduce((sum, wallet) => sum + (grossToken.get(wallet) ?? 0), 0);
+  const safeVolume = (value: number) => finite(value) ? value : null;
+  const flaggedWalletGrossVolumeSharePct = observedTokenGrossVolume > 0
+    ? safeVolume(clamp(flaggedWalletTokenGrossVolume / observedTokenGrossVolume * 100, 0, 100)) : null;
+  const flaggedWalletNetExposurePct = flaggedWalletTokenGrossVolume > 0
+    ? safeVolume(clamp(flaggedWalletTokenNetVolume / flaggedWalletTokenGrossVolume * 100, 0, 100)) : null;
+  const lowNetExposureFlaggedVolumeSharePct = observedTokenGrossVolume > 0
+    ? safeVolume(clamp(lowNetExposureTokenGrossVolume / observedTokenGrossVolume * 100, 0, 100)) : null;
 
   const comparableAll = comparableWindowNotionals(scopedTrades.filter((trade) => trade.type === "buy" || trade.type === "sell"));
   const sizes = comparableAll ? comparableAll.rows.map((row) => row.amount).filter((value) => value > 0) : [];
@@ -1012,6 +1051,14 @@ export function computeWashTradingV2(
     tradeSizeEntropy: entropy(bins),
     suspiciousPairs,
     matchedPairEvents,
+    suspiciousPairMatchedEvents,
+    observedTokenGrossVolume: safeVolume(observedTokenGrossVolume),
+    flaggedWalletTokenGrossVolume: safeVolume(flaggedWalletTokenGrossVolume),
+    flaggedWalletTokenNetVolume: safeVolume(flaggedWalletTokenNetVolume),
+    flaggedWalletGrossVolumeSharePct,
+    flaggedWalletNetExposurePct,
+    lowNetExposureWalletCount: lowNetExposureWallets.length,
+    lowNetExposureFlaggedVolumeSharePct,
   };
 }
 
