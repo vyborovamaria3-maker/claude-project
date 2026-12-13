@@ -76,7 +76,8 @@ function repeatHistory(h,sources={}) {
       ${metric("Покупали на 2+ прошлых запусках",fmt(h.multiLaunchBuyerCount))}
       ${metric("Их доля покупок сейчас",pct(h.multiLaunchBuyerCurrentBuySharePct))}
       ${metric("Проверено прошлых запусков",fmt(h.priorLaunchesExamined))}
-      ${metric("Исключено из-за лимита",fmt(h.priorLaunchesOverLimit))}</div>
+      ${metric("Исключено из-за лимита",fmt(h.priorLaunchesOverLimit))}
+      ${metric("Неполных ранних окон",fmt(h.priorLaunchesIncompleteEarlyWindow))}</div>
     <small>${status} ${fmt(h.priorLaunchesWithObservedBuyers)} прошлых запусков содержат видимых ранних покупателей.
     Повторяемость не доказывает общий контроль кошельков или координацию.</small>
     ${cohorts||emptyCohorts}
