@@ -95,7 +95,7 @@ function buildWalletFlowGraph(db, input = {}) {
   const conflictingSignatures = new Set();
   const coverageReasons = new Set();
   const coverage = {
-    source: "stored_helius_wallet_address_history",
+    source: "stored_provider_wallet_address_history",
     chainComplete: false,
     totalWalletTargets,
     scannedWalletTargets: targets.length,
