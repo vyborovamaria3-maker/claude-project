@@ -142,7 +142,12 @@ async def build_kol_token_intelligence(
                     sell_value += value
                     valued_sells += 1
 
-        net_flow = buy_value - sell_value if valued_buys or valued_sells else None
+        totals_finite = isfinite(buy_value) and isfinite(sell_value)
+        net_flow = (
+            buy_value - sell_value
+            if (valued_buys or valued_sells) and totals_finite
+            else None
+        )
         if net_flow is not None and not isfinite(net_flow):
             net_flow = None
         ratio = (len(buyers) / max(1, len(sellers))) if buyers else 0.0
@@ -151,13 +156,18 @@ async def build_kol_token_intelligence(
             "sellers": len(sellers),
             "buyer_seller_ratio": round(ratio, 3),
             "high_confidence_buyers": len(high_confidence_buyers),
-            "gross_buy_value_usd": round(buy_value, 2) if valued_buys else None,
-            "gross_sell_value_usd": round(sell_value, 2) if valued_sells else None,
+            "gross_buy_value_usd": (
+                round(buy_value, 2) if valued_buys and isfinite(buy_value) else None
+            ),
+            "gross_sell_value_usd": (
+                round(sell_value, 2) if valued_sells and isfinite(sell_value) else None
+            ),
             "net_flow_usd": round(net_flow, 2) if net_flow is not None else None,
             "handles": sorted(handles_by_identity[key] for key in (buyers | sellers))[:50],
             "valuation_coverage": {
                 "buy_events": valued_buys,
                 "sell_events": valued_sells,
+                "totals_finite": totals_finite,
             },
         }
 
