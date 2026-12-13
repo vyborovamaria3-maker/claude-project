@@ -80,7 +80,7 @@ These are evaluation triggers, not automatic guarantees that PostgreSQL will sol
 `scripts/blockchain-wallet-flow-graph.cjs` derives a bounded directed graph from parsed `nativeTransfers` in the already retained `chain_seed_events` wallet histories. It is exposed as an optional field in the existing read-only report:
 
 ```text
-node scripts/blockchain-seed-analytics.cjs --db data/trade.db --wallet-graph
+npm run blockchain:analytics -- --wallet-graph
 node scripts/blockchain-seed-analytics.cjs --db data/trade.db --wallet-graph --since <unix-seconds> --until <unix-seconds>
 ```
 
