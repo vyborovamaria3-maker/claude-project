@@ -333,7 +333,7 @@ async def test_token_intelligence_uses_point_in_time_unique_identities_and_requi
     test_app,
 ):
     now = datetime.now(UTC)
-    handles = ["Alpha", "@alpha", "Beta", "Gamma"]
+    handles = ["Alpha", "@alpha", "Beta", "Gamma", "Delta"]
     mint = "PointInTimeMint111111111111111111111111111111"
 
     async with test_app.state.sessionmaker() as session:
@@ -378,7 +378,7 @@ async def test_token_intelligence_uses_point_in_time_unique_identities_and_requi
                     source="test",
                     occurred_at=(
                         now - timedelta(hours=2)
-                        if index == 3
+                        if index == 4
                         else now - timedelta(minutes=30)
                     ),
                 )
