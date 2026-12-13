@@ -92,6 +92,7 @@ test("Helius batch identity enriches exchange and unknown rows with provenance a
   assert.equal(exchange.infrastructureLike,true);
   assert.equal(exchange.labels[0].source,"helius_wallet_api");
   assert.equal(exchange.labels[0].evidenceClass,"provider_identity");
+  assert.doesNotMatch(exchange.labels[0].name,/\\u001b|[\\u0000-\\u001f]/);
   assert.equal(walletLabelFor(result,b).status,"unlabeled");
   assert.equal(walletLabelFor(result,b).infrastructureLike,false);
 });
