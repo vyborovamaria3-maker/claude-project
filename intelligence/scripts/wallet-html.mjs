@@ -128,7 +128,7 @@ function fundingGraph(g) {
     ${cycles?'<h3>Найденные циклы</h3>'+cycles:""}
     ${edges?'<h3>Внутренние направленные связи</h3>'+edges:""}
     ${multiHops?'<h3>Многошаговые маршруты (4–6 переводов)</h3>'+multiHops:""}
-    ${g.multiHopPaths.length>100?"<small>Показаны первые 100 маршрутов из "+fmt(g.multiHopPaths.length)+".</small>":""}
+    ${g.multiHopPathCount>g.multiHopPaths.length?"<small>Показаны первые "+fmt(g.multiHopPaths.length)+" маршрутов из "+fmt(g.multiHopPathCount)+".</small>":""}
     ${g.multiHopPathsTruncated?"<small>Поиск многошаговых маршрутов достиг лимита расширений или результатов; покрытие неполное.</small>":""}
   `;
 }
