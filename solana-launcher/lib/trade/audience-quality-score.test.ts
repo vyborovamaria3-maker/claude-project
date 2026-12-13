@@ -26,8 +26,8 @@ describe("computeAQS", () => {
 
     expect(result.aqs).toBeGreaterThan(75);
     expect(result.confidence).toBe("High");
-    expect(result.organicRange.low).toBeGreaterThan(0);
-    expect(result.organicRange.high).toBeLessThanOrEqual(input.followers);
+    expect(result.organicRange!.low).toBeGreaterThan(0);
+    expect(result.organicRange!.high).toBeLessThanOrEqual(input.followers);
     expect(result.flags).not.toContain("views far below follower count");
   });
 
