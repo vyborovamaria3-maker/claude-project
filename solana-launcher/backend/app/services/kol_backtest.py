@@ -434,6 +434,14 @@ async def backtest_kol_signals(
                 else "current KOL attribution snapshot is applied to historical events; "
                 "this can introduce selection/look-ahead bias"
             ),
+            "attributionConfidenceCaveat": (
+                "strict mode prevents identity labels first observed after an event from "
+                "qualifying that event, but confidence and verification are read from the "
+                "latest stored attribution snapshot; historical confidence look-ahead remains"
+                if strict_attribution_time
+                else "identity, confidence and verification use the current attribution snapshot"
+            )
+            ),
         },
         "signals": returned_signals,
     }
