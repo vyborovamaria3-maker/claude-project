@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2, ShieldCheck } from "lucide-react";
+import { siteDesign } from "@/lib/siteDesign";
 
 type AudienceQualityResponse = {
   status?: string;
@@ -69,6 +70,7 @@ export default function KOLAudienceQualityPanel({ handle }: { handle: string }) 
   const followers = data?.profile?.followers;
 
   return (
+    <div className={siteDesign.page.compactContainerClassName}>
     <section className="surface-panel rounded-2xl border border-bg-border p-4" data-tag="trade.kols_audience_quality">
       <div className="flex items-start gap-2">
         <ShieldCheck className="mt-0.5 h-4 w-4 text-[color:var(--theme-secondary)]" />
@@ -143,5 +145,6 @@ export default function KOLAudienceQualityPanel({ handle }: { handle: string }) 
         </>
       ) : null}
     </section>
+    </div>
   );
 }
