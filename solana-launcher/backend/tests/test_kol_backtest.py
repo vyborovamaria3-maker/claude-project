@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from app.models.analytics import Token, TokenMetric, Wallet
 from app.models.kol_intelligence import KOLProfile, KOLTradeEvent, KOLWalletAttribution
-from app.services.kol_backtest import backtest_kol_signals
+from app.services.kol_backtest import _summary, backtest_kol_signals
 from sqlalchemy import delete, select
 from tests.conftest import TEST_KOL_INTERNAL_KEY
 
@@ -297,3 +297,23 @@ async def test_strict_attribution_time_excludes_pre_attribution_events(test_app)
     assert relaxed["coverage"]["signals"] == 1
     assert strict["coverage"]["signals"] == 0
     assert "strict" in strict["methodology"]["attributionBias"]
+
+
+
+def test_backtest_summary_exposes_risk_adjusted_signal_statistics():
+    summary = _summary([10.0, 5.0, -5.0, -10.0])
+    assert summary["samples"] == 4
+    assert summary["winRate"] == 50.0
+    assert summary["risk"]["averageWinPct"] == 7.5
+    assert summary["risk"]["averageLossPct"] == -7.5
+    assert summary["risk"]["profitFactor"] == 1.0
+    assert summary["risk"]["volatilityStdDevPct"] > 0
+    assert summary["risk"]["downsideDeviationPct"] > 0
+    assert summary["risk"]["interpretation"] == "descriptive_per_signal_not_portfolio_performance"
+
+
+def test_backtest_summary_ignores_non_finite_returns():
+    summary = _summary([10.0, float("inf"), float("nan"), -5.0])
+    assert summary["samples"] == 2
+    assert summary["winRate"] == 50.0
+    assert summary["avgDirectionalReturnPct"] == 2.5
