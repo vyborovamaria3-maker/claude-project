@@ -94,6 +94,7 @@ test("Telegram audience proxy distinguishes known zero from missing and reports 
   assert.equal(zero.coverage,1);
   assert.equal(zero.observationAgeMinutes,60);
   assert.equal(zero.interpretation,"forward_rate_score_with_reply_and_reach_diagnostics_not_member_verification");
+  assert.equal(zero.confidenceInterpretation,"sample_quality_not_calibrated_probability");
   assert.equal("organicFollowersEstimate" in zero,false);
   assert.equal(telegramAudience(posts.map(p=>({...p,forwards:null})),now).score,null);
   assert.equal(telegramAudience(posts,now).score,50);
@@ -121,6 +122,7 @@ test("X uses the AQS quality proxy with sample coverage, robust dispersion and o
   assert.equal(r.observationAgeMinutes,60);
   assert.ok(r.accountAgeDays>2000);
   assert.equal(r.interpretation,"engagement_quality_proxy_not_verified_followers");
+  assert.equal(r.confidenceInterpretation,"sample_quality_not_calibrated_probability");
   assert.equal("organicFollowersEstimate" in r,false);
   assert.equal(xAudience(sample.map(p=>({...p,profile:null})),now).score,null);
   assert.equal(xAudience(sample.map(p=>({...p,likes:null})),now).score,null);
