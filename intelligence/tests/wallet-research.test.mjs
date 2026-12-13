@@ -665,9 +665,11 @@ test("multi-hop funding finds four-edge time-ordered routes recurring across dis
     assert.ok(current);
     assert.deepEqual(current.wallets,[sender,buyer,other,currentBuyers[2],currentBuyers[3]]);
     assert.equal(current.edges.length,4);
+    assert.deepEqual(current.edges.map(edge=>edge.firstAt),[start+5,start+25,start+45,start+65]);
     assert.equal(current.sourceAt,start+5);
     assert.equal(current.lastAt,start+65);
-    assert.ok(walletHtml(r).includes("Многошаговые цепочки финансирования"));
+    assert.equal(r.fundingGraph.multiHopPathsTruncated,false);
+    assert.ok(walletHtml(r).includes("Многошаговые маршруты"));
   }finally{db.close();}
 });
 
