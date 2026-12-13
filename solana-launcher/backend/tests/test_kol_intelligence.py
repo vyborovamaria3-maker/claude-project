@@ -9,6 +9,7 @@ from app.models.kol_intelligence import (
     KOLProfile,
     KOLSourceSync,
     KOLTradeEvent,
+    KOLTradeSyncState,
     KOLWalletAttribution,
     KOLWalletEvidence,
     KOLWalletMetric,
@@ -540,6 +541,14 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
                     source_count=1,
                     first_seen_at=now - timedelta(hours=2),
                     last_seen_at=now,
+                )
+            )
+            session.add(
+                KOLTradeSyncState(
+                    analytics_wallet_id=wallet.id,
+                    status="complete",
+                    backfill_complete=True,
+                    events_seen=2,
                 )
             )
             buy_at = now - timedelta(minutes=minutes_ago)
