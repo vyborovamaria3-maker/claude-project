@@ -6,7 +6,7 @@ import {resolveCreator} from "../dist/wallet-research.js";
 const mint="1".repeat(31)+"A", creator="1".repeat(31)+"B", created=1700000000;
 const launch={mint,creator,created};
 const trade=(delta,c,lamports=10)=>({mint,at:created+delta,signature:"1".repeat(63)+c,tokens:10,lamports});
-const data={launches:[launch],trades:[trade(360,"2"),trade(419,"3",30),trade(3600,"4")]};
+const data={launches:[launch],trades:[trade(360,"2"),trade(419,"3",30),trade(3600,"4",40)]};
 const report=(age,score)=>({
   tokenId:"solana:"+mint,creator:{address:creator},generatedAt:new Date((created+age)*1000).toISOString(),
   window:{start:created,anchor:"stored_creation",launchTimeConflict:false,earlyElapsed:true},
