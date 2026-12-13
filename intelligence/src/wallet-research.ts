@@ -28,6 +28,10 @@ type Buyer = { wallet: string; first: number; firstSignature: string; tokens: nu
 type MultiHopEdge = { from:string; to:string; transferCount:number; observedSol:number; firstAt:number; lastAt:number };
 type MultiHopPath = { root:string; wallets:string[]; recipient:string; hopCount:number;
   intermediateWalletCount:number; sourceAt:number; lastAt:number; edges:MultiHopEdge[] };
+type MultiHopLaunch = { mint:string; created:number|null; current:boolean; pathCount:number;
+  maxHopCount:number; intermediaries:Set<string>; recipients:Set<string>;
+  examples:Array<{wallets:string[];hopCount:number;edges:MultiHopEdge[]}> };
+type MultiHopRoot = { root:string; launches:Map<string,MultiHopLaunch> };
 const validTime = (n: number, now: number) => Number.isSafeInteger(n) && n > 0 && n <= now;
 const positive = (n: number) => Number.isFinite(n) && n > 0;
 const byTime = (a: Trade, b: Trade) => a.at - b.at || a.signature.localeCompare(b.signature) || a.leg - b.leg;
@@ -409,9 +413,7 @@ function crossLaunchFunding(
         pathCount:l.pathCount,viaWallets:[...l.via].slice(0,limit),
         recipients:[...l.recipients].slice(0,limit),examples:l.examples}))}))
     .sort((a,b)=>b.launchCount-a.launchCount || b.pathCount-a.pathCount || a.root.localeCompare(b.root));
-  const multiHopByRoot=new Map<string,{root:string;launches:Map<string,{mint:string;created:number|null;
-    current:boolean;pathCount:number;maxHopCount:number;intermediaries:Set<string>;recipients:Set<string>;
-    examples:Array<{wallets:string[];hopCount:number;edges:MultiHopEdge[]}>>}>();
+  const multiHopByRoot=new Map<string,MultiHopRoot>();
   for(const snapshot of usable){
     for(const path of snapshot.funding.multiHopPaths){
       const row=multiHopByRoot.get(path.root)??{root:path.root,launches:new Map()};
