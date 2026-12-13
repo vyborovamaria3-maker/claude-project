@@ -6,7 +6,7 @@ export const walletPolicy = {
   version: "wallet-research-v1",
   earlySeconds: 300, followSeconds: 86400, fundingLookbackSeconds: 86400,
   minimumSolTransfer: 0.0001, priorLaunchLimit: 20,
-  commonSenderThreshold: 5,
+  commonSenderThreshold: 5, fundingGraphWalletLimit: 100,
 } as const;
 
 type Claim = { creator: string; created: number | null; origin: string };
@@ -15,7 +15,7 @@ type Transfer = {
   wallet: string; counterparty: string; kind: string; at: number; signature: string;
   quantity: number; mint: string;
 };
-type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string };
+type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string; quantity: number };
 type PriorLaunch = { mint: string; created?: number; buyers: string[]; exit?: HistoricalExit; cohortAvailable?: boolean };
 type Buyer = { wallet: string; first: number; firstSignature: string; tokens: number; fills: number };
 const validTime = (n: number, now: number) => Number.isSafeInteger(n) && n > 0 && n <= now;
@@ -108,8 +108,10 @@ function transferLinks(rows: Transfer[], mint: string, now: number) {
     const asset = sol ? "SOL" : "token";
     const key = [t.signature,asset,from,to].join("/");
     const existing = links.get(key);
-    if (existing && existing.at !== t.at) conflicts.add(key);
-    links.set(key,{from,to,asset,at:t.at,signature:t.signature});
+    if (existing && (existing.at !== t.at ||
+        Math.abs(existing.quantity-t.quantity) >
+          Math.max(existing.quantity,t.quantity)*Number.EPSILON*8)) conflicts.add(key);
+    if (!existing) links.set(key,{from,to,asset,at:t.at,signature:t.signature,quantity:t.quantity});
   }
   for (const key of conflicts) links.delete(key);
   return {
@@ -122,6 +124,7 @@ export function summarizeWallets(
   mint: string, now: number, cohort: ReturnType<typeof collectCohort>,
   transfers: Transfer[], currentWallets: string[], prior: PriorLaunch[], limit: number,
   launch: LaunchAnchor | null = null,
+  transferEvidenceAvailable = true,
 ) {
   const {creator,buyers,sellRows,start} = cohort;
   const {links,discarded,conflicts} = transferLinks(transfers,mint,now);
@@ -196,10 +199,127 @@ export function summarizeWallets(
       const broad=members.size>=walletPolicy.commonSenderThreshold;
       for (const wallet of members) (broad?broadMembers:narrowMembers).add(wallet);
       const earlyBuyTokens=sumMembers(members);
+      const repeatMembers=[...members].filter(wallet=>(repeat.get(wallet)?.size??0)>0);
+      const repeatTokens=sumMembers(repeatMembers);
+      const repeatPriorLaunches=new Set(repeatMembers.flatMap(wallet=>[...(repeat.get(wallet)??[])]));
       return {sender,recipientCount:members.size,broad,earlyBuyTokens,
-        observedBuySharePct:share(earlyBuyTokens),members:[...members].sort().slice(0,limit)};
+        observedBuySharePct:share(earlyBuyTokens),repeatRecipientCount:repeatMembers.length,
+        repeatRecipientBuySharePct:share(repeatTokens),
+        repeatRecipientGroupBuySharePct:earlyBuyTokens>0?100*repeatTokens/earlyBuyTokens:null,
+        repeatPriorLaunchCount:repeatPriorLaunches.size,
+        members:[...members].sort().slice(0,limit)};
     })
     .sort((a,b)=>b.recipientCount-a.recipientCount || a.sender.localeCompare(b.sender));
+  // Build a bounded, directed graph from observed SOL transfers into tracked
+  // early buyers before their first purchase. External funders are shown as
+  // incoming edges; cycle checks use only edges between tracked cohort nodes.
+  const graphCandidates=[...candidates].sort((a,b)=>b.tokens-a.tokens || a.first-b.first ||
+    a.wallet.localeCompare(b.wallet));
+  const graphBuyers=graphCandidates.slice(0,walletPolicy.fundingGraphWalletLimit);
+  const graphNodes=new Set(graphBuyers.map(b=>b.wallet));
+  const graphCutoffs=new Map<string,{at:number;signature:string|null}>();
+  for (const b of graphBuyers) graphCutoffs.set(b.wallet,{at:b.first,signature:b.firstSignature});
+  const graphCreatorIncluded=Boolean(dev && creator.created!==null && !cohort.launchTimeConflict);
+  if (graphCreatorIncluded) {
+    graphNodes.add(dev!);
+    graphCutoffs.set(dev!,{at:creator.created!,signature:null});
+  }
+  const graphLinks=links.filter(link=>{
+    const cutoff=graphCutoffs.get(link.to);
+    return link.asset==="SOL" && cutoff!==undefined && link.at<cutoff.at &&
+      link.at>=cutoff.at-walletPolicy.fundingLookbackSeconds && link.signature!==cutoff.signature;
+  });
+  const internalLinks=graphLinks.filter(link=>graphNodes.has(link.from));
+  const cohortWallets=new Set(candidates.map(b=>b.wallet));
+  const externalFundingLinks=graphLinks.filter(link=>!cohortWallets.has(link.from) &&
+    link.from!==dev && link.to!==dev);
+  const omittedCohortLinks=graphLinks.filter(link=>cohortWallets.has(link.from) &&
+    !graphNodes.has(link.from));
+  type Pair = {from:string;to:string;transferCount:number;observedSol:number;firstAt:number;lastAt:number};
+  const pairs=new Map<string,Pair>();
+  const pairKey=(from:string,to:string)=>from+"\\0"+to;
+  for (const link of internalLinks) {
+    const key=pairKey(link.from,link.to), row=pairs.get(key);
+    if (!row) pairs.set(key,{from:link.from,to:link.to,transferCount:1,
+      observedSol:link.quantity,firstAt:link.at,lastAt:link.at});
+    else {
+      row.transferCount++;
+      row.observedSol+=link.quantity;
+      row.firstAt=Math.min(row.firstAt,link.at);
+      row.lastAt=Math.max(row.lastAt,link.at);
+    }
+  }
+  const outgoing=new Map<string,Set<string>>();
+  for (const row of pairs.values()) {
+    if (!outgoing.has(row.from)) outgoing.set(row.from,new Set());
+    outgoing.get(row.from)!.add(row.to);
+  }
+  const cycles:Array<{length:number;wallets:string[];firstAt:number;lastAt:number;
+    spanSeconds:number;observedSolOnEdges:number;edges:Array<{from:string;to:string;
+      transferCount:number;observedSol:number;firstAt:number}>}>=[];
+  const cycle=(wallets:string[],edges:Pair[])=>{
+    const firstAt=Math.min(...edges.map(e=>e.firstAt));
+    const lastAt=Math.max(...edges.map(e=>e.firstAt));
+    cycles.push({length:edges.length,wallets,firstAt,lastAt,spanSeconds:lastAt-firstAt,
+      observedSolOnEdges:edges.reduce((sum,e)=>sum+e.observedSol,0),
+      edges:edges.map(e=>({from:e.from,to:e.to,transferCount:e.transferCount,
+        observedSol:e.observedSol,firstAt:e.firstAt}))});
+  };
+  const graphNames=[...graphNodes].sort();
+  for (const from of graphNames) {
+    for (const to of outgoing.get(from)??[]) {
+      if (from.localeCompare(to)>=0) continue;
+      const forward=pairs.get(pairKey(from,to))!,reverse=pairs.get(pairKey(to,from));
+      if (!reverse) continue;
+      const ordered=forward.firstAt<reverse.firstAt?[forward,reverse]:[reverse,forward];
+      if (ordered[0]!.firstAt!==ordered[1]!.firstAt &&
+          ordered[1]!.firstAt-ordered[0]!.firstAt<=walletPolicy.fundingLookbackSeconds)
+        cycle([ordered[0]!.from,ordered[0]!.to,ordered[0]!.from],ordered);
+    }
+  }
+  for (const a of graphNames) {
+    for (const b of outgoing.get(a)??[]) {
+      if (b.localeCompare(a)<=0) continue;
+      for (const c of outgoing.get(b)??[]) {
+        if (c===a || c===b || c.localeCompare(a)<=0) continue;
+        if (!(outgoing.get(c)?.has(a))) continue;
+        const edges=[pairs.get(pairKey(a,b))!,pairs.get(pairKey(b,c))!,pairs.get(pairKey(c,a))!];
+        if (edges[0]!.firstAt<edges[1]!.firstAt && edges[1]!.firstAt<edges[2]!.firstAt &&
+            edges[2]!.firstAt-edges[0]!.firstAt<=walletPolicy.fundingLookbackSeconds)
+          cycle([a,b,c,a],edges);
+      }
+    }
+  }
+  cycles.sort((a,b)=>a.spanSeconds-b.spanSeconds ||
+    b.observedSolOnEdges-a.observedSolOnEdges || a.wallets.join("/").localeCompare(b.wallets.join("/")));
+  const graphCurrent=graphBuyers.filter(b=>current.has(b.wallet)).length+
+    (graphCreatorIncluded && current.has(dev!)?1:0);
+  const graphCoveragePct=graphNodes.size?100*graphCurrent/graphNodes.size:null;
+  const fundingGraph={
+    policy:"observed-sol-transfer-graph-v1",
+    available:transferEvidenceAvailable,
+    status:!transferEvidenceAvailable?"unavailable":graphCurrent===0?"no_current_wallet_projections":
+      graphLinks.length?"observed":"no_observed_links",
+    candidateBuyerCount:candidates.length,trackedBuyerCount:graphBuyers.length,
+    trackedWalletCount:graphNodes.size,creatorIncluded:graphCreatorIncluded,
+    trackedWalletsTruncated:graphCandidates.length>graphBuyers.length,
+    currentWalletProjectionCount:graphCurrent,currentWalletProjectionPct:graphCoveragePct,
+    observedInboundTransferCount:graphLinks.length,
+    internalTransferCount:internalLinks.length,
+    internalObservedSol:internalLinks.reduce((sum,e)=>sum+e.quantity,0),
+    externalFundingTransferCount:externalFundingLinks.length,
+    externalFunderCount:new Set(externalFundingLinks.map(e=>e.from)).size,
+    externallyFundedBuyerCount:new Set(externalFundingLinks.map(e=>e.to)).size,
+    externalObservedSol:externalFundingLinks.reduce((sum,e)=>sum+e.quantity,0),
+    omittedCohortSenderTransferCount:omittedCohortLinks.length,
+    directedPairCount:pairs.size,
+    cycle2Count:cycles.filter(c=>c.length===2).length,
+    cycle3Count:cycles.filter(c=>c.length===3).length,
+    cycles:cycles.slice(0,limit),
+    edges:[...pairs.values()].sort((a,b)=>b.observedSol-a.observedSol ||
+      b.transferCount-a.transferCount || a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
+      .slice(0,limit),
+  };
   // Compare the current non-creator early-buyer cohort with each eligible
   // prior launch. This is observed recurrence, not proof of common control.
   const candidateTotal=candidates.reduce((sum,b)=>sum+b.tokens,0);
@@ -267,6 +387,7 @@ export function summarizeWallets(
       prior.flatMap(p=>p.exit ? [p.exit] : []),limit),
     concentration,
     repeatHistory,
+    fundingGraph,
     policy:walletPolicy, tokenId:"solana:"+mint, generatedAt:new Date(now*1000).toISOString(),
     creator:{...creator, priorLaunchesExamined:prior.length,
       earlyBuyTokens:devBuy?.tokens ?? null,
