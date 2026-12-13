@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -122,7 +123,12 @@ async def build_kol_token_intelligence(
             if not identity:
                 continue
             handles_by_identity.setdefault(identity, handle)
-            value = float(event.value_usd) if event.value_usd is not None else None
+            try:
+                value = float(event.value_usd) if event.value_usd is not None else None
+            except (TypeError, ValueError, OverflowError):
+                value = None
+            if value is not None and (not isfinite(value) or value < 0):
+                value = None
             if event.side == "buy":
                 buyers.add(identity)
                 if attribution.confidence >= 90:
@@ -137,6 +143,8 @@ async def build_kol_token_intelligence(
                     valued_sells += 1
 
         net_flow = buy_value - sell_value if valued_buys or valued_sells else None
+        if net_flow is not None and not isfinite(net_flow):
+            net_flow = None
         ratio = (len(buyers) / max(1, len(sellers))) if buyers else 0.0
         windows[label] = {
             "buyers": len(buyers),
