@@ -34,6 +34,48 @@ function buyer(b) {
     </div></details>`;
 }
 
+function patterns(p) {
+  if (!p) return "";
+  const {snipers:s,bundles:b,roundTrips:r,selling:x,history:h}=p;
+  const examples=rows=>rows.map(t=>`<li>${id(t.wallet)}<small>Подпись</small>${id(t.signature)}</li>`).join("");
+  const funders=groups=>groups.map(g=>`<p>Общий отправитель SOL</p>${id(g.sender)}
+    <small>Связанные получатели в группе</small>${g.members.map(id).join("")}`).join("");
+  return `<h2>Синхронные покупки</h2>
+    <div class="grid">${metric("Вход за первые 5 с",fmt(s.fastBuyerCount))}
+    ${metric("Вход в первые 2 слота",fmt(s.observedCount))}
+    ${metric("Групп в одном слоте",fmt(b.sameSlotGroups))}
+    ${metric("С общим отправителем SOL",fmt(b.groupsWithCommonSender))}</div>
+    <small>Слот входа известен · ${fmt(s.earlyWithSlot)} из ${fmt(x.earlyWallets)}.
+    ${s.conflict?"Найдены сделки раньше указанного слота запуска.":!s.anchor?"Нет достаточных данных о слоте запуска.":""}
+    Синхронность и чаевые Jito сами по себе не подтверждают бандл.</small>
+    ${s.examples.length ? `<details><summary>Покупатели в первых двух слотах</summary>
+      <ol>${examples(s.examples)}</ol></details>`:""}
+    ${b.examples.map(g=>`<details><summary>Слот ${fmt(g.slot)} · ${fmt(g.walletCount)} кошельков
+      <small>Транзакций с чаевыми Jito · ${fmt(g.tippedTransactions)}. С данными о чаевых · ${fmt(g.tipSamples)}</small></summary>
+      <div class="body">${funders(g.sharedFunding)}<ol>${examples(g.examples)}</ol></div></details>`).join("")}
+    <h2>Быстрые циклы</h2>
+    <div class="grid">${metric("Кошельков с 3+ циклами",fmt(r.walletCount))}
+      ${metric("Доля оборота в токенах",pct(r.observedTurnoverPct))}</div>
+    <small>Доля учитывает парные покупки и продажи за минуту. Такие циклы встречаются и при обычной торговле.</small>
+    ${r.examples.map(t=>`<details><summary>${short(t.wallet)} · циклов ${fmt(t.cycles)}</summary>
+     <div class="body">${id(t.wallet)}${t.examples.map(pair=>`<p>Покупка и продажа через ${fmt(pair.seconds)} с</p>
+       ${id(pair.buy)}${id(pair.sell)}`).join("")}</div></details>`).join("")}
+    <h2>Продажи ранних покупателей</h2>
+    <section><strong>${x.burstObserved===null?"Мало данных":x.burstObserved?"Порог массовых продаж достигнут":"Порог в выборке не достигнут"}</strong>
+      <p>Порог — как минимум 3 продавца и 20% объёма ранних покупок за 30 секунд.</p>
+      <small>Максимум продавцов за 30 секунд · ${fmt(x.mostSellers)}</small>
+      ${x.peak?`<p>Наибольшая доля при 3+ продавцах · ${pct(x.peak.earlyBuySharePct)}<br>
+        Продавцов в этом окне · ${fmt(x.peak.sellerCount)}</p>
+        <small>${utc(x.peak.from)} — ${utc(x.peak.to)}</small>
+        <details><summary>Сделки в пиковом окне</summary><div class="body">${funders(x.peak.sharedFunding)}
+        <ol>${examples(x.peak.examples)}</ol></div></details>`:""}
+      <p>Прежние запуски создателя · ${fmt(h.bursts)} из ${fmt(h.evaluated)}
+        ${h.observedRate===null?"":" · "+pct(h.observedRate*100)}</p>
+      <small>Всего рассмотрено запусков · ${fmt(h.examined)}. Частота показывается от пяти пригодных запусков. Вероятность будущей распродажи неизвестна.</small>
+    </section>
+    <small>В группы ранних покупателей не входит известный создатель. Из анализа синхронности исключено неоднозначных транзакций · ${fmt(p.ambiguousSignatures)}.</small>`;
+}
+
 export function walletHtml(r) {
   const {observed:o,creator:c,window:w,coverage}=r;
   const anchor={stored_creation:"Создание по данным базы",first_observed_buy:"Первая видимая покупка",missing:"Нет точки отсчёта"};
@@ -48,7 +90,7 @@ h1,h2,h3,p{margin:.55em 0}h1{font-size:clamp(26px,5vw,38px)}h2{font-size:20px;ma
 small,footer{display:block;color:#afc3d6;font-size:14px}code{display:block;overflow-wrap:anywhere;color:#b7e0fb;font:14px/1.5 monospace;user-select:all}
 section,details,.grid>div{background:#192634;border:1px solid #304155;border-radius:14px;margin:8px 0}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:20px 0}.grid>div{margin:0;min-width:0}
-section,summary,.body,.grid>div{padding:14px}strong{display:block;font-size:23px;font-variant-numeric:tabular-nums}
+section,summary,.body,.grid>div{padding:14px}strong{display:block;overflow-wrap:anywhere;font-size:23px;font-variant-numeric:tabular-nums}
 summary{cursor:pointer}summary small{margin:8px 0}b{float:right;color:#7ae6c3}em{color:#ffcd82;font-style:normal;font-weight:650}
 meter{display:block;width:100%;height:10px;accent-color:#7ae6c3}ol{padding-left:20px}li{margin-bottom:16px}
 footer{margin-top:24px}.body{border-top:1px solid #304155}.who{font-family:monospace}
@@ -66,6 +108,7 @@ ${w.followElapsed===false?"<em>24 часа с начала окна ещё не 
 ${c.status==="conflict"?"<em>Источники расходятся. Привязка отключена.</em>":id(c.address)}
 <p>Куплено за первые 5 минут · ${fmt(c.earlyBuyTokens)}<br>Прежних запусков в сравнении · ${fmt(c.priorLaunchesExamined)}</p>
 ${sale(c.observedSales)}</section>
+${patterns(r.patterns)}
 <h2>Ранние покупатели</h2>
 <small>Актуальные данные по кошелькам · ${fmt(coverage.buyerProjectionsCurrent)} из ${fmt(o.buyerProfiles)}.
 Раскройте адрес для просмотра сделок и переводов.</small>

@@ -1,5 +1,6 @@
 import { isSolanaPublicKey } from "@claude-project/contracts";
 import { collectCohort, resolveCreator, summarizeWallets, validTrade, walletPolicy } from "../dist/wallet-research.js";
+import { historicalExit,patternPolicy } from "../dist/launch-patterns.js";
 import forensic from "../../solana-launcher/scripts/blockchain-forensics.cjs";
 
 const { REVISION, DECODER_VERSION } = forensic;
@@ -24,12 +25,20 @@ function readClaims(db,tables,mint) {
 // Match the native collector's getTokenTrades shadowing semantics. A legacy
 // aggregate must never reappear just because a new fill falls outside a window.
 function tradeReader(db,tables) {
+  // Legacy databases may have neither slot nor Jito-tip columns.
+  function optional(table) {
+    const fields = new Set(db.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(row=>row.name));
+    return [fields.has("slot") ? "slot" : "NULL AS slot",
+      fields.has("jito_tip_lamports") ? "jito_tip_lamports AS tipLamports" : "NULL AS tipLamports"].join(",");
+  }
   const parts = [];
   if (tables.has("token_trade_fills")) parts.push(`
-    SELECT signature,leg_index AS leg,trader AS wallet,type AS side,timestamp AS at,amount_tokens AS tokens
+    SELECT signature,leg_index AS leg,trader AS wallet,type AS side,timestamp AS at,amount_tokens AS tokens,
+      ${optional("token_trade_fills")}
     FROM token_trade_fills WHERE mint=? AND timestamp BETWEEN ? AND ? AND type IN ('buy','sell')`);
   if (tables.has("token_trades")) parts.push(`
-    SELECT signature,0 AS leg,trader AS wallet,type AS side,timestamp AS at,amount_tokens AS tokens
+    SELECT signature,0 AS leg,trader AS wallet,type AS side,timestamp AS at,amount_tokens AS tokens,
+      ${optional("token_trades")}
     FROM token_trades l WHERE mint=? AND timestamp BETWEEN ? AND ? AND type IN ('buy','sell')
     ${parts.length ? "AND NOT EXISTS (SELECT 1 FROM token_trade_fills f WHERE f.mint=l.mint AND f.signature=l.signature)" : ""}`);
   if (!parts.length) return null;
@@ -52,7 +61,7 @@ const verifiedActivity = `
 
 function forensicTrades(db,mint,now) {
   return bounded(db.prepare(`SELECT a.signature,a.leg_index AS leg,a.wallet,a.kind AS side,
-    a.block_time AS at,a.amount_tokens AS tokens ${verifiedActivity}
+    a.block_time AS at,a.amount_tokens AS tokens,a.slot ${verifiedActivity}
     WHERE a.mint=? AND a.kind IN ('buy','sell') AND a.block_time<=? LIMIT ?`),
     REVISION,DECODER_VERSION,mint,now);
 }
@@ -86,15 +95,48 @@ function previousLaunches(db,tables,read,mint,cohort,now) {
     ORDER BY d.created_at DESC,d.mint LIMIT ?`).all(dev,mint,cohort.creator.created,walletPolicy.priorLaunchLimit);
   return rows.filter(r=>isSolanaPublicKey(r.mint) && Number.isSafeInteger(r.created)).map(r=>{
     const end = Math.min(r.created+walletPolicy.earlySeconds,cohort.creator.created);
-    const buys = read(r.mint,r.created,end-1).filter(t=>t.side==="buy" && validTrade(t,now));
-    return {mint:r.mint,buyers:[...new Set(buys.map(t=>t.wallet))]};
+    const early = read(r.mint,r.created,end-1).filter(t=>validTrade(t,now));
+    const buyers = [...new Set(early.filter(t=>t.side==="buy").map(t=>t.wallet))];
+    let exit = "immature";
+    const horizon = r.created+walletPolicy.followSeconds;
+    // The historical comparison must have ended before this launch.
+    if (horizon<=cohort.creator.created) {
+      exit = "sparse";
+      if (buyers.filter(wallet=>wallet!==dev).length>=patternPolicy.minimumSellers) {
+        try {
+          const tail = read(r.mint,end,horizon-1).filter(t=>validTrade(t,now));
+          exit = early.length+tail.length>maxRows ? "over_limit" :
+            historicalExit([...early,...tail],r.created,dev,walletPolicy.earlySeconds,walletPolicy.followSeconds);
+        } catch (error) {
+          if (error.message!=="wallet_evidence_limit") throw error;
+          exit="over_limit";
+        }
+      }
+    }
+    return {mint:r.mint,buyers,exit};
   });
 }
 
-export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limit=20}={}) {
+// Local import of the existing chain-full response. Never infer the launch
+// slot from the earliest trade surviving in this database.
+export function launchAnchor(snapshot,mint,now) {
+  if (snapshot===undefined) return null;
+  if (snapshot?.full?.mint!==mint) throw new TypeError("launch_mint_mismatch");
+  const evidence=snapshot.quality?.evidence?.launchHistory;
+  if (!evidence || evidence.available!==true ||
+      evidence.source!=="helius:getTransactionsForAddress+parseTransactions" ||
+      !Number.isSafeInteger(evidence.launchSlot) || evidence.launchSlot<=0 ||
+      !Number.isSafeInteger(evidence.earlyWindowMaxSlot) || evidence.earlyWindowMaxSlot<=evidence.launchSlot ||
+      !Number.isSafeInteger(evidence.fetchedAt) || evidence.fetchedAt<=0 || evidence.fetchedAt>now*1000+999 ||
+      evidence.coveragePct!==100) return null;
+  return {slot:evidence.launchSlot,fetchedAt:evidence.fetchedAt};
+}
+
+export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limit=20,chainFull}={}) {
   if (!isSolanaPublicKey(mint)) throw new TypeError("invalid_mint");
   if (!Number.isInteger(limit) || limit<1 || limit>100) throw new RangeError("invalid_limit");
   if (!Number.isSafeInteger(now) || now<1 || now>8640000000000) throw new TypeError("invalid_clock");
+  const launch=launchAnchor(chainFull,mint,now);
   const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r=>r.name));
   const forensicReady = ["chain_forensic_wallet_sync","chain_forensic_processed_signatures",
     "chain_seed_events","chain_forensic_activities"].every(t=>tables.has(t));
@@ -115,8 +157,8 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
   const {links,current} = transferSample(db,mint,cohort,forensicReady);
   const prior = previousLaunches(db,tables,read,mint,cohort,now);
   return {
-    ...summarizeWallets(mint,now,cohort,links,current,prior,limit),
-    sources:{tradeSource,tradeRows:trades.length,forensicSchemaPresent:forensicReady,
+    ...summarizeWallets(mint,now,cohort,links,current,prior,limit,launch),
+    sources:{launchEvidenceSupplied:chainFull!==undefined,tradeSource,tradeRows:trades.length,forensicSchemaPresent:forensicReady,
       creatorTables:["dev_tokens","dev_forensics_analyses"].filter(t=>tables.has(t)),
       priorLaunchesWithObservedBuys:prior.filter(p=>p.buyers.length).length},
   };

@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
-import { mkdtempSync,readFileSync,rmSync,existsSync } from "node:fs";
+import { mkdtempSync,readFileSync,writeFileSync,rmSync,existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import forensic from "../../solana-launcher/scripts/blockchain-forensics.cjs";
 import { walletHtml } from "../scripts/wallet-html.mjs";
-import { readWalletEvidence } from "../scripts/wallet-evidence.mjs";
+import { launchAnchor,readWalletEvidence } from "../scripts/wallet-evidence.mjs";
 import { parseWalletArgs,localWalletReport } from "../scripts/wallet-report.mjs";
 import { collectCohort,summarizeWallets } from "../dist/wallet-research.js";
 
@@ -200,4 +200,162 @@ test("mobile report links transaction evidence to its wallet, without external r
   assert.doesNotMatch(html,/<script|https?:\/\//i);
   assert.equal(parseWalletArgs(["--mint",mint,"--html"]).html,true);
   assert.throws(()=>parseWalletArgs(["--mint",mint,"--html","--json"]),/choose_one_format/);
+});
+
+const launchEvidence={available:true,source:"helius:getTransactionsForAddress+parseTransactions",
+  launchSlot:100,earlyWindowMaxSlot:101,coveragePct:100,fetchedAt:now*1000};
+const snapshot=(overrides={})=>({full:{mint},quality:{evidence:{launchHistory:{...launchEvidence,...overrides}}}});
+const sample=(rows,transfers=[],limit=20,launch=null)=>
+  summarizeWallets(mint,now,collectCohort(claims,rows,now),transfers,[],[],limit,launch).patterns;
+const sell=(wallet,delta,c,tokens=10)=>({...buy(wallet,delta,c),side:"sell",tokens});
+
+test("receipt of a slot is not launch evidence; require a matching fully parsed chain-full window",()=>{
+  assert.throws(()=>launchAnchor(snapshot(),key("F"),now),/mint_mismatch/);
+  for (const bad of [{coveragePct:98},{earlyWindowMaxSlot:100},{source:"fixture"},{fetchedAt:now*1000+1000}])
+    assert.equal(launchAnchor(snapshot(bad),mint,now),null);
+  const rows=[{...buy(buyer,0,"2"),slot:100},{...buy(other,1,"3"),slot:101},
+    {...buy(sender,5,"4"),slot:102},buy(key("G"),2,"5")];
+  assert.equal(sample(rows).snipers.observedCount,null);
+  const anchor=launchAnchor(snapshot(),mint,now);
+  const out=sample(rows,[],20,anchor);
+  assert.equal(out.snipers.observedCount,2);
+  assert.equal(out.snipers.fastBuyerCount,3);
+  assert.equal(out.snipers.earlyMissingSlot,1);
+  const conflict=sample([...rows,{...buy(key("H"),0,"7"),slot:99}],[],20,anchor);
+  assert.equal(conflict.snipers.conflict,true);
+  assert.equal(conflict.snipers.observedCount,null);
+  const unknown=summarizeWallets(mint,now,collectCohort([],rows,now),[],[],[],20);
+  assert.equal(unknown.patterns.snipers.fastBuyerCount,null);
+});
+
+test("SQLite slot and tip observations survive the reader; same slot does not prove atomic membership",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);
+    db.exec("ALTER TABLE token_trades ADD COLUMN slot INTEGER; UPDATE token_trades SET slot=100;"+
+      "ALTER TABLE token_trade_fills ADD COLUMN slot INTEGER; ALTER TABLE token_trade_fills ADD COLUMN jito_tip_lamports INTEGER");
+    const stmt=db.prepare("INSERT INTO token_trade_fills VALUES(?,?,?,?,?,?,?,?,?)");
+    for (const i of [0,1]) stmt.run(mint,sig("3"),other,start+15,"buy",5,i,100,100);
+    const result=readWalletEvidence(db,mint,{now,limit:1,chainFull:snapshot()});
+    const p=result.patterns;
+    assert.equal(p.transactions,2);
+    assert.equal(p.bundles.sameSlotGroups,1);
+    assert.equal(p.bundles.examples[0].walletCount,2);
+    assert.equal(p.bundles.examples[0].examples.length,1);
+    assert.equal(p.bundles.examples[0].tippedTransactions,1);
+    assert.equal(p.bundles.atomicMembershipVerified,null);
+    assert.equal(p.snipers.observedCount,2);
+    assert.ok(walletHtml(result).includes("Слот 100"));
+  } finally { db.close(); }
+});
+
+test("shared funding is scoped to the actual same-slot subgroup, without unrelated wallets",()=>{
+  const rows=[buyer,other,key("F")].map((w,i)=>({...buy(w,1,String(i+2)),slot:101}));
+  const links=[payment(buyer,sender,-10,"7"),payment(other,sender,-5,"8")];
+  const result=sample(rows,links);
+  assert.equal(result.bundles.groupsWithCommonSender,1);
+  assert.equal(result.bundles.examples[0].tippedTransactions,null);
+  assert.deepEqual(result.bundles.examples[0].sharedFunding,[{sender,members:[buyer,other]}]);
+  assert.deepEqual(sample(rows.slice().reverse(),links),result);
+  const oneSignature=sample(rows.map(t=>({...t,signature:sig("7")})));
+  assert.equal(oneSignature.ambiguousSignatures,1);
+  assert.equal(oneSignature.bundles.sameSlotGroups,null);
+});
+
+test("matched turnover uses complete distinct transactions; no overlapping alternations or equal-time matches",()=>{
+  const rows=[];
+  for(let i=0;i<3;i++){
+    const t=buy(buyer,i*80,String(2+i));
+    rows.push({...t,tokens:4},{...t,tokens:6,leg:1},sell(buyer,i*80+60,String(6+i),9.5));
+  }
+  rows.push({...buy(other,1,"9"),tokens:41.5});
+  const r=sample(rows).roundTrips;
+  assert.equal(r.walletCount,1);
+  assert.equal(r.examples[0].cycles,3);
+  assert.equal(r.matchedTokens,57);
+  assert.ok(Math.abs(r.observedTurnoverPct-57)<1e-9);
+  for (const change of [{at:start},{at:start+61},{tokens:9.4},{signature:sig("2")}]){
+    assert.equal(sample(rows.map((t,i)=>i===2 ? {...t,...change}:t)).roundTrips.walletCount,0);
+  }
+  assert.equal(sample([]).roundTrips.observedTurnoverPct,null);
+});
+
+test("rolling exit window crosses bucket boundaries, caps individual sales and excludes creator",()=>{
+  const third=key("F");
+  const rows=[buy(buyer,0,"2"),buy(other,1,"3"),buy(third,3,"4"),buy(dev,1,"5"),
+    sell(buyer,29,"6",1000),sell(other,30,"7",1),sell(third,58,"8",1),sell(dev,50,"9",100)];
+  const funding=[payment(buyer,sender,-10,"A"),payment(other,sender,-8,"B")];
+  const r=sample(rows,funding,1).selling;
+  assert.equal(r.burstObserved,true);
+  assert.equal(r.peak.sellerCount,3);
+  assert.equal(r.peak.cappedTokens,12);
+  assert.equal(r.peak.earlyBuySharePct,40);
+  assert.equal(r.peak.sharedFunding[0].sender,sender);
+  assert.equal(r.peak.examples.length,1);
+  assert.equal(sample(rows.map((t,i)=>i===6 ? {...t,at:start+59}:t)).selling.burstObserved,false);
+  assert.equal(sample(rows.filter(t=>t.wallet!==third)).selling.burstObserved,null);
+  assert.equal(sample(rows.map(t=>t.side==="sell"?{...t,tokens:1}:t)).selling.burstObserved,false);
+});
+
+test("historical comparison excludes sparse and immature launches, with no probability forecast",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);
+    const read=()=>readWalletEvidence(db,mint,options).patterns.history;
+    function add(char,age,mode){
+      const prev=key(char),at=start-age;
+      db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(prev,dev,at);
+      const insert=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
+      for(const [i,w] of [buyer,other,sender].entries()){
+        insert.run(prev,sig(String(i+2)),w,at+10,"buy",10);
+        if (mode==="burst") insert.run(prev,sig(String(i+5)),w,at+60+i,"sell",10);
+      }
+      if (mode!=="sparse") insert.run(prev,sig("9"),dev,at+86390,"sell",1);
+    }
+    add("F",4000,"burst");add("G",90000,"sparse");
+    for(const [i,c] of [..."HJKM"].entries()) add(c,(2+i)*86400,i<2?"burst":"quiet");
+    assert.equal(read().observedRate,null);
+    add("N",6*86400,"quiet");
+    const h=read();
+    assert.deepEqual(h,{examined:7,evaluated:5,bursts:2,sparse:1,immature:1,overLimit:0,
+      observedRate:0.4,forecastProbability:null});
+  } finally { db.close(); }
+});
+
+test("read-only CLI imports local chain-full JSON and refuses a different mint",()=>{
+  const folder=mkdtempSync(join(tmpdir(),"wallet-slot-"));
+  try {
+    const file=join(folder,"trade.db"), snapshotPath=join(folder,"chain.json");
+    const db=new Database(file);
+    tables(db);
+    db.exec("ALTER TABLE token_trades ADD COLUMN slot INTEGER; UPDATE token_trades SET slot=101");
+    db.close();
+    const args=parseWalletArgs(["--mint",mint,"--chain-full",snapshotPath]);
+    const env={SOLANA_TRADE_DB_PATH:file};
+    writeFileSync(snapshotPath,JSON.stringify(snapshot()));
+    assert.equal(localWalletReport(args,env).patterns.snipers.observedCount,1);
+    writeFileSync(snapshotPath,JSON.stringify({...snapshot(),full:{mint:other}}));
+    assert.throws(()=>localWalletReport(args,env),/mint_mismatch/);
+  } finally { rmSync(folder,{recursive:true,force:true}); }
+});
+
+test("sliding peak agrees with exhaustive windows on repeated sellers and sparse gaps",()=>{
+  let seed=42;
+  function random(n){ seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed%n; }
+  const wallets=[buyer,other,sender,key("F"),key("G")];
+  for(let run=0;run<40;run++){
+    const buys=wallets.map((w,i)=>buy(w,0,String(i+2)));
+    const sells=[..."ABCDEFGHJKLMNPQRSTUV"].map(c=>sell(wallets[random(5)],1+random(140),c,1+random(20)));
+    let best=null,most=0;
+    for(const end of sells){
+      const amounts=new Map();
+      for(const t of sells) if(t.at<=end.at && t.at>end.at-30)
+        amounts.set(t.wallet,Math.min(10,(amounts.get(t.wallet)??0)+t.tokens));
+      most=Math.max(most,amounts.size);
+      if(amounts.size>=3) best=Math.max(best??0,[...amounts.values()].reduce((a,b)=>a+b,0));
+    }
+    const r=sample([...sells,...buys]).selling;
+    assert.equal(r.mostSellers,most);
+    assert.equal(r.peak?.cappedTokens??null,best);
+  }
 });

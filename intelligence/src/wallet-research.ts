@@ -1,5 +1,7 @@
 import { isSolanaPublicKey, isSolanaSignature } from "@claude-project/contracts";
 
+import { analyzeLaunchPatterns, type HistoricalExit, type LaunchAnchor, type PatternTrade } from "./launch-patterns.js";
+
 export const walletPolicy = {
   version: "wallet-research-v1",
   earlySeconds: 300, followSeconds: 86400, fundingLookbackSeconds: 86400,
@@ -8,13 +10,13 @@ export const walletPolicy = {
 } as const;
 
 type Claim = { creator: string; created: number | null; origin: string };
-type Trade = { wallet: string; side: string; at: number; tokens: number; signature: string; leg: number };
+type Trade = PatternTrade;
 type Transfer = {
   wallet: string; counterparty: string; kind: string; at: number; signature: string;
   quantity: number; mint: string;
 };
 type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string };
-type PriorLaunch = { mint: string; buyers: string[] };
+type PriorLaunch = { mint: string; buyers: string[]; exit?: HistoricalExit };
 type Buyer = { wallet: string; first: number; firstSignature: string; tokens: number; fills: number };
 const validTime = (n: number, now: number) => Number.isSafeInteger(n) && n > 0 && n <= now;
 const positive = (n: number) => Number.isFinite(n) && n > 0;
@@ -58,11 +60,13 @@ export function collectCohort(claims: Claim[], trades: Trade[], now: number) {
   const launch = conflict ? null : creator.created;
   const start = launch ?? firstObserved;
   const buyers = new Map<string,Buyer>();
+  const windowTrades:Trade[] = [];
   const sellRows = new Map<string,Trade[]>();
   if (start !== null) {
     for (const t of valid) {
       const age = t.at - start;
       if (age < 0 || age >= walletPolicy.followSeconds) continue;
+      windowTrades.push(t);
       if (t.side === "sell") {
         if (!sellRows.has(t.wallet)) sellRows.set(t.wallet,[]);
         sellRows.get(t.wallet)!.push(t);
@@ -77,7 +81,7 @@ export function collectCohort(claims: Claim[], trades: Trade[], now: number) {
     }
   }
   return {
-    creator, start, buyers, sellRows, invalidTrades:trades.length-valid.length,
+    creator, start, buyers, sellRows, windowTrades, invalidTrades:trades.length-valid.length,
     launchTimeConflict:conflict,
     anchor:launch !== null ? "stored_creation" : start !== null ? "first_observed_buy" : "missing",
     earlyElapsed:start === null ? null : now >= start + walletPolicy.earlySeconds,
@@ -117,6 +121,7 @@ function transferLinks(rows: Transfer[], mint: string, now: number) {
 export function summarizeWallets(
   mint: string, now: number, cohort: ReturnType<typeof collectCohort>,
   transfers: Transfer[], currentWallets: string[], prior: PriorLaunch[], limit: number,
+  launch: LaunchAnchor | null = null,
 ) {
   const {creator,buyers,sellRows,start} = cohort;
   const {links,discarded,conflicts} = transferLinks(transfers,mint,now);
@@ -185,6 +190,9 @@ export function summarizeWallets(
   const reviewed = profiles.filter(p=>p.review);
   const reviewVolume = reviewed.reduce((sum,p)=>sum+p.earlyBuyTokens,0);
   return {
+    patterns:analyzeLaunchPatterns(cohort.windowTrades,start,walletPolicy.earlySeconds,dev,
+      cohort.anchor==="stored_creation",launch,recipients,walletPolicy.commonSenderThreshold,
+      prior.flatMap(p=>p.exit ? [p.exit] : []),limit),
     policy:walletPolicy, tokenId:"solana:"+mint, generatedAt:new Date(now*1000).toISOString(),
     creator:{...creator, priorLaunchesExamined:prior.length,
       earlyBuyTokens:devBuy?.tokens ?? null,
