@@ -468,7 +468,7 @@ test("repeat cohorts compare current early buyers against prior launches without
     {mint:priorA,created:start-1000,buyers:[dev,buyer,other,third],exit:"no_observed_burst"},
     {mint:priorB,created:start-2000,buyers:[buyer,third],exit:"sparse"},
     {mint:priorC,created:start-3000,buyers:[other],exit:"sparse"},
-    {mint:over,created:start-4000,buyers:[],exit:"over_limit",cohortAvailable:false},
+    {mint:over,created:start-4000,buyers:[buyer],exit:"over_limit",cohortAvailable:false},
     {mint:key("K"),created:start-5000,buyers:[buyer],exit:"over_limit",cohortAvailable:true},
   ];
   const report=limit=>summarizeWallets(mint,now,collectCohort(claims,rows,now),[],[],prior,limit);
@@ -488,6 +488,9 @@ test("repeat cohorts compare current early buyers against prior launches without
   assert.equal(h.cohorts[0].currentBuySharePct,100);
   assert.equal(h.cohorts[0].members.length,1);
   assert.equal(h.cohorts[0].members[0].wallet,buyer);
+  assert.ok(!report(100).buyers.find(b=>b.wallet===buyer).priorMints.includes(over),
+    "a partially read prior cohort must never contribute repeat-buyer evidence");
+  assert.ok(!h.cohorts.some(g=>g.mint===over));
   assert.equal(h.cohorts.find(g=>g.mint===key("K")).repeatBuyerCount,1,
     "an over-limit 24h exit tail must not erase a successfully read early cohort");
   const full=report(100).repeatHistory;
