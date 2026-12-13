@@ -182,9 +182,47 @@ export function summarizeWallets(
     };
   }).sort((a,b)=>Number(b.review)-Number(a.review) || b.evidence.length-a.evidence.length ||
     a.firstBuyAt-b.firstBuyAt || a.wallet.localeCompare(b.wallet));
+  const share = (tokens:number) => total>0 ? 100*(tokens/total) : null;
+  const sumMembers = (members:Iterable<string>) => {
+    let tokens=0;
+    for (const wallet of members) tokens+=buyers.get(wallet)!.tokens;
+    return tokens;
+  };
+  const narrowMembers=new Set<string>();
+  const broadMembers=new Set<string>();
   const groups = [...recipients].filter(([,members])=>members.size>1)
-    .map(([sender,members])=>({sender,recipientCount:members.size,members:[...members].sort().slice(0,limit)}))
+    .map(([sender,members])=>{
+      const broad=members.size>=walletPolicy.commonSenderThreshold;
+      for (const wallet of members) (broad?broadMembers:narrowMembers).add(wallet);
+      const earlyBuyTokens=sumMembers(members);
+      return {sender,recipientCount:members.size,broad,earlyBuyTokens,
+        observedBuySharePct:share(earlyBuyTokens),members:[...members].sort().slice(0,limit)};
+    })
     .sort((a,b)=>b.recipientCount-a.recipientCount || a.sender.localeCompare(b.sender));
+  const directMembers=new Set(profiles.filter(p=>p.directTransferCount>0).map(p=>p.wallet));
+  const linkedMembers=new Set([...directMembers,...narrowMembers]);
+  const overlap=[...directMembers].filter(wallet=>narrowMembers.has(wallet)).length;
+  const hhi=total>0 ? amounts.reduce((sum,n)=>sum+(n/total)**2,0) : null;
+  // Observed purchases by addresses, not balances, supply or common ownership.
+  // Funding groups may overlap: the combined amount uses a union, not a sum.
+  const concentration={
+    policy:"observed-buy-concentration-v1",
+    topOneBuySharePct:total>0 ? share(amounts[0]!) : null,
+    topTenBuySharePct:share(amounts.slice(0,10).reduce((a,b)=>a+b,0)),
+    buyHhi:hhi,
+    effectiveBuyingAddresses:hhi!==null && hhi>0 ? 1/hhi : null,
+    creatorBuySharePct:dev && buyers.has(dev) ? share(buyers.get(dev)!.tokens) : null,
+    directCreatorRecipients:dev ? directMembers.size : null,
+    directCreatorRecipientBuySharePct:directMembers.size ? share(sumMembers(directMembers)) : null,
+    narrowSenderRecipients:narrowMembers.size,
+    narrowSenderRecipientBuySharePct:narrowMembers.size ? share(sumMembers(narrowMembers)) : null,
+    broadSenderRecipients:broadMembers.size,
+    directAndNarrowOverlap:dev ? overlap : null,
+    linkedRecipientCount:linkedMembers.size,
+    linkedRecipientBuySharePct:linkedMembers.size ? share(sumMembers(linkedMembers)) : null,
+    holderConcentrationPct:null,
+    capitalConcentrationPct:null,
+  };
   const devBuy = dev ? buyers.get(dev) : null;
   const devSales = dev ? sales(sellRows.get(dev) ?? []) : null;
   const reviewed = profiles.filter(p=>p.review);
@@ -193,6 +231,7 @@ export function summarizeWallets(
     patterns:analyzeLaunchPatterns(cohort.windowTrades,start,walletPolicy.earlySeconds,dev,
       cohort.anchor==="stored_creation",launch,recipients,walletPolicy.commonSenderThreshold,
       prior.flatMap(p=>p.exit ? [p.exit] : []),limit),
+    concentration,
     policy:walletPolicy, tokenId:"solana:"+mint, generatedAt:new Date(now*1000).toISOString(),
     creator:{...creator, priorLaunchesExamined:prior.length,
       earlyBuyTokens:devBuy?.tokens ?? null,
