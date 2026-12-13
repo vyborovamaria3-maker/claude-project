@@ -30,6 +30,7 @@ const audienceRoute = read("app/api/kols/audience-quality/route.ts");
 const audiencePanel = read("components/trade/KOLAudienceQualityPanel.tsx");
 const audiencePage = read("app/trade/kols-twitter/[handle]/page.tsx");
 const audienceScore = read("lib/trade/audience-quality-score.ts");
+const twitterScraper = read("lib/trade/twitter-scraper.ts");
 
 assert(proxy.includes('"/api/kols"'), "KOL API must remain protected and rate limited");
 assert(
@@ -145,6 +146,13 @@ assert(
     audienceScore.includes("Missing view counts are unknown") &&
     audienceScore.includes("viewsSampleCount"),
   "AQS must expose missing-view-aware coverage and sample size",
+);
+
+assert(
+  twitterScraper.includes("viewsKnown: Boolean(viewsCandidate)") &&
+    twitterScraper.includes("viewsKnown: tweet.viewsKnown") &&
+    twitterScraper.includes("viewsKnown: false"),
+  "X timeline must distinguish an explicitly observed zero-view count from missing view data",
 );
 
 for (const path of [
