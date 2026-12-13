@@ -13,12 +13,24 @@ export type FirstMention = {
   forwarded: boolean; entry: number | null; exit: number | null; liquidity: number | null;
 };
 export type Audience = {
-  method: "x_aqs_v3" | "tg_median_forward_rate";
-  score: number | null; sampled: number; usable: number;
-  organicFollowersEstimate: number | null;
-  organicRange: { low: number; high: number } | null;
-  followerLevelEvidence: "not_sampled";
+  method: "x_aqs_v4_proxy" | "tg_engagement_proxy_v2";
+  score: number | null;
+  sampled: number;
+  usable: number;
+  coverage: number;
+  observationAgeMinutes: number | null;
+  accountAgeDays: number | null;
+  medianViews: number | null;
+  madViews: number | null;
+  reachSpikeRatio: number | null;
+  reachCv: number | null;
+  medianForwardRate: number | null;
+  medianReplyRate: number | null;
+  confidence: "Low" | "Medium" | "High";
+  confidenceInterpretation: "sample_quality_not_calibrated_probability";
   blockers: string[];
+  flags: string[];
+  interpretation: "engagement_quality_proxy_not_verified_followers" | "forward_rate_score_with_reply_and_reach_diagnostics_not_member_verification";
 };
 
 function median(values: number[]): number | null {
@@ -32,20 +44,44 @@ const rounded = (v: number) => Math.round(v * 100) / 100;
 const known = (v: number | null): v is number => v !== null && Number.isFinite(v) && v >= 0;
 const count = (v: number | null): v is number => known(v) && Number.isSafeInteger(v);
 
-export function telegramAudience(posts: {views: number | null; forwards: number | null}[]): Audience {
-  const rates: number[] = [];
-  for (const p of posts) {
-    if (count(p.views) && p.views > 0 && count(p.forwards)) rates.push(p.forwards / p.views);
-  }
-  const rate = median(rates);
-  const usable = rates.length;
+export function telegramAudience(
+  posts: {views: number | null; forwards: number | null; replies?: number | null; collectedAtMs?: number | null}[],
+  nowMs: number,
+): Audience {
+  const views = posts.map(p => p.views).filter(count);
+  const forwardRates = posts.filter(p => count(p.views) && p.views > 0 && count(p.forwards))
+    .map(p => p.forwards! / p.views!);
+  const replyRates = posts.filter(p => count(p.views) && p.views > 0 && count(p.replies ?? null))
+    .map(p => p.replies! / p.views!);
+  const medianViews = median([...views]);
+  const madViews = medianViews === null ? null : median(views.map(v => Math.abs(v - medianViews)));
+  const meanViews = views.length ? views.reduce((sum,v)=>sum+v,0)/views.length : null;
+  const reachCv = meanViews && meanViews > 0
+    ? Math.sqrt(views.reduce((sum,v)=>sum+(v-meanViews)**2,0)/views.length)/meanViews : null;
+  const reachSpikeRatio = medianViews !== null && medianViews > 0 && views.length
+    ? Math.max(...views)/medianViews : null;
+  const collected = posts.map(p=>p.collectedAtMs).filter((v):v is number =>
+    typeof v==="number" && Number.isFinite(v) && v>=0 && v<=nowMs);
+  const observationAgeMinutes = collected.length ? (nowMs-Math.max(...collected))/60000 : null;
+  const rate = median(forwardRates), replyRate = median(replyRates);
+  const usable = forwardRates.length, coverage = posts.length ? usable/posts.length : 0;
   const blockers: string[] = [];
   if (usable < 8) blockers.push("too_few_posts");
-  if (usable < posts.length / 2) blockers.push("low_coverage");
+  if (coverage < 0.5) blockers.push("low_coverage");
+  if (observationAgeMinutes === null) blockers.push("missing_observation_time");
+  else if (observationAgeMinutes > 48*60) blockers.push("stale_observation");
+  const confidence = usable >= 20 && coverage >= 0.8 && observationAgeMinutes !== null && observationAgeMinutes <= 24*60
+    ? "High" : usable >= 8 && coverage >= 0.5 && observationAgeMinutes !== null && observationAgeMinutes <= 48*60
+      ? "Medium" : "Low";
+  const flags: string[] = [];
+  if (reachSpikeRatio !== null && reachSpikeRatio > 5) flags.push("viral_reach_spike");
+  if (reachCv !== null && reachCv > 1.2) flags.push("unstable_reach");
   return {
-    method: "tg_median_forward_rate", sampled: posts.length, usable,
-    score: blockers.length || rate === null ? null : rounded(clamp(100 * rate / policy.tgFullShareRate)),
-    organicFollowersEstimate: null, organicRange: null, followerLevelEvidence: "not_sampled", blockers,
+    method: "tg_engagement_proxy_v2", score: blockers.length || rate === null ? null : rounded(clamp(100*rate/policy.tgFullShareRate)),
+    sampled: posts.length, usable, coverage, observationAgeMinutes, accountAgeDays: null,
+    medianViews, madViews, reachSpikeRatio, reachCv, medianForwardRate: rate, medianReplyRate: replyRate,
+    confidence, confidenceInterpretation: "sample_quality_not_calibrated_probability",
+    blockers, flags, interpretation: "forward_rate_score_with_reply_and_reach_diagnostics_not_member_verification",
   };
 }
 

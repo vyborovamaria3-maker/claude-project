@@ -45,12 +45,23 @@ async function main() {
         "Потери ≥50%":s.severeLossRate===null ? "—" : pct(s.severeLossRate*100),
         "Ликвидность USD":s.medianLiquidityUsd?.toFixed(0) ?? "—",
         "Отставание, мин":s.medianDelayMinutes?.toFixed(1) ?? "—",
-        "Аудитория":s.audience?.score?.toFixed(1) ?? "—",
-        "Органика ≈":s.audience?.organicFollowersEstimate ?? "—",
+        "Аудитория/прокси":s.audience?.score?.toFixed(1) ?? "—",
+        "Метод":s.audience?.method ?? "—",
+        "Выборка":s.audience ? s.audience.usable+"/"+s.audience.sampled : "—",
+        "Покрытие":s.audience ? pct(s.audience.coverage*100) : "—",
+        "Медиана просмотров":s.audience?.medianViews?.toFixed(0) ?? "—",
+        "MAD просмотров":s.audience?.madViews?.toFixed(0) ?? "—",
+        "Пик/медиана":s.audience?.reachSpikeRatio?.toFixed(2) ?? "—",
+        "Возраст наблюдения, мин":s.audience?.observationAgeMinutes?.toFixed(0) ?? "—",
+        "Возраст аккаунта, дн":s.audience?.accountAgeDays?.toFixed(0) ?? "—",
+        "Пересылки/просмотры":s.audience?.medianForwardRate==null ? "—" : pct(s.audience.medianForwardRate*100),
+        "Ответы/просмотры":s.audience?.medianReplyRate==null ? "—" : pct(s.audience.medianReplyRate*100),
+        "Достоверность выборки":s.audience?.confidence ?? "—",
+        "Флаги":s.audience?.flags?.join(", ") ?? "—",
         "Ограничения":s.blockers.join(", "),
       })));
     }
-    console.log("Telegram — доля пересылок. X — AQS и примерная органическая аудитория без проверки отдельных подписчиков.");
+    console.log("Аудитория/прокси — оценка вовлечённости и стабильности охвата, не проверка реальных подписчиков и не оценка их количества. Достоверность отражает качество выборки, а не вероятность.");
   } finally {
     for (const client of clients) client.release(true);
     await Promise.all(pools.map(p=>p.end()));
