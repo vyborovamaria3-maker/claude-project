@@ -209,7 +209,7 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[]){
   const bands=[[0,0],[0,10],[10,25],[25,100]].map(([lo,hi])=>({lo,hi,
     ...group(signalSample.filter(r=>hi===0?r.score===0:r.score>lo && r.score<=hi))}));
   return {
-    stats,pairedBaseline:group(sample),signalMatchedBaseline:group(signalSample),bands,
+    sampleStarts,stats,pairedBaseline:group(sample),signalMatchedBaseline:group(signalSample),bands,
     uncertainty:"Wilson 95% intervals describe the observed positive-return proportion only; they do not correct selection bias or establish predictive significance.",
     calibration:"research_only",sample
   };
