@@ -108,3 +108,9 @@ npm --silent --prefix x-collector run archive -- origins --mint "$MINT" --telegr
 ## Source rankings
 
 The standalone Intelligence report uses the existing read-only connections, Solana ID validator and Launcher AQS. The market-only and full descriptive rankings are separate for Telegram and X. No production scoring, alerts, trading, backfills or migrations are changed. See the linked guide for sample gates and limitations. A successful test against disposable fixtures does not establish real coverage or predictive value.
+
+## Observed buy concentration follow-up
+
+The wallet report now includes HHI, effective buying-address count, top-1/top-10 buy shares, creator purchase share and deduplicated direct/narrow common-sender recipient shares, calculated over the full observed early-buy cohort before display limits. Broad common senders remain separate. The same block is rendered in terminal, offline HTML and JSON. Holder balances, supply concentration and capital concentration remain unknown. No change to AQS, risk scoring, source producers, migrations or execution.
+
+Six isolated assertions against the concentration block fetched from GitHub (blob 3b156184c577397d925fd752f0f3e2ca6bcda622, TypeScript annotations removed for JS execution) passed. Three integration regression cases are added; native typecheck, full suite and CI have not been executed.
