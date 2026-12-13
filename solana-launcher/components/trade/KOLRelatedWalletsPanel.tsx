@@ -109,6 +109,12 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
         {error ? <div className="mt-4 flex items-center gap-2 text-xs text-danger"><AlertTriangle className="h-4 w-4" /> {error}</div> : null}
         {!loading && !error && data.length === 0 ? <div className="mt-4 text-xs text-content-muted">Связанные кандидаты пока не найдены.</div> : null}
 
+        {!score && scoreNote ? (
+          <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-[10px] leading-5 text-content-muted">
+            Wallet scores unavailable: {scoreNote}
+          </div>
+        ) : null}
+
         {score ? (
           <div className="mt-4 rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-content-faint">
