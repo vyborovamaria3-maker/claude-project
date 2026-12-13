@@ -89,6 +89,9 @@ async def build_kol_wallet_scores(
             "confidence": float(attribution.confidence or 0.0),
             "verified": bool(attribution.verified),
         }
+        # Entry timing is based on first buys, not sells or arbitrary swap legs.
+        if event.side != "buy":
+            continue
         existing = first_by_mint_wallet[event.mint_address].get(attribution_id)
         if existing is None or occurred_at < existing:
             first_by_mint_wallet[event.mint_address][attribution_id] = occurred_at
