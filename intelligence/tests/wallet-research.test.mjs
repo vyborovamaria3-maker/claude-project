@@ -595,6 +595,8 @@ test("cross-launch funding recognizes the same source and relay root with differ
     const r=readWalletEvidence(db,mint,options);
     const x=r.crossLaunchFunding;
     assert.equal(r.repeatHistory.repeatBuyerCount,0);
+    assert.equal(r.crossDeveloperFunding.status,"no_other_developer_launches");
+    assert.equal(r.sources.crossDeveloperLaunchesExamined,0);
     assert.equal(r.sources.priorLaunchesWithFundingEvidence,1);
     assert.equal(x.launchesExamined,2);
     assert.equal(x.launchesWithFundingEvidence,2);
