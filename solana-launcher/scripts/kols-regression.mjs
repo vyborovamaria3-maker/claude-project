@@ -26,6 +26,10 @@ const tasks = read("backend/app/tasks/kols.py");
 const celery = read("backend/app/tasks/celery_app.py");
 const page = read("app/trade/kols-twitter/page.tsx");
 const resolver = read("lib/kols/resolver.ts");
+const audienceRoute = read("app/api/kols/audience-quality/route.ts");
+const audiencePanel = read("components/trade/KOLAudienceQualityPanel.tsx");
+const audiencePage = read("app/trade/kols-twitter/[handle]/page.tsx");
+const audienceScore = read("lib/trade/audience-quality-score.ts");
 
 assert(proxy.includes('"/api/kols"'), "KOL API must remain protected and rate limited");
 assert(
@@ -117,6 +121,30 @@ assert(
     resolver.includes("bs58.decode(trimmed).length === 32") &&
     resolver.includes("AbortSignal.timeout"),
   "KOL identity resolution must use production providers with bounded requests",
+);
+
+assert(
+  audienceRoute.includes("scrapeTwitterUserTimeline") &&
+    audienceRoute.includes("checkRateLimit") &&
+    audienceRoute.includes("viewsKnown") &&
+    audienceRoute.includes("heuristic_range_not_verified_follower_identity"),
+  "Audience-quality endpoint must use bounded public X data, rate limits and explicit heuristic caveats",
+);
+assert(
+  audiencePanel.includes("Estimated organic audience") &&
+    audiencePanel.includes("View coverage") &&
+    audiencePanel.includes("Individual followers are not inspected"),
+  "KOL profile must display the organic-audience estimate and explain its limitations",
+);
+assert(
+  audiencePage.includes("<KOLAudienceQualityPanel handle={decodedHandle} />"),
+  "Audience-quality panel must be mounted on each KOL profile detail page",
+);
+assert(
+  audienceScore.includes("viewsCoverage") &&
+    audienceScore.includes("Missing view counts are unknown") &&
+    audienceScore.includes("viewsSampleCount"),
+  "AQS must expose missing-view-aware coverage and sample size",
 );
 
 for (const path of [
