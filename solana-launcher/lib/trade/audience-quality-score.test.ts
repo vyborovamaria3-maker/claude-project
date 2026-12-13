@@ -127,6 +127,31 @@ describe("computeAQS", () => {
     expect(result.confidence).toBe("Low");
   });
 
+  it("returns an unbounded organic range when no view counts are available", () => {
+    const input: ProfileInput = {
+      followers: 12_000,
+      following: 300,
+      postsCount: 2_500,
+      createdAt: "2017-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 40,
+      favouritesCount: 5_000,
+      mediaCount: 250,
+      recentPosts: Array.from({ length: 12 }, () => ({
+        ...post(0, 100, 10),
+        views: null,
+      })),
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+    expect(result.metrics.viewsSampleCount).toBe(0);
+    expect(result.metrics.viewsCoverage).toBe(0);
+    expect(result.organicRange).toEqual({ low: 0, high: 12_000 });
+    expect(result.confidence).toBe("Low");
+    expect(result.flags).toContain("no verified view-count evidence");
+  });
+
   it("does not treat unknown createdAt as a young account", () => {
     const input: ProfileInput = {
       followers: 10_000,
