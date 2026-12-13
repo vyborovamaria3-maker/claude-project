@@ -53,6 +53,21 @@ function printReport(r) {
   if (!r.sources.forensicSchemaPresent) console.log("История переводов недоступна.");
   const {snipers,bundles,roundTrips,selling,history,ambiguousSignatures}=r.patterns;
   const percent=x=>x==null ? "—" : x.toFixed(2)+"%";
+  const k=r.concentration;
+  console.log("Концентрация покупок · топ-1 —",percent(k.topOneBuySharePct),"· топ-10 —",percent(k.topTenBuySharePct),
+    "· HHI (0–1) —",k.buyHhi?.toFixed(4) ?? "—","· эффективное число адресов —",k.effectiveBuyingAddresses?.toFixed(2) ?? "—");
+  console.log("Доля покупок создателя —",percent(k.creatorBuySharePct),
+    "· прямые получатели —",percent(k.directCreatorRecipientBuySharePct),
+    "· узкие общие отправители —",percent(k.narrowSenderRecipientBuySharePct));
+  console.log("Объединение без повторов —",k.linkedRecipientCount,"адресов ·",percent(k.linkedRecipientBuySharePct),
+    "· пересечение категорий —",k.directAndNarrowOverlap ?? "—",
+    "· получателей от широких отправителей —",k.broadSenderRecipients);
+  if (r.fundingGroups.length) console.table(r.fundingGroups.map(g=>({
+    "Отправитель SOL":g.sender,"Получателей":g.recipientCount,"Доля покупок":percent(g.observedBuySharePct),
+    "Широкий охват":g.broad?"да":"—",
+  })));
+  console.log("Доли покупок не отражают балансы, долю эмиссии, вложенный капитал или общий контроль.");
+
   console.log("Покупатели за первые 5 с —",snipers.fastBuyerCount ?? "—",
     "· в слот запуска или следующий —",snipers.observedCount ?? "нет данных");
   if (snipers.conflict) console.log("В базе есть сделки до заявленного слота запуска.");
