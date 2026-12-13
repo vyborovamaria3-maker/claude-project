@@ -23,8 +23,8 @@ from app.services.kol_intelligence import (
     related_wallet_candidates,
 )
 from app.services.kol_metrics import refresh_kol_metrics
-from app.services.kol_wallet_scores import build_kol_wallet_scores
 from app.services.kol_trade_ingestion import sync_kol_trade_events
+from app.services.kol_wallet_scores import build_kol_wallet_scores
 from app.services.telegram_parser import is_solana_address
 
 router = APIRouter()
