@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 from app.models.analytics import Token, Wallet, WalletLink, WalletTrade
+from app.models.kol_intelligence import KOLTradeEvent
 from app.services.kol_intelligence import related_wallet_candidates
 
 
@@ -82,3 +83,51 @@ async def test_related_wallet_similarity_recomputed_from_unique_trade_tokens(tes
     assert row["classification"] == "possible_related_wallet"
     assert row["details"]["stored_shared_tokens_count"] == 99
     assert row["details"]["method"] == "jaccard_unique_token_participation"
+
+
+
+@pytest.mark.asyncio
+async def test_related_wallets_expose_temporal_coactivity_separately_from_jaccard(test_app):
+    now = datetime.now(UTC)
+    mint = "temporal-overlap-mint"
+    async with test_app.state.sessionmaker() as session:
+        source = Wallet(wallet_address="temporal-source", first_seen_date=now, tags=[])
+        coordinated = Wallet(wallet_address="temporal-coactive", first_seen_date=now, tags=[])
+        unrelated = Wallet(wallet_address="temporal-unrelated", first_seen_date=now, tags=[])
+        session.add_all([source, coordinated, unrelated])
+        await session.flush()
+
+        for wallet, signature, occurred_at in [
+            (source, "source-event", now - timedelta(minutes=10)),
+            (coordinated, "coactive-event", now - timedelta(minutes=5)),
+            (unrelated, "unrelated-event", now - timedelta(hours=4)),
+        ]:
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet.wallet_address,
+                    tx_signature=signature,
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=10,
+                    price_usd=1,
+                    value_usd=10,
+                    source="test",
+                    occurred_at=occurred_at,
+                )
+            )
+        await session.commit()
+
+        result = await related_wallet_candidates(session, source.wallet_address, limit=10)
+
+    by_address = {row["address"]: row for row in result}
+    assert by_address["temporal-coactive"]["similarity_score"] == 1.0
+    assert by_address["temporal-coactive"]["co_activity_shared_tokens_30m"] == 1
+    assert by_address["temporal-coactive"]["co_activity_min_gap_minutes"] == 5.0
+    assert by_address["temporal-coactive"]["temporal_evidence"]["is_ownership_proof"] is False
+
+    assert by_address["temporal-unrelated"]["similarity_score"] == 1.0
+    assert by_address["temporal-unrelated"]["co_activity_shared_tokens_30m"] == 0
+    assert by_address["temporal-unrelated"]["co_activity_min_gap_minutes"] == 230.0
