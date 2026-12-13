@@ -64,7 +64,9 @@ function printReport(r) {
     "· получателей от широких отправителей —",k.broadSenderRecipients);
   if (r.fundingGroups.length) console.table(r.fundingGroups.map(g=>({
     "Отправитель SOL":g.sender,"Получателей":g.recipientCount,"Доля покупок":percent(g.observedBuySharePct),
-    "Широкий охват":g.broad?"да":"—",
+    "Повторных покупателей":g.repeatRecipientCount,
+    "Доля повторных покупок":percent(g.repeatRecipientBuySharePct),
+    "Прежних запусков":g.repeatPriorLaunchCount,"Широкий охват":g.broad?"да":"—",
   })));
   console.log("Доли покупок не отражают балансы, долю эмиссии, вложенный капитал или общий контроль.");
   const rh=r.repeatHistory;
@@ -80,6 +82,23 @@ function printReport(r) {
     "Примеры адресов":g.members.map(m=>m.wallet).join(", "),
   })));
   if (!r.sources.priorLaunchesQueryable) console.log("Нулевые показатели повторов не означают, что повторяющихся адресов нет: история недоступна.");
+  const fg=r.fundingGraph;
+  console.log("Граф переводов SOL —",fg.status,"· проекции кошельков —",percent(fg.currentWalletProjectionPct),
+    "· отслеживается покупателей —",fg.trackedBuyerCount,"из",fg.candidateBuyerCount);
+  console.log("Внутренние переводы —",fg.internalTransferCount,"·",fg.internalObservedSol.toFixed(4),"SOL",
+    "· внешнее финансирование —",fg.externalFundingTransferCount,"переводов от",fg.externalFunderCount,
+    "отправителей ·",fg.externalObservedSol.toFixed(4),"SOL");
+  console.log("Направленные циклы —",fg.cycle2Count,"двухадресных ·",fg.cycle3Count,"трёхадресных",
+    "· циклы не доказывают возврат тех же монет или общий контроль.");
+  if (fg.edges.length) console.table(fg.edges.map(e=>({
+    "Откуда":e.from,"Куда":e.to,"Переводов":e.transferCount,
+    "Наблюдаемый объём SOL":e.observedSol.toFixed(4),
+  })));
+  if (fg.cycles.length) console.table(fg.cycles.map(c=>({
+    "Цикл":c.wallets.join(" → "),"Секунд":c.spanSeconds,
+    "Объём по рёбрам, SOL":c.observedSolOnEdges.toFixed(4),
+  })));
+
 
 
   console.log("Покупатели за первые 5 с —",snipers.fastBuyerCount ?? "—",
