@@ -9,7 +9,7 @@
  */
 
 export interface RecentPostInput {
-  views: number;
+  views: number | null;
   likes: number;
   retweets: number;
   replies: number;
@@ -47,6 +47,7 @@ export interface AQSResult {
     retweetRate: number;
     coefficientOfVariation: number;
     spikeRatio: number;
+    viewsSampleCount: number;
   };
   flags: string[];
 }
@@ -182,15 +183,19 @@ export function computeAQS(
   const following = nonNegative(input.following);
   const recentPosts = Array.isArray(input.recentPosts) ? input.recentPosts : [];
 
-  const views = recentPosts.map((post) => nonNegative(post.views));
+  // Missing view counts are unknown observations, not zero-view posts.
+  const viewPosts = recentPosts.filter((post) => post.views != null && Number.isFinite(post.views));
+  const views = viewPosts.map((post) => nonNegative(post.views as number));
   const likes = recentPosts.map((post) => nonNegative(post.likes));
-  const retweets = recentPosts.map((post) => nonNegative(post.retweets));
+  const viewLikes = viewPosts.map((post) => nonNegative(post.likes));
+  const viewRetweets = viewPosts.map((post) => nonNegative(post.retweets));
 
-  const postCount = recentPosts.length;
+  const postCount = viewPosts.length;
   const avgViews = mean(views);
   const medianViews = median(views);
   const avgLikes = mean(likes);
-  const avgRetweets = mean(retweets);
+  const avgViewLikes = mean(viewLikes);
+  const avgRetweets = mean(viewRetweets);
   const stdViews = std(views);
 
   const coefficientOfVariation =
@@ -202,16 +207,16 @@ export function computeAQS(
 
   const viewsPerFollower = avgViews / Math.max(followers, 1);
   const engagementPerFollower = avgLikes / Math.max(followers, 1);
-  const likeRate = avgLikes / Math.max(avgViews, 1);
+  const likeRate = avgViewLikes / Math.max(avgViews, 1);
   const retweetRate = avgRetweets / Math.max(avgViews, 1);
 
   const ageYears = accountAgeYears(input.createdAt, nowMs);
 
   const s1 = computeS1(input, ageYears);
   const s2 = computeS2(avgViews, followers, postCount);
-  const s3 = computeS3(avgLikes, avgRetweets, avgViews, postCount);
+  const s3 = computeS3(avgViewLikes, avgRetweets, avgViews, postCount);
   const s4 = computeS4(coefficientOfVariation, spikeRatio, postCount);
-  const s5 = computeS5(avgLikes, followers, postCount);
+  const s5 = computeS5(avgLikes, followers, recentPosts.length);
 
   const aqs = clamp(
     0.15 * s1 +
@@ -257,6 +262,7 @@ export function computeAQS(
       retweetRate,
       coefficientOfVariation,
       spikeRatio,
+      viewsSampleCount: postCount,
     },
     flags,
   };
