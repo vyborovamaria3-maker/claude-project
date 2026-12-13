@@ -83,6 +83,42 @@ function repeatHistory(h,sources={}) {
   `;
 }
 
+function fundingGraph(g) {
+  if (!g) return "";
+  const status=!g.available
+    ? "Проверенная история переводов недоступна."
+    : g.status==="no_current_wallet_projections"
+      ? "Нет актуальных проекций отслеживаемых кошельков; отсутствие переводов не подтверждено."
+      : g.status==="no_observed_links"
+        ? "В доступной выборке связи не обнаружены; полнота истории не подтверждена."
+        : "Показаны наблюдаемые переводы перед первыми покупками.";
+  const cycles=g.cycles.map(c=>`<details><summary>${c.length}-адресный цикл · ${fmt(c.spanSeconds)} с
+    <small>Объём наблюдаемых переводов по рёбрам · ${fmt(c.observedSolOnEdges)} SOL</small></summary>
+    <div class="body">${c.edges.map(e=>`<p>${id(e.from)} → ${id(e.to)}
+      <small>Переводов · ${fmt(e.transferCount)} · объём · ${fmt(e.observedSol)} SOL · первый · ${utc(e.firstAt)}</small></p>`).join("")}
+    </div></details>`).join("");
+  const edges=g.edges.map(e=>`<details><summary>${short(e.from)} → ${short(e.to)}
+    <small>${fmt(e.transferCount)} переводов · ${fmt(e.observedSol)} SOL</small></summary>
+    <div class="body">${id(e.from)}${id(e.to)}<small>Первый перевод · ${utc(e.firstAt)} · последний · ${utc(e.lastAt)}</small></div>
+    </details>`).join("");
+  return `<h2>Граф переводов SOL</h2>
+    <div class="grid">${metric("Переводов в выборке",fmt(g.observedInboundTransferCount))}
+      ${metric("Внутренних переводов",fmt(g.internalTransferCount))}
+      ${metric("Внешних отправителей",fmt(g.externalFunderCount))}
+      ${metric("Покупателей с внешним финансированием",fmt(g.externallyFundedBuyerCount))}
+      ${metric("Объём внешнего финансирования",fmt(g.externalObservedSol)+" SOL")}
+      ${metric("Покрытие проекциями кошельков",pct(g.currentWalletProjectionPct))}
+      ${metric("Двухадресных циклов",fmt(g.cycle2Count))}
+      ${metric("Трёхадресных циклов",fmt(g.cycle3Count))}</div>
+    <small>${status} Отслеживается ${fmt(g.trackedBuyerCount)} из ${fmt(g.candidateBuyerCount)} покупателей.
+    ${g.trackedWalletsTruncated?"Граф ограничен первыми 100 покупателями по объёму; часть связей не включена.":""}
+    Цикл — последовательность направленных переводов между адресами, а не доказательство возврата тех же монет.
+    Сумма по рёбрам не является трассировкой капитала.</small>
+    ${cycles?'<h3>Найденные циклы</h3>'+cycles:""}
+    ${edges?'<h3>Внутренние направленные связи</h3>'+edges:""}
+  `;
+}
+
 function patterns(p) {
   if (!p) return "";
   const {snipers:s,bundles:b,roundTrips:r,selling:x,history:h}=p;
@@ -159,6 +195,7 @@ ${c.status==="conflict"?"<em>Источники расходятся. Привя
 ${sale(c.observedSales)}</section>
 ${concentration(r.concentration)}
 ${repeatHistory(r.repeatHistory,r.sources)}
+${fundingGraph(r.fundingGraph)}
 ${patterns(r.patterns)}
 <h2>Ранние покупатели</h2>
 <small>Актуальные данные по кошелькам · ${fmt(coverage.buyerProjectionsCurrent)} из ${fmt(o.buyerProfiles)}.
@@ -167,7 +204,9 @@ ${r.buyers.map(buyer).join("")||"<p>Доступных профилей нет.<
 ${r.buyersTruncated?"<small>Показана часть списка. Итоги охватывают всю выборку.</small>":""}
 ${r.fundingGroups.length ? "<h2>Общие отправители SOL</h2>"+r.fundingGroups.map(g=>
   `<details><summary>${short(g.sender)} · получателей ${fmt(g.recipientCount)}<small>Доля наблюдаемых покупок · ${pct(g.observedBuySharePct)}${g.broad?" · широкий охват":""}</small></summary>
-    <div class="body"><small>Отправитель</small>${id(g.sender)}<small>Получатели в списке</small>${g.members.map(id).join("")}</div></details>`).join("") : ""}
+    <div class="body"><small>Отправитель</small>${id(g.sender)}<small>Получатели в списке</small>${g.members.map(id).join("")}
+    <small>Повторные покупатели среди получателей · ${fmt(g.repeatRecipientCount)} · их доля от текущих покупок · ${pct(g.repeatRecipientBuySharePct)}
+    · доля внутри группы · ${pct(g.repeatRecipientGroupBuySharePct)} · прежних запусков · ${fmt(g.repeatPriorLaunchCount)}</small></div></details>`).join("") : ""}
 <footer>Срез · ${escape(r.generatedAt)}. Продажи учитываются в пределах первых 24 часов. В карточке показаны до пяти примеров каждого типа переводов. Совпадение отправителя или времени покупки не доказывает общее владение или инсайдерство.</footer>
 </main></body></html>`;
 }
