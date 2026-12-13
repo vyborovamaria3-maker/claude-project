@@ -450,3 +450,57 @@ async def test_token_intelligence_ignores_non_finite_usd_values(test_app):
     assert one_hour["net_flow_usd"] is None
     assert one_hour["valuation_coverage"]["buy_events"] == 0
     assert result["signal"] == "mixed_kol_activity"
+
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_does_not_serialize_overflowed_usd_totals(test_app):
+    now = datetime.now(UTC)
+    mint = "OverflowMint1111111111111111111111111111111"
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address="overflow-total-wallet",
+            first_seen_date=now - timedelta(days=1),
+            tags=[],
+        )
+        profile = KOLProfile(twitter_handle="overflow_test", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=wallet.wallet_address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(days=1),
+            last_seen_at=now,
+        )
+        session.add(attribution)
+        for index in range(2):
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet.wallet_address,
+                    tx_signature=f"overflow-total-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=1,
+                    price_usd=None,
+                    value_usd=1e308,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5 + index),
+                )
+            )
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    assert one_hour["gross_buy_value_usd"] is None
+    assert one_hour["net_flow_usd"] is None
+    assert one_hour["valuation_coverage"]["buy_events"] == 2
+    assert one_hour["valuation_coverage"]["totals_finite"] is False
+    assert result["signal"] == "mixed_kol_activity"
