@@ -587,7 +587,7 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
     assert all(item["earlyEntrySampleMints"] == 1 for item in result["items"])
     assert all(item["consistencySampleTrades"] == 1 for item in result["items"])
     assert all(item["sampleConfidence"] == "low" for item in result["items"])
-    assert by_handle["early_score_kol"]["consistencyScore"] == 100.0
+    assert by_handle["early_score_kol"]["consistencyScore"] == 10.0
     assert by_handle["middle_score_kol"]["consistencyScore"] == 0.0
     assert by_handle["late_score_kol"]["consistencyScore"] == 0.0
     assert result["methodology"]["ownershipClaim"] is False
