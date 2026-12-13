@@ -117,3 +117,7 @@ Six isolated assertions against the concentration block fetched from GitHub (blo
 
 
 Clarification: only a prior launch whose early five-minute cohort itself exceeded the row limit is excluded from recurrence analysis. A limit hit while reading the later 24-hour exit window does not erase an already complete early cohort; it only limits the historical exit analysis.
+
+## SOL transfer graph and recurrent funders
+
+Added a bounded read-only graph to wallet research: incoming verified SOL transfers before tracked early buyers' first purchase, external-funder coverage, directed internal edges, and time-ordered two-/three-address cycles. Up to 100 buyers are selected by observed buy volume, plus an unambiguous creator; projection coverage and truncation are explicit. Conflicting mirrored transfer quantities are excluded. Shared-funder groups now show overlap with repeat early buyers and the historical launches represented. Cycle topology and edge volume are explicitly not interpreted as proof of same-capital return, common ownership, or manipulation. No trading or production scoring changes.
