@@ -97,10 +97,13 @@ async def test_related_wallets_expose_temporal_coactivity_separately_from_jaccar
         session.add_all([source, coordinated, unrelated])
         await session.flush()
 
-        for wallet, signature, occurred_at in [
-            (source, "source-event", now - timedelta(minutes=10)),
-            (coordinated, "coactive-event", now - timedelta(minutes=5)),
-            (unrelated, "unrelated-event", now - timedelta(hours=4)),
+        for wallet, signature, occurred_at, event_mint in [
+            (source, "source-event", now - timedelta(minutes=10), mint),
+            (coordinated, "coactive-event", now - timedelta(minutes=5), mint),
+            (unrelated, "unrelated-event", now - timedelta(hours=4), mint),
+            (source, "source-event-2", now - timedelta(minutes=9), f"{mint}-2"),
+            (coordinated, "coactive-event-2", now - timedelta(minutes=4), f"{mint}-2"),
+            (unrelated, "unrelated-event-2", now - timedelta(hours=4), f"{mint}-2"),
         ]:
             session.add(
                 KOLTradeEvent(
@@ -110,7 +113,7 @@ async def test_related_wallets_expose_temporal_coactivity_separately_from_jaccar
                     tx_signature=signature,
                     event_index=1,
                     side="buy",
-                    mint_address=mint,
+                    mint_address=event_mint,
                     amount=10,
                     price_usd=1,
                     value_usd=10,
@@ -126,8 +129,11 @@ async def test_related_wallets_expose_temporal_coactivity_separately_from_jaccar
     assert by_address["temporal-coactive"]["similarity_score"] == 1.0
     assert by_address["temporal-coactive"]["co_activity_shared_tokens_30m"] == 1
     assert by_address["temporal-coactive"]["co_activity_min_gap_minutes"] == 5.0
+    assert by_address["temporal-coactive"]["co_activity_score"] == 76.0
+    assert by_address["temporal-coactive"]["co_activity_level"] == "elevated_temporal_coactivity"
     assert by_address["temporal-coactive"]["temporal_evidence"]["is_ownership_proof"] is False
 
     assert by_address["temporal-unrelated"]["similarity_score"] == 1.0
     assert by_address["temporal-unrelated"]["co_activity_shared_tokens_30m"] == 0
     assert by_address["temporal-unrelated"]["co_activity_min_gap_minutes"] == 230.0
+    assert by_address["temporal-unrelated"]["co_activity_level"] == "low_temporal_coactivity"
