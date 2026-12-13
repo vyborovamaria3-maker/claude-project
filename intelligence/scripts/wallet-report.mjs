@@ -1,122 +1,12 @@
-import { parseArgs } from "node:util";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import Database from "better-sqlite3";
-import { parseTokenId } from "@claude-project/contracts";
-import { walletHtml } from "./wallet-html.mjs";
-import { readWalletEvidence } from "./wallet-evidence.mjs";
-
-export function parseWalletArgs(args) {
-  const {values,tokens} = parseArgs({args,tokens:true,options:{
-    "chain-full":{type:"string"}, mint:{type:"string"}, limit:{type:"string"}, json:{type:"boolean"}, html:{type:"boolean"}, help:{type:"boolean"},
-  }});
-  if (values.help) return {help:true};
-  if (new Set(tokens.map(t=>t.name)).size !== tokens.length) throw new Error("duplicate_option");
-  if (values.json && values.html) throw new TypeError("choose_one_format");
-  const value = values.mint ?? "";
-  const parsed = parseTokenId(value.startsWith("solana:") ? value : "solana:"+value);
-  if (!parsed) throw new TypeError("invalid_mint");
-  if (values.limit!==undefined && !/^(?:[1-9]\d?|100)$/.test(values.limit)) throw new RangeError("invalid_limit");
-  if (values["chain-full"]==="") throw new TypeError("invalid_launch_file");
-  return {chainFullPath:values["chain-full"],mint:parsed.mint,limit:Number(values.limit??20),json:values.json??false,html:values.html??false};
-}
-
-export function localWalletReport(options,env=process.env) {
-  if (!env.SOLANA_TRADE_DB_PATH?.trim()) throw new Error("missing_trade_db_path");
-  const chainFull=options.chainFullPath ? JSON.parse(readFileSync(options.chainFullPath,"utf8")) : undefined;
-  const db = new Database(env.SOLANA_TRADE_DB_PATH,{readonly:true,fileMustExist:true,timeout:5000});
-  try {
-    db.pragma("query_only = ON");
-    return db.transaction(()=>readWalletEvidence(db,options.mint,{limit:options.limit,chainFull}))();
-  } finally { db.close(); }
-}
-
-function printReport(r) {
-  const {creator,window,observed,coverage}=r;
-  const dates = t => t===null ? "—" : new Date(t*1000).toISOString();
-  const anchor = {stored_creation:"время создания из базы",first_observed_buy:"первая видимая покупка",missing:"нет данных"};
-  console.log(r.tokenId);
-  console.log("Создатель по базе —",creator.address ?? (creator.status==="conflict" ? "противоречивые данные" : "неизвестен"));
-  console.log("Начало окна —",dates(window.start),anchor[window.anchor]);
-  console.log("Продажи создателя за первые 24 ч, токенов —",creator.observedSales?.tokens ?? "нет наблюдений");
-  console.log("Покупатели за 5 мин —", observed.buyerCount, "· доля пяти крупнейших в объёме покупок —",
-    observed.topFiveBuySharePct===null ? "—" : observed.topFiveBuySharePct.toFixed(2)+"%");
-  console.log("К проверке —",observed.reviewCount,"· групп с общим отправителем SOL —",observed.fundingGroupCount);
-  console.log("Проверено прежних запусков —",creator.priorLaunchesExamined,
-    "· повторных покупателей —",observed.repeatBuyerCount);
-  if (observed.reviewBuySharePct!==null) console.log("Доля покупок у адресов к проверке —",
-    observed.reviewBuySharePct.toFixed(2)+"%","· позже продавали —",observed.reviewWithLaterSales);
-  console.log("Актуальные данные по кошелькам в выборке —",coverage.buyerProjectionsCurrent,"из",observed.buyerProfiles);
-  if (window.launchTimeConflict) console.log("Покупка предшествует указанному времени запуска. Использована первая видимая покупка.");
-  if (window.followElapsed===false) console.log("24 часа с начала окна ещё не прошли.");
-  if (!r.sources.forensicSchemaPresent) console.log("История переводов недоступна.");
-  const {snipers,bundles,roundTrips,selling,history,ambiguousSignatures}=r.patterns;
-  const percent=x=>x==null ? "—" : x.toFixed(2)+"%";
-  const k=r.concentration;
-  console.log("Концентрация покупок · топ-1 —",percent(k.topOneBuySharePct),"· топ-10 —",percent(k.topTenBuySharePct),
-    "· HHI (0–1) —",k.buyHhi?.toFixed(4) ?? "—","· эффективное число адресов —",k.effectiveBuyingAddresses?.toFixed(2) ?? "—");
-  console.log("Доля покупок создателя —",percent(k.creatorBuySharePct),
-    "· прямые получатели —",percent(k.directCreatorRecipientBuySharePct),
-    "· узкие общие отправители —",percent(k.narrowSenderRecipientBuySharePct));
-  console.log("Объединение без повторов —",k.linkedRecipientCount,"адресов ·",percent(k.linkedRecipientBuySharePct),
-    "· пересечение категорий —",k.directAndNarrowOverlap ?? "—",
-    "· получателей от широких отправителей —",k.broadSenderRecipients);
-  if (r.fundingGroups.length) console.table(r.fundingGroups.map(g=>({
-    "Отправитель SOL":g.sender,"Получателей":g.recipientCount,"Доля покупок":percent(g.observedBuySharePct),
-    "Повторных покупателей":g.repeatRecipientCount,
-    "Доля повторных покупок":percent(g.repeatRecipientBuySharePct),
-    "Прежних запусков":g.repeatPriorLaunchCount,"Широкий охват":g.broad?"да":"—",
-  })));
-  console.log("Доли покупок не отражают балансы, долю эмиссии, вложенный капитал или общий контроль.");
-  const rh=r.repeatHistory;
-  console.log("Повторные ранние покупатели —",rh.repeatBuyerCount,"· их доля текущих покупок —",
-    percent(rh.repeatBuyerCurrentBuySharePct),"· на 2+ прошлых запусках —",rh.multiLaunchBuyerCount,
-    "· их доля —",percent(rh.multiLaunchBuyerCurrentBuySharePct));
-  console.log("Исторические когорты —",r.sources.priorLaunchesQueryable?"сравнимы по доступной локальной базе":"сравнение недоступно",
-    "· запусков проверено —",rh.priorLaunchesExamined,"· превышен лимит —",rh.priorLaunchesOverLimit,
-    "· неполных ранних окон —",rh.priorLaunchesIncompleteEarlyWindow);
-  if (rh.cohorts.length) console.table(rh.cohorts.map(g=>({
-    "Прошлый mint":g.mint,"Дата":g.created===null?"—":new Date(g.created*1000).toISOString(),
-    "Повторных адресов":g.repeatBuyerCount,"Покупок сейчас":g.currentBuyTokens,
-    "Доля текущих покупок, %":g.currentBuySharePct?.toFixed(2)??"—",
-    "Примеры адресов":g.members.map(m=>m.wallet).join(", "),
-  })));
-  if (!r.sources.priorLaunchesQueryable) console.log("Нулевые показатели повторов не означают, что повторяющихся адресов нет: история недоступна.");
-  const fg=r.fundingGraph;
-  console.log("Граф переводов SOL —",fg.status,"· проекции кошельков —",percent(fg.currentWalletProjectionPct),
-    "· отслеживается покупателей —",fg.trackedBuyerCount,"из",fg.candidateBuyerCount);
-  console.log("Внутренние переводы —",fg.internalTransferCount,"·",fg.internalObservedSol.toFixed(4),"SOL",
-    "· внешнее финансирование —",fg.externalFundingTransferCount,"переводов от",fg.externalFunderCount,
-    "отправителей ·",fg.externalObservedSol.toFixed(4),"SOL");
-  console.log("Направленные циклы —",fg.cycle2Count,"двухадресных ·",fg.cycle3Count,"трёхадресных",
-    "· циклы не доказывают возврат тех же монет или общий контроль.");
-  if (fg.edges.length) console.table(fg.edges.map(e=>({
-    "Откуда":e.from,"Куда":e.to,"Переводов":e.transferCount,
-    "Наблюдаемый объём SOL":e.observedSol.toFixed(4),
-  })));
-  if (fg.cycles.length) console.table(fg.cycles.map(c=>({
-    "Цикл":c.wallets.join(" → "),"Секунд":c.spanSeconds,
-    "Объём по рёбрам, SOL":c.observedSolOnEdges.toFixed(4),
-  })));
-  const cross=r.crossLaunchFunding;
-  console.log("Финансирование между запусками —",cross.status,
-    "· покрытие истории —",percent(cross.fundingEvidenceCoveragePct),
-    "· покрытие проекциями кошельков —",percent(cross.walletProjectionCoveragePct));
-  console.log("Повторные источники —",cross.recurrentFundingSourceCount,
-    "· повторные корни цепочек —",cross.recurrentRelayRootCount,
-    "· источники финансирования создателя —",cross.recurrentCreatorFunderCount,
-    "· усечённых запусков —",cross.truncatedLaunchCount,
-    "· ограниченных relay-выборок —",cross.relayPathsTruncatedLaunchCount);
-  if(cross.recurrentFunders.length)console.table(cross.recurrentFunders.map(f=>({
-    "Источник":f.sender,"Запусков":f.launchCount,"Разных получателей":f.uniqueRecipientCount,
-    "Есть в текущем":f.presentInCurrentLaunch?"да":"нет",
-    "Объём переводов SOL":f.observedSolAcrossLaunches.toFixed(4),
-  })));
   if(cross.recurrentRelayRoots.length)console.table(cross.recurrentRelayRoots.map(f=>({
     "Корень":f.root,"Запусков":f.launchCount,"Цепочек":f.pathCount,
     "Промежуточных кошельков":f.viaWalletCount,"Покупателей":f.recipientWalletCount,
   })));
+  if(cross.recurrentMultiHopRoots.length)console.table(cross.recurrentMultiHopRoots.flatMap(f=>
+    f.launches.flatMap(l=>l.examples.map(e=>({
+      "Корень":f.root,"Mint":l.mint,"Переводов":e.hopCount,
+      "Маршрут":e.wallets.join(" → "),
+    }))).slice(0,20)));
   if(cross.recurrentCreatorFunders.length)console.table(cross.recurrentCreatorFunders.map(f=>({
     "Источник":f.sender,"Запусков":f.launchCount,
     "Наблюдаемый объём SOL":f.observedSolAcrossLaunches.toFixed(4),
