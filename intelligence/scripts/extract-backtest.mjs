@@ -1,3 +1,4 @@
+import {riskTable} from "./manipulation-risk.mjs";
 import {launchReview} from "./launch-review.mjs";
 import {rankDevelopers,observeEarly} from "./developer-ranking.mjs";
 import {inspectLaunches,rpcCoverage} from "./extract-rpc.mjs";
@@ -232,7 +233,9 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const starts=parseSampleStarts(process.argv[2]);
     const args=process.argv.slice(3);
-    const paths=args.filter(x=>x!=="--rpc");
+    const table=args.includes("--risk-table");
+    if(table && !args.includes("--rpc"))throw Error("risk_table_requires_rpc");
+    const paths=args.filter(x=>x!=="--rpc" && x!=="--risk-table");
     if(paths.length>1)throw Error("invalid_arguments");
     const reports=paths.length?lines(readFileSync(paths[0],"utf8")):[];
     const data=await fetchSamples(starts,process.env.EXTRACT_API_KEY);
@@ -241,9 +244,11 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
       audit=await inspectLaunches(data.launches,process.env.EXTRACT_API_KEY);
       data.launches=data.launches.map((l,i)=>({...l,creator:audit[i].creatorSigned?audit[i].creator:null}));
     }
-    console.log(JSON.stringify({...evaluate(data,reports,audit),rpc:audit?rpcCoverage(audit):undefined,audit},null,2));
+    const report=evaluate(data,reports,audit);
+    console.log(table?riskTable(report.launchReview):
+      JSON.stringify({...report,rpc:audit?rpcCoverage(audit):undefined,audit},null,2));
   }catch(e){
-    console.error(/^extract_http_\d+$/.test(e.message)?e.message:"extract_backtest_failed");
+    console.error(e.message==="risk_table_requires_rpc"?"--risk-table требует --rpc":/^extract_http_\d+$/.test(e.message)?e.message:"extract_backtest_failed");
     process.exitCode=1;
   }
 }
