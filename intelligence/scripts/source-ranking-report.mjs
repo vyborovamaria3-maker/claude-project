@@ -39,7 +39,7 @@ export function xAudience(posts, now) {
   const blockers = [...result.blockers];
   const createdMs = dateMillis(createdAt);
   if (Object.values(profile).includes(null) || createdMs === null || createdMs > now) blockers.push("incomplete_profile");
-  const metricTimes = posts.map(row=>dateMillis(row.metrics_observed_at)).filter(value=>value!==null && value<=now);
+  const metricTimes = posts.map(row=>dateMillis(row.metrics_observed_at)).filter((value)=>value!==null && value<=now);
   const observationAgeMinutes = metricTimes.length ? (now-Math.max(...metricTimes))/60000 : null;
   if (observationAgeMinutes === null) blockers.push("missing_observation_time");
   else if (observationAgeMinutes > 48*60) blockers.push("stale_observation");
