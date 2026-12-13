@@ -85,7 +85,37 @@ function transferSample(db,mint,cohort,enabled) {
   return {current,links,available:true};
 }
 
-function previousLaunches(db,tables,read,mint,cohort,now) {
+const priorFundingMaxRows = 10000;
+
+function priorFundingSample(db,created,buyerRows,creator,enabled) {
+  const tracked=buyerRows.slice(0,walletPolicy.fundingGraphWalletLimit);
+  const ids=new Set(tracked.map(b=>b.wallet));
+  if(creator && Number.isSafeInteger(created))ids.add(creator);
+  const base={candidateBuyerCount:buyerRows.length,trackedBuyerCount:tracked.length,
+    trackedWalletCount:ids.size,truncated:buyerRows.length>tracked.length};
+  if(!enabled || !ids.size)return {...base,available:false,status:"unavailable",
+    currentWalletCount:0,transfers:[]};
+  const input=JSON.stringify([...ids]);
+  const current=db.prepare(`SELECT wallet FROM chain_forensic_wallet_sync
+    WHERE wallet IN (SELECT value FROM json_each(?)) AND revision=?
+      AND decoder_version=? AND raw_revision_sum>=0`).all(input,REVISION,DECODER_VERSION);
+  const stmt=db.prepare(`SELECT a.wallet,a.counterparty,a.kind,a.block_time AS at,
+    a.signature,a.amount_tokens AS quantity,a.mint ${verifiedActivity}
+    WHERE a.wallet IN (SELECT value FROM json_each(?))
+      AND a.block_time BETWEEN ? AND ? AND a.kind IN ('sol_transfer_in','sol_transfer_out')
+    LIMIT ?`);
+  const transfers=stmt.all(REVISION,DECODER_VERSION,input,
+    created-walletPolicy.fundingLookbackSeconds,created+walletPolicy.earlySeconds,
+    priorFundingMaxRows+1);
+  if(transfers.length>priorFundingMaxRows)return {...base,available:false,status:"over_limit",
+    currentWalletCount:current.length,transfers:[]};
+  return {...base,available:true,
+    status:current.length===0?"no_current_wallet_projections":
+      transfers.length?"observed":"no_observed_links",
+    currentWalletCount:current.length,transfers};
+}
+
+function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
   const dev = cohort.creator.address;
   if (!read || !dev || cohort.creator.created===null || cohort.launchTimeConflict) return [];
   const rows = db.prepare(`SELECT d.mint,d.created_at AS created FROM dev_tokens d
@@ -104,7 +134,23 @@ function previousLaunches(db,tables,read,mint,cohort,now) {
       // cohort create repeat-buyer evidence or abort the current report.
       return {mint:r.mint,created:r.created,buyers:[],exit:"over_limit",cohortAvailable:false};
     }
-    const buyers = [...new Set(early.filter(t=>t.side==="buy").map(t=>t.wallet))];
+    const orderedEarly=early.slice().sort((a,b)=>a.at-b.at ||
+      a.signature.localeCompare(b.signature) || a.leg-b.leg);
+    const buyers = [...new Set(orderedEarly.filter(t=>t.side==="buy").map(t=>t.wallet))].sort();
+    const firstBuys=new Map();
+    for(const trade of orderedEarly){
+      if(trade.side!=="buy" || trade.wallet===dev)continue;
+      const row=firstBuys.get(trade.wallet)??{wallet:trade.wallet,first:trade.at,
+        firstSignature:trade.signature,tokens:0};
+      row.tokens+=trade.tokens;
+      if(trade.at<row.first || (trade.at===row.first && trade.signature.localeCompare(row.firstSignature)<0)){
+        row.first=trade.at;row.firstSignature=trade.signature;
+      }
+      firstBuys.set(trade.wallet,row);
+    }
+    const fundingBuyers=[...firstBuys.values()].sort((a,b)=>b.tokens-a.tokens ||
+      a.first-b.first || a.wallet.localeCompare(b.wallet));
+    const funding=priorFundingSample(db,r.created,fundingBuyers,dev,forensicReady);
     let exit = "immature";
     const horizon = r.created+walletPolicy.followSeconds;
     // The historical comparison must have ended before this launch.
@@ -121,7 +167,14 @@ function previousLaunches(db,tables,read,mint,cohort,now) {
         }
       }
     }
-    return {mint:r.mint,created:r.created,buyers,exit,cohortAvailable:true};
+    return {mint:r.mint,created:r.created,buyers,exit,cohortAvailable:true,
+      fundingAvailable:funding.available,fundingStatus:funding.status,
+      fundingBuyers:fundingBuyers.slice(0,walletPolicy.fundingGraphWalletLimit),
+      fundingTransfers:funding.transfers,
+      fundingCandidateBuyerCount:funding.candidateBuyerCount,
+      fundingTrackedWalletCount:funding.trackedWalletCount,
+      fundingCurrentWalletCount:funding.currentWalletCount,
+      fundingTruncated:funding.truncated};
   });
 }
 
@@ -163,13 +216,17 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
   }
   const cohort = collectCohort(claims,trades,now);
   const {links,current,available:transferEvidenceAvailable} = transferSample(db,mint,cohort,forensicReady);
-  const prior = previousLaunches(db,tables,read,mint,cohort,now);
+  const priorLaunchesQueryable=Boolean(read && cohort.creator.address &&
+    cohort.creator.created!==null && !cohort.launchTimeConflict);
+  const prior = previousLaunches(db,tables,read,mint,cohort,now,forensicReady);
   return {
-    ...summarizeWallets(mint,now,cohort,links,current,prior,limit,launch,transferEvidenceAvailable),
+    ...summarizeWallets(mint,now,cohort,links,current,prior,limit,launch,transferEvidenceAvailable,priorLaunchesQueryable),
     sources:{launchEvidenceSupplied:chainFull!==undefined,tradeSource,tradeRows:trades.length,forensicSchemaPresent:forensicReady,
       creatorTables:["dev_tokens","dev_forensics_analyses"].filter(t=>tables.has(t)),
-      priorLaunchesQueryable:Boolean(read && cohort.creator.address && cohort.creator.created!==null && !cohort.launchTimeConflict),
+      priorLaunchesQueryable,
       priorLaunchesOverLimit:prior.filter(p=>p.cohortAvailable===false).length,
-      priorLaunchesWithObservedBuys:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==cohort.creator.address)).length},
+      priorLaunchesWithObservedBuys:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==cohort.creator.address)).length,
+      priorLaunchesWithFundingEvidence:prior.filter(p=>p.cohortAvailable!==false && p.fundingAvailable===true).length,
+      priorLaunchesFundingUnavailable:prior.filter(p=>p.cohortAvailable!==false && p.fundingAvailable!==true).length},
   };
 }
