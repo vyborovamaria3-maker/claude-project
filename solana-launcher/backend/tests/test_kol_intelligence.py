@@ -14,6 +14,7 @@ from app.models.kol_intelligence import (
     KOLWalletMetric,
 )
 from app.services.kol_metrics import refresh_kol_metrics
+from app.services.kol_intelligence import build_kol_token_intelligence
 from sqlalchemy import func, select
 from tests.conftest import TEST_BACKEND_API_KEY, TEST_KOL_INTERNAL_KEY
 
@@ -324,3 +325,76 @@ async def test_advanced_kol_enrichment_fails_open(monkeypatch, test_app):
         # The savepoint absorbs the optional enrichment failure and leaves the
         # surrounding session usable by the base Advanced Intelligence flow.
         assert (await session.execute(select(func.count(KOLProfile.id)))).scalar_one() == 0
+
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_uses_point_in_time_unique_identities_and_requires_valued_flow(
+    test_app,
+):
+    now = datetime.now(UTC)
+    handles = ["Alpha", "@alpha", "Beta", "Gamma"]
+    mint = "PointInTimeMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        for index, handle in enumerate(handles):
+            wallet_address = f"point-in-time-wallet-{index}"
+            wallet = Wallet(
+                wallet_address=wallet_address,
+                first_seen_date=now - timedelta(days=2),
+                tags=["kol"],
+            )
+            profile = KOLProfile(
+                twitter_handle=handle,
+                confidence=95,
+                verified=True,
+            )
+            session.add_all([wallet, profile])
+            await session.flush()
+            attribution = KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(hours=1),
+                last_seen_at=now,
+            )
+            session.add(attribution)
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet_address,
+                    tx_signature=f"point-in-time-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=10,
+                    price_usd=None,
+                    value_usd=None,
+                    source="test",
+                    occurred_at=(
+                        now - timedelta(hours=2)
+                        if index == 3
+                        else now - timedelta(minutes=30)
+                    ),
+                )
+            )
+
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    # The fourth wallet's event predates attribution and must not be backfilled
+    # into the current KOL identity. Alpha and @alpha are one X identity.
+    assert one_hour["buyers"] == 3
+    assert one_hour["handles"] == ["Alpha", "Beta", "Gamma"]
+    assert len(result["actors"]) == 3
+    # Three apparent buyers without reliable USD valuation are not enough to
+    # claim directional accumulation.
+    assert one_hour["net_flow_usd"] is None
+    assert result["signal"] == "mixed_kol_activity"
+    assert result["ownership_claim"] is False
