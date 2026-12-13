@@ -98,6 +98,12 @@ test("Telegram audience proxy distinguishes known zero from missing and reports 
   assert.equal("organicFollowersEstimate" in zero,false);
   assert.equal(telegramAudience(posts.map(p=>({...p,forwards:null})),now).score,null);
   assert.equal(telegramAudience(posts,now).score,50);
+  const stale=telegramAudience(posts.map(p=>({...p,collectedAtMs:now-72*hour})),now);
+  assert.equal(stale.score,null);
+  assert.ok(stale.blockers.includes("stale_observation"));
+  const spiky=telegramAudience([...posts.slice(0,9),{...posts[9],views:10000,forwards:100}],now);
+  assert.ok(spiky.flags.includes("viral_reach_spike"));
+  assert.equal(spiky.reachSpikeRatio,10);
   const rows=[...calls(),...calls(b)];
   const [high,low]=rankSources("tg",rows,new Map([[a,zero],[b,telegramAudience(posts,now)]]),now);
   assert.equal(high.source,b);
@@ -128,6 +134,9 @@ test("X uses the AQS quality proxy with sample coverage, robust dispersion and o
   assert.equal(xAudience(sample.map(p=>({...p,likes:null})),now).score,null);
   assert.equal(xAudience(sample.map(p=>({...p,created:null})),now).score,null);
   assert.equal(xAudience(sample.map(p=>({...p,metrics_observed_at:null})),now).score,null);
+  const staleX=xAudience(sample.map(p=>({...p,metrics_observed_at:new Date(now-72*hour)})),now);
+  assert.equal(staleX.score,null);
+  assert.ok(staleX.blockers.includes("stale_observation"));
 });
 
 test("oversized samples fail before ranking instead of silently excluding late IDs",async()=>{
