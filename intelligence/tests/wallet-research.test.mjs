@@ -582,10 +582,12 @@ test("cross-launch funding recognizes the same source and relay root with differ
     insert.run(mint,sig("3"),other,start+40,"buy",10);
 
     const currentSource=transfer(sender,buyer,"5",start+5);
+    const currentPreBuyRelay=transfer(buyer,other,"B",start+10);
     const currentRelay=transfer(buyer,other,"6",start+25);
     const priorSource=transfer(sender,priorVia,"9",priorCreated+5);
     const priorRelay=transfer(priorVia,priorTarget,"A",priorCreated+25);
     observe(db,sender,currentSource);observe(db,buyer,currentSource);
+    observe(db,buyer,currentPreBuyRelay);observe(db,other,currentPreBuyRelay);
     observe(db,buyer,currentRelay);observe(db,other,currentRelay);
     observe(db,sender,priorSource);observe(db,priorVia,priorSource);
     observe(db,priorVia,priorRelay);observe(db,priorTarget,priorRelay);
@@ -611,8 +613,12 @@ test("cross-launch funding recognizes the same source and relay root with differ
     assert.equal(relay.pathCount,2);
     assert.equal(relay.viaWalletCount,2);
     assert.equal(relay.recipientWalletCount,2);
-    assert.ok(r.fundingGraph.relayPaths.some(row=>row.root===sender &&
-      row.via===buyer && row.recipient===other));
+    const currentPath=r.fundingGraph.relayPaths.find(row=>row.root===sender &&
+      row.via===buyer && row.recipient===other);
+    assert.ok(currentPath);
+    assert.equal(currentPath.relayTransferCount,1);
+    assert.equal(currentPath.relayObservedSol,0.5);
+    assert.equal(currentPath.relayAt,start+25);
     assert.ok(walletHtml(r).includes("Повторяющиеся цепочки финансирования"));
   }finally{db.close();}
 });
