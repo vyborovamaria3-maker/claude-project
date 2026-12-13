@@ -83,7 +83,8 @@ test("Helius batch identity enriches exchange and unknown rows with provenance a
   assert.equal(result.walletLabels.providerAddressesUnlabeled,1);
   assert.equal(result.walletLabels.estimatedCredits,100);
   assert.equal(result.walletLabels.requestsMade,1);
-  assert.equal(result.walletLabels.crossDeveloperAssessment.sharedRootCount,2);
+  assert.equal(result.walletLabels.crossDeveloperAssessment.totalSharedRootCount,2);
+  assert.equal(result.walletLabels.crossDeveloperAssessment.displayedSharedRootCount,2);
   assert.equal(result.walletLabels.crossDeveloperAssessment.serviceOrInfrastructureLabelCount,1);
   assert.equal(result.walletLabels.crossDeveloperAssessment.centralizedExchangeLabelCount,1);
   assert.equal(result.walletLabels.crossDeveloperAssessment.unclassifiedRootCount,1);
