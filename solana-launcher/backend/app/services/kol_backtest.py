@@ -58,7 +58,14 @@ def _percentile(values: list[float], percentile: float) -> float | None:
 
 
 def _round(value: float | None, digits: int = 3) -> float | None:
-    return round(value, digits) if value is not None else None
+    return round(value, digits) if value is not None and isfinite(value) else None
+
+
+def _finite_ratio(numerator: float | None, denominator: float | None) -> float | None:
+    if numerator is None or denominator is None or denominator <= 0:
+        return None
+    ratio = numerator / denominator
+    return ratio if isfinite(ratio) else None
 
 
 def _price_at_or_before(
@@ -159,16 +166,8 @@ def _summary(values: list[float]) -> dict[str, Any]:
             "profitFactor": _round(profit_factor, 3),
             "volatilityStdDevPct": _round(volatility),
             "downsideDeviationPct": _round(downside),
-            "returnToVolatility": (
-                _round(mean / volatility, 4)
-                if mean is not None and volatility is not None and volatility > 0
-                else None
-            ),
-            "returnToDownside": (
-                _round(mean / downside, 4)
-                if mean is not None and downside is not None and downside > 0
-                else None
-            ),
+            "returnToVolatility": _round(_finite_ratio(mean, volatility), 4),
+            "returnToDownside": _round(_finite_ratio(mean, downside), 4),
             "interpretation": "descriptive_per_signal_not_portfolio_performance",
         },
     }
