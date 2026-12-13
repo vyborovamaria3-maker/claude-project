@@ -1,0 +1,76 @@
+import { parseArgs } from "node:util";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import Database from "better-sqlite3";
+import { parseTokenId } from "@claude-project/contracts";
+import { walletHtml } from "./wallet-html.mjs";
+import { readWalletEvidence } from "./wallet-evidence.mjs";
+
+export function parseWalletArgs(args) {
+  const {values,tokens} = parseArgs({args,tokens:true,options:{
+    mint:{type:"string"}, limit:{type:"string"}, json:{type:"boolean"}, html:{type:"boolean"}, help:{type:"boolean"},
+  }});
+  if (values.help) return {help:true};
+  if (new Set(tokens.map(t=>t.name)).size !== tokens.length) throw new Error("duplicate_option");
+  if (values.json && values.html) throw new TypeError("choose_one_format");
+  const value = values.mint ?? "";
+  const parsed = parseTokenId(value.startsWith("solana:") ? value : "solana:"+value);
+  if (!parsed) throw new TypeError("invalid_mint");
+  if (values.limit!==undefined && !/^(?:[1-9]\d?|100)$/.test(values.limit)) throw new RangeError("invalid_limit");
+  return {mint:parsed.mint,limit:Number(values.limit??20),json:values.json??false,html:values.html??false};
+}
+
+export function localWalletReport(options,env=process.env) {
+  if (!env.SOLANA_TRADE_DB_PATH?.trim()) throw new Error("missing_trade_db_path");
+  const db = new Database(env.SOLANA_TRADE_DB_PATH,{readonly:true,fileMustExist:true,timeout:5000});
+  try {
+    db.pragma("query_only = ON");
+    return db.transaction(()=>readWalletEvidence(db,options.mint,{limit:options.limit}))();
+  } finally { db.close(); }
+}
+
+function printReport(r) {
+  const {creator,window,observed,coverage}=r;
+  const dates = t => t===null ? "—" : new Date(t*1000).toISOString();
+  const anchor = {stored_creation:"время создания из базы",first_observed_buy:"первая видимая покупка",missing:"нет данных"};
+  console.log(r.tokenId);
+  console.log("Создатель по базе —",creator.address ?? (creator.status==="conflict" ? "противоречивые данные" : "неизвестен"));
+  console.log("Начало окна —",dates(window.start),anchor[window.anchor]);
+  console.log("Продажи создателя за первые 24 ч, токенов —",creator.observedSales?.tokens ?? "нет наблюдений");
+  console.log("Покупатели за 5 мин —", observed.buyerCount, "· доля пяти крупнейших в объёме покупок —",
+    observed.topFiveBuySharePct===null ? "—" : observed.topFiveBuySharePct.toFixed(2)+"%");
+  console.log("К проверке —",observed.reviewCount,"· групп с общим отправителем SOL —",observed.fundingGroupCount);
+  console.log("Проверено прежних запусков —",creator.priorLaunchesExamined,
+    "· повторных покупателей —",observed.repeatBuyerCount);
+  if (observed.reviewBuySharePct!==null) console.log("Доля покупок у адресов к проверке —",
+    observed.reviewBuySharePct.toFixed(2)+"%","· позже продавали —",observed.reviewWithLaterSales);
+  console.log("Актуальные данные по кошелькам в выборке —",coverage.buyerProjectionsCurrent,"из",observed.buyerProfiles);
+  if (window.launchTimeConflict) console.log("Покупка предшествует указанному времени запуска. Использована первая видимая покупка.");
+  if (window.followElapsed===false) console.log("24 часа с начала окна ещё не прошли.");
+  if (!r.sources.forensicSchemaPresent) console.log("История переводов недоступна.");
+  const labels={creator_transfer_before_buy:"перевод от создателя",common_sol_sender:"общий отправитель SOL",repeat_early_buyer:"покупал раньше"};
+  console.table(r.buyers.map(b=>({
+    "Кошелёк":b.wallet,"Секунды":b.delaySeconds,"Доля покупок, %":b.observedBuySharePct.toFixed(2),
+    "Продано, токенов":b.laterSales?.tokens ?? "—","Прошлые запуски":b.priorMints.length,
+    "Связи":b.evidence.map(e=>labels[e]).join(", ")||"—","Проверить":b.review?"да":"—",
+  })));
+  if (r.buyersTruncated) console.log("Показаны первые",r.buyers.length,"профилей из",observed.nonCreatorProfiles);
+  console.log("История может быть неполной. Связи не доказывают общее владение или инсайдерство. Подписи транзакций доступны в --json.");
+}
+
+if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  try {
+    const options = parseWalletArgs(process.argv.slice(2));
+    if (options.help) console.log("wallet:report --mint <Solana address> [--limit 1..100] [--json | --html]   SOLANA_TRADE_DB_PATH");
+    else {
+      const report=localWalletReport(options);
+      if (options.json) console.log(JSON.stringify(report,null,2));
+      else if (options.html) console.log(walletHtml(report));
+      else printReport(report);
+    }
+  } catch (error) {
+    const known=["choose_one_format","invalid_mint","invalid_limit","duplicate_option","missing_trade_db_path","trade_schema_unavailable","wallet_evidence_limit"];
+    console.error("wallet:report",known.includes(error.message)?error.message:"Проверьте аргументы, доступ и версию базы SQLite.");
+    process.exitCode=1;
+  }
+}
