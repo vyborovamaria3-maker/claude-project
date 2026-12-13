@@ -31,6 +31,30 @@ describe("computeAQS", () => {
     expect(result.flags).not.toContain("views far below follower count");
   });
 
+  it("does not treat a paid X Blue badge as identity verification", () => {
+    const base: ProfileInput = {
+      followers: 25_000,
+      following: 900,
+      postsCount: 4_000,
+      createdAt: "2018-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 60,
+      favouritesCount: 4_000,
+      mediaCount: 300,
+      recentPosts: Array.from({ length: 12 }, () => post(8_000, 300, 25)),
+    };
+
+    const withoutBadge = computeAQS(base, Date.parse("2026-09-21T12:00:00Z"));
+    const withBlueBadge = computeAQS(
+      { ...base, blueVerified: true },
+      Date.parse("2026-09-21T12:00:00Z"),
+    );
+
+    expect(withBlueBadge.aqs).toBe(withoutBadge.aqs);
+    expect(withBlueBadge.signals.s1).toBe(withoutBadge.signals.s1);
+  });
+
   it("penalizes inflated followers with weak reach and engagement", () => {
     const input: ProfileInput = {
       followers: 200_000,
