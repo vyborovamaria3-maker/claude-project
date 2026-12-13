@@ -1,4 +1,5 @@
 import { parseArgs } from "node:util";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
@@ -8,7 +9,7 @@ import { readWalletEvidence } from "./wallet-evidence.mjs";
 
 export function parseWalletArgs(args) {
   const {values,tokens} = parseArgs({args,tokens:true,options:{
-    mint:{type:"string"}, limit:{type:"string"}, json:{type:"boolean"}, html:{type:"boolean"}, help:{type:"boolean"},
+    "chain-full":{type:"string"}, mint:{type:"string"}, limit:{type:"string"}, json:{type:"boolean"}, html:{type:"boolean"}, help:{type:"boolean"},
   }});
   if (values.help) return {help:true};
   if (new Set(tokens.map(t=>t.name)).size !== tokens.length) throw new Error("duplicate_option");
@@ -17,15 +18,17 @@ export function parseWalletArgs(args) {
   const parsed = parseTokenId(value.startsWith("solana:") ? value : "solana:"+value);
   if (!parsed) throw new TypeError("invalid_mint");
   if (values.limit!==undefined && !/^(?:[1-9]\d?|100)$/.test(values.limit)) throw new RangeError("invalid_limit");
-  return {mint:parsed.mint,limit:Number(values.limit??20),json:values.json??false,html:values.html??false};
+  if (values["chain-full"]==="") throw new TypeError("invalid_launch_file");
+  return {chainFullPath:values["chain-full"],mint:parsed.mint,limit:Number(values.limit??20),json:values.json??false,html:values.html??false};
 }
 
 export function localWalletReport(options,env=process.env) {
   if (!env.SOLANA_TRADE_DB_PATH?.trim()) throw new Error("missing_trade_db_path");
+  const chainFull=options.chainFullPath ? JSON.parse(readFileSync(options.chainFullPath,"utf8")) : undefined;
   const db = new Database(env.SOLANA_TRADE_DB_PATH,{readonly:true,fileMustExist:true,timeout:5000});
   try {
     db.pragma("query_only = ON");
-    return db.transaction(()=>readWalletEvidence(db,options.mint,{limit:options.limit}))();
+    return db.transaction(()=>readWalletEvidence(db,options.mint,{limit:options.limit,chainFull}))();
   } finally { db.close(); }
 }
 
@@ -48,20 +51,37 @@ function printReport(r) {
   if (window.launchTimeConflict) console.log("Покупка предшествует указанному времени запуска. Использована первая видимая покупка.");
   if (window.followElapsed===false) console.log("24 часа с начала окна ещё не прошли.");
   if (!r.sources.forensicSchemaPresent) console.log("История переводов недоступна.");
+  const {snipers,bundles,roundTrips,selling,history,ambiguousSignatures}=r.patterns;
+  const percent=x=>x==null ? "—" : x.toFixed(2)+"%";
+  console.log("Покупатели за первые 5 с —",snipers.fastBuyerCount ?? "—",
+    "· в слот запуска или следующий —",snipers.observedCount ?? "нет данных");
+  if (snipers.conflict) console.log("В базе есть сделки до заявленного слота запуска.");
+  console.log("Группы входа в одном слоте —",bundles.sameSlotGroups ?? "—",
+    "· с общим отправителем SOL —",bundles.groupsWithCommonSender ?? "—");
+  console.log("Повторные быстрые циклы —",roundTrips.walletCount,"кошельков · доля видимого оборота —",
+    percent(roundTrips.observedTurnoverPct));
+  console.log("Пик за 30 с —",selling.mostSellers,"продавцов · максимальная доля при 3+ продавцах —",
+    percent(selling.peak?.earlyBuySharePct));
+  console.log("Порог массовых продаж —",selling.burstObserved===null ? "мало данных" :
+    selling.burstObserved ? "достигнут" : "не зафиксирован в выборке");
+  console.log("На прошлых запусках —",history.bursts,"из",history.evaluated,
+    "· наблюдаемая частота —",percent(history.observedRate===null ? null : history.observedRate*100));
+  if (ambiguousSignatures) console.log("Неоднозначных транзакций исключено из анализа синхронности —",ambiguousSignatures);
+  console.log("Совпадения во времени и повторные сделки требуют проверки. Вероятность будущей распродажи не рассчитана.");
   const labels={creator_transfer_before_buy:"перевод от создателя",common_sol_sender:"общий отправитель SOL",repeat_early_buyer:"покупал раньше"};
   console.table(r.buyers.map(b=>({
     "Кошелёк":b.wallet,"Секунды":b.delaySeconds,"Доля покупок, %":b.observedBuySharePct.toFixed(2),
     "Продано, токенов":b.laterSales?.tokens ?? "—","Прошлые запуски":b.priorMints.length,
     "Связи":b.evidence.map(e=>labels[e]).join(", ")||"—","Проверить":b.review?"да":"—",
   })));
-  if (r.buyersTruncated) console.log("Показаны первые",r.buyers.length,"профилей из",observed.nonCreatorProfiles);
+  if (r.buyersTruncated) console.log("Показано профилей —",r.buyers.length,"из",observed.buyerProfiles);
   console.log("История может быть неполной. Связи не доказывают общее владение или инсайдерство. Подписи транзакций доступны в --json.");
 }
 
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {
     const options = parseWalletArgs(process.argv.slice(2));
-    if (options.help) console.log("wallet:report --mint <Solana address> [--limit 1..100] [--json | --html]   SOLANA_TRADE_DB_PATH");
+    if (options.help) console.log("wallet:report --mint <Solana address> [--limit 1..100] [--chain-full file.json] [--json | --html]   SOLANA_TRADE_DB_PATH");
     else {
       const report=localWalletReport(options);
       if (options.json) console.log(JSON.stringify(report,null,2));
@@ -69,7 +89,7 @@ if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)
       else printReport(report);
     }
   } catch (error) {
-    const known=["choose_one_format","invalid_mint","invalid_limit","duplicate_option","missing_trade_db_path","trade_schema_unavailable","wallet_evidence_limit"];
+    const known=["launch_mint_mismatch","invalid_launch_file","choose_one_format","invalid_mint","invalid_limit","duplicate_option","missing_trade_db_path","trade_schema_unavailable","wallet_evidence_limit"];
     console.error("wallet:report",known.includes(error.message)?error.message:"Проверьте аргументы, доступ и версию базы SQLite.");
     process.exitCode=1;
   }
