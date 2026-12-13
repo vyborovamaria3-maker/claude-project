@@ -17,6 +17,16 @@ type HorizonStats = {
   winRate: number | null;
   avgDirectionalReturnPct: number | null;
   medianDirectionalReturnPct: number | null;
+  risk?: {
+    averageWinPct: number | null;
+    averageLossPct: number | null;
+    profitFactor: number | null;
+    volatilityStdDevPct: number | null;
+    downsideDeviationPct: number | null;
+    returnToVolatility: number | null;
+    returnToDownside: number | null;
+    interpretation: string;
+  };
 };
 
 type SignalOutcome = {
@@ -85,7 +95,7 @@ export default function KOLBacktestPanel() {
   const [lookbackDays, setLookbackDays] = useState(90);
   const [minKols, setMinKols] = useState(3);
   const [minConfidence, setMinConfidence] = useState(70);
-  const [strictAttributionTime, setStrictAttributionTime] = useState(false);
+  const [strictAttributionTime, setStrictAttributionTime] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<BacktestResponse | null>(null);
@@ -192,6 +202,25 @@ export default function KOLBacktestPanel() {
                     <div className="mt-3 grid grid-cols-2 gap-2 text-[10px]">
                       <div><div className="text-content-faint">Median</div><div className="mt-0.5 font-mono text-content">{percent(stats?.medianDirectionalReturnPct)}</div></div>
                       <div><div className="text-content-faint">Average</div><div className="mt-0.5 font-mono text-content">{percent(stats?.avgDirectionalReturnPct)}</div></div>
+                    </div>
+                    <div className="mt-3 border-t border-bg-border pt-2.5">
+                      <div className="grid grid-cols-2 gap-2 text-[10px]">
+                        <div>
+                          <div className="text-content-faint">Profit factor</div>
+                          <div className="mt-0.5 font-mono font-semibold text-content">
+                            {stats?.risk?.profitFactor == null ? "—" : stats.risk.profitFactor.toFixed(2)}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-content-faint">Downside deviation</div>
+                          <div className="mt-0.5 font-mono text-content">
+                            {percent(stats?.risk?.downsideDeviationPct)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2 text-[9px] leading-4 text-content-faint">
+                        Risk statistics are descriptive per signal, not a simulated portfolio.
+                      </div>
                     </div>
                   </div>
                 );
