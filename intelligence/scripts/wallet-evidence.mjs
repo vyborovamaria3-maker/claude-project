@@ -198,17 +198,25 @@ function crossDeveloperLaunches(db,tables,read,mint,cohort,now,forensicReady) {
   const forensicConflict=tables.has("dev_forensics_analyses")
     ? "AND NOT EXISTS (SELECT 1 FROM dev_forensics_analyses f WHERE f.source_mint=d.mint AND f.creator<>d.creator)"
     : "";
-  const rows=db.prepare(`SELECT d.mint,d.creator,MIN(d.created_at) AS created
-    FROM dev_tokens d
-    WHERE d.creator<>? AND d.mint<>? AND d.created_at>0
-      AND d.created_at>=? AND d.created_at<=?
-      AND NOT EXISTS (SELECT 1 FROM dev_tokens t WHERE t.mint=d.mint AND t.creator<>d.creator)
-      ${forensicConflict}
-    GROUP BY d.mint,d.creator
-    HAVING COUNT(DISTINCT d.created_at)=1
-    ORDER BY created DESC,d.mint LIMIT ?`).all(
+  const rows=db.prepare(`WITH candidates AS (
+      SELECT d.mint,d.creator,MIN(d.created_at) AS created
+      FROM dev_tokens d
+      WHERE d.creator<>? AND d.mint<>? AND d.created_at>0
+        AND d.created_at>=? AND d.created_at<=?
+        AND NOT EXISTS (SELECT 1 FROM dev_tokens t WHERE t.mint=d.mint AND t.creator<>d.creator)
+        ${forensicConflict}
+      GROUP BY d.mint,d.creator
+      HAVING COUNT(DISTINCT d.created_at)=1
+    ), ranked AS (
+      SELECT mint,creator,created,
+        ROW_NUMBER() OVER (PARTITION BY creator ORDER BY created DESC,mint) AS creator_rank
+      FROM candidates
+    )
+    SELECT mint,creator,created FROM ranked
+    WHERE creator_rank<=? ORDER BY created DESC,mint LIMIT ?`).all(
       creator,mint,created-walletPolicy.crossDeveloperLookbackSeconds,
-      created-walletPolicy.earlySeconds,walletPolicy.crossDeveloperLaunchLimit+1);
+      created-walletPolicy.earlySeconds,walletPolicy.crossDeveloperLaunchesPerCreatorLimit,
+      walletPolicy.crossDeveloperLaunchLimit+1);
   const truncated=rows.length>walletPolicy.crossDeveloperLaunchLimit;
   let invalidCount=0;
   const launches=rows.slice(0,walletPolicy.crossDeveloperLaunchLimit).flatMap(row=>{
