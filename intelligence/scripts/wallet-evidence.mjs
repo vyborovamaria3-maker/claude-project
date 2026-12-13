@@ -28,7 +28,8 @@ function tradeReader(db,tables) {
   // Legacy databases may have neither slot nor Jito-tip columns.
   function optional(table) {
     const fields = new Set(db.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(row=>row.name));
-    return [fields.has("slot") ? "slot" : "NULL AS slot",
+    return [fields.has("amount_sol") ? "amount_sol AS sol" : "NULL AS sol",
+      fields.has("slot") ? "slot" : "NULL AS slot",
       fields.has("jito_tip_lamports") ? "jito_tip_lamports AS tipLamports" : "NULL AS tipLamports"].join(",");
   }
   const parts = [];
@@ -61,7 +62,7 @@ const verifiedActivity = `
 
 function forensicTrades(db,mint,from,to) {
   return bounded(db.prepare(`SELECT a.signature,a.leg_index AS leg,a.wallet,a.kind AS side,
-    a.block_time AS at,a.amount_tokens AS tokens,a.slot ${verifiedActivity}
+    a.block_time AS at,a.amount_tokens AS tokens,a.amount_sol AS sol,1 AS forensicSource,a.slot ${verifiedActivity}
     WHERE a.mint=? AND a.kind IN ('buy','sell') AND a.block_time BETWEEN ? AND ? LIMIT ?`),
     REVISION,DECODER_VERSION,mint,from,to);
 }
@@ -120,6 +121,33 @@ function priorFundingSample(db,created,buyerRows,creator,enabled) {
     currentWalletCount:current.length,transfers};
 }
 
+// Only unambiguous round trips. Never infer order within one second.
+function closedSamples(rows,firstBuys,now) {
+  const samples=new Map();
+  const seen=new Set();
+  const source=rows[0]?.forensicSource;
+  for(const t of rows){
+    if(t.forensicSource!==source)return [];
+    if(!firstBuys.has(t.wallet))continue;
+    const key=t.signature+":"+t.leg;
+    if(seen.has(key) || !validTrade(t,now))return [];
+    seen.add(key);
+    const s=samples.get(t.wallet)??{wallet:t.wallet,bought:0,sold:0,cost:0,proceeds:0,
+      lastBuy:0,firstSale:Infinity,priced:true};
+    samples.set(t.wallet,s);
+    const lamports=Math.round(t.sol*1e9);
+    if(!Number.isFinite(t.sol) || !Number.isSafeInteger(lamports) || lamports<=0){s.priced=false;continue;}
+    if(t.side==="buy"){
+      s.bought+=t.tokens;s.cost+=lamports;s.lastBuy=Math.max(s.lastBuy,t.at);
+    }else{
+      s.sold+=t.tokens;s.proceeds+=lamports;s.firstSale=Math.min(s.firstSale,t.at);
+    }
+  }
+  return [...samples.values()].filter(s=>s.priced && s.lastBuy<s.firstSale &&
+    s.bought>0 && s.bought===s.sold && Number.isFinite(s.bought) && Number.isSafeInteger(s.cost+s.proceeds))
+    .map(s=>({wallet:s.wallet,grossSol:(s.proceeds-s.cost)/1e9}));
+}
+
 function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
   const dev = cohort.creator.address;
   if ((!read && !forensicReady) || !dev || cohort.creator.created===null || cohort.launchTimeConflict) return [];
@@ -137,9 +165,10 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
       fundingTrackedWalletCount:0,fundingCurrentWalletCount:0,fundingTruncated:false,
     };
     const end=completeEarlyEnd;
-    let early;
+    let early,rawEarly;
     try {
-      early = readTradeWindow(db,read,forensicReady,r.mint,r.created,end-1).filter(t=>validTrade(t,now));
+      rawEarly=readTradeWindow(db,read,forensicReady,r.mint,r.created,end-1);
+      early=rawEarly.filter(t=>validTrade(t,now));
     } catch (error) {
       if (error.message!=="wallet_evidence_limit") throw error;
       // The prior launch is omitted entirely rather than letting a partial
@@ -163,6 +192,7 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
     const fundingBuyers=[...firstBuys.values()].sort((a,b)=>b.tokens-a.tokens ||
       a.first-b.first || a.wallet.localeCompare(b.wallet));
     const funding=priorFundingSample(db,r.created,fundingBuyers,dev,forensicReady);
+    let closed=[];
     let exit = "immature";
     const horizon = r.created+walletPolicy.followSeconds;
     // The historical comparison must have ended before this launch.
@@ -170,7 +200,10 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
       exit = "sparse";
       if (buyers.filter(wallet=>wallet!==dev).length>=patternPolicy.minimumSellers) {
         try {
-          const tail = readTradeWindow(db,read,forensicReady,r.mint,end,horizon-1).filter(t=>validTrade(t,now));
+          const rawTail=readTradeWindow(db,read,forensicReady,r.mint,end,horizon-1);
+          const tail=rawTail.filter(t=>validTrade(t,now));
+          if(rawEarly.length+rawTail.length<=maxRows)
+            closed=closedSamples([...rawEarly,...rawTail],firstBuys,now);
           exit = early.length+tail.length>maxRows ? "over_limit" :
             historicalExit([...early,...tail],r.created,dev,walletPolicy.earlySeconds,walletPolicy.followSeconds);
         } catch (error) {
@@ -179,7 +212,7 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
         }
       }
     }
-    return {mint:r.mint,created:r.created,buyers,exit,cohortAvailable:true,
+    return {mint:r.mint,created:r.created,buyers,exit,closed,cohortAvailable:true,
       fundingAvailable:funding.available,fundingStatus:funding.status,
       fundingBuyers:fundingBuyers.slice(0,walletPolicy.fundingGraphWalletLimit),
       fundingTransfers:funding.transfers,

@@ -145,3 +145,9 @@ Three-transfer SOL paths now have a separate quota and per-launch and recurrent-
 - Base #260 includes #242–252 and #256–258. #259 and #260 branched from #258. This integration preserves both wallet reports, resolves the two documentation conflicts and includes three-transfer paths in cross-developer comparisons.
 - #255 branched from #247. Audience freshness and dispersion diagnostics now keep the organic scenario fields from #244. Only usable observations can refresh the score. The Launcher keeps its existing AQS version and estimate contract.
 - #253 and #254 target main independently. They remain outside this branch. The former changes the seed workflow, and the latter conflicts in the Launcher test command. Both heads reported failed security, backtest and predeploy checks. #242 showed action_required. The history scan failed on #243–260. Review these separately before release. No manual dispatch, production activation or merges.
+
+### Same-creator Smart Money research signal
+
+Offline wallet report only. Among early buyers excluding the creator, measure the token volume share attributable to qualifying wallets without observed funding links. Report evaluated volume separately. A null score means insufficient evidence, including missing current wallet projections. A zero requires at least one evaluated buyer. Shared senders including broad infrastructure are conservative exclusions and cannot establish ownership.
+
+Reuse up to 20 previous launches with at least three observed non-creator early buyers and 24h elapsed before the current creation. Require priced buys strictly before sales, exact observed token closure and one trade source per window. At least three distinct qualifying samples per wallet, two thirds positive and positive aggregate gross SOL before fees. Open and missing outcomes are excluded, creating selection bias. Data may have gaps. This heuristic is uncalibrated and does not change live ranking or trading.

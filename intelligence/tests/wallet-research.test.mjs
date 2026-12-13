@@ -894,3 +894,54 @@ test("three-hop evidence survives cross-developer aggregation and result limits"
     assert.ok(walletHtml(report).includes("Общих источников трёхшаговых"));
   }finally{db.close();}
 });
+
+test("smart money uses mature priced round trips and withholds scores without funding",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);
+    db.exec("ALTER TABLE token_trades ADD COLUMN amount_sol REAL");
+    const insert=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?,?)");
+    for(const [i,c] of [..."FGH"].entries()){
+      const at=start-(i+1)*86400;
+      db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(key(c),dev,at);
+      for(const [j,w] of [buyer,other,sender].entries())
+        insert.run(key(c),sig(String(j+2)),w,at+3,"buy",10,1);
+      insert.run(key(c),sig("6"),buyer,at+301,"sell",10,i===2?0.5:2);
+    }
+    const read=()=>readWalletEvidence(db,mint,options);
+    const r=read();
+    assert.equal(r.smartMoney.qualifiedCount,1);
+    assert.equal(r.smartMoney.examples[0].grossSol,1.5);
+    assert.equal(r.smartMoney.score,null);
+    assert.equal(r.smartMoney.status,"incomplete_funding");
+    assert.match(walletHtml(r),/Smart Money/);
+    for(const change of ["amount_sol=NULL","amount_tokens=9","timestamp="+(start-86400+3),
+      "timestamp="+start]){
+      db.exec("SAVEPOINT sample");
+      db.prepare("UPDATE token_trades SET "+change+" WHERE mint=? AND type='sell'").run(key("F"));
+      assert.equal(read().smartMoney.evaluatedCount,0);
+      db.exec("ROLLBACK TO sample");
+      db.exec("RELEASE sample");
+    }
+  }finally{db.close();}
+});
+
+test("smart money removes overlapping funding links once before display limits",()=>{
+  const cohort=collectCohort(claims,[buy(buyer,10),buy(other,12,"3"),buy(sender,14,"4")],now);
+  const history=[..."FGH"].map(c=>({mint:key(c),created:start-86400,buyers:[buyer,other,sender],
+    closed:[buyer,other,sender].map(wallet=>({wallet,grossSol:1}))}));
+  const links=[payment(buyer,dev,-4,"5"),payment(buyer,key("K"),-3,"6"),payment(other,key("K"),-2,"7")];
+  const read=(prior,current=[dev,buyer,other,sender])=>
+    summarizeWallets(mint,now,cohort,links,current,prior,1).smartMoney;
+  const s=read(history);
+  assert.equal(s.examples.length,1);
+  assert.equal(s.qualifiedCount,3);
+  assert.equal(s.linkedCount,2);
+  assert.ok(Math.abs(s.score-100/3)<1e-9);
+  assert.equal(read(history,[dev,buyer]).score,null);
+  const losses=history.map((p,i)=>({...p,closed:p.closed.map(s=>({...s,grossSol:i===2?-2:1}))}));
+  assert.equal(read(losses).score,0);
+  assert.equal(read(losses).qualifiedCount,0);
+  assert.equal(read([history[0],history[1],history[1]]).score,null);
+  assert.equal(read([...history.slice(0,2),{...history[2],created:start-10}]).score,null);
+});

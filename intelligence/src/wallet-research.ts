@@ -21,6 +21,7 @@ type Transfer = {
 type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string; quantity: number };
 type FundingBuyer = { wallet:string; first:number; firstSignature:string; tokens:number };
 type PriorLaunch = {
+  closed?:Array<{wallet:string;grossSol:number}>;
   mint:string; created?:number; buyers:string[]; exit?:HistoricalExit; cohortAvailable?:boolean; cohortStatus?:string;
   fundingAvailable?:boolean; fundingStatus?:string; fundingBuyers?:FundingBuyer[];
   fundingTransfers?:Transfer[]; fundingCandidateBuyerCount?:number;
@@ -1022,6 +1023,46 @@ export function summarizeWallets(
   };
   const directMembers=new Set(profiles.filter(p=>p.directTransferCount>0).map(p=>p.wallet));
   const linkedMembers=new Set([...directMembers,...narrowMembers]);
+  // One result per wallet and prior mint, restricted to fully elapsed windows.
+  const history=new Map<string,Map<string,number>>();
+  for(const p of prior){
+    if(!p.closed || !p.created || !creator.created || p.mint===mint || p.cohortAvailable===false ||
+       p.created+walletPolicy.followSeconds>creator.created)continue;
+    for(const s of p.closed){
+      if(!buyers.has(s.wallet) || !Number.isFinite(s.grossSol))continue;
+      const results=history.get(s.wallet)??new Map<string,number>();
+      results.set(p.mint,s.grossSol);
+      history.set(s.wallet,results);
+    }
+  }
+  const evaluated=profiles.flatMap(p=>{
+    const results=history.get(p.wallet);
+    if(!results || results.size<3)return [];
+    const values=[...results.values()];
+    const wins=values.filter(v=>v>0).length;
+    const lamports=values.reduce((sum,v)=>sum+Math.round(v*1e9),0);
+    if(!Number.isSafeInteger(lamports))return [];
+    const grossSol=lamports/1e9;
+    const linked=linkedMembers.has(p.wallet) || broadMembers.has(p.wallet) ||
+      p.sharedTransferCount>0 || (recipients.get(p.wallet)?.size??0)>0 ||
+      (inbound.get(p.wallet)??[]).some(l=>buyers.has(l.from)) || creatorSenders.has(p.wallet);
+    return [{wallet:p.wallet,launches:results.size,wins,grossSol,linked,
+      qualifies:grossSol>0 && wins*3>=results.size*2,earlyBuyTokens:p.earlyBuyTokens}];
+  });
+  const qualified=evaluated.filter(p=>p.qualifies);
+  const excluded=qualified.filter(p=>p.linked);
+  const ready=!cohort.invalidTrades && cohort.earlyElapsed && cohort.anchor==="stored_creation" && dev &&
+    !cohort.launchTimeConflict && priorLaunchesQueryable && evaluated.length>0 && candidateTotal>0;
+  const fundingReady=transferEvidenceAvailable && !conflicts && !discarded &&
+    current.has(dev??"") && profiles.every(p=>p.walletProjectionCurrent);
+  const smartMoney={
+    policy:"same-creator-closed-sample-v1",
+    status:!ready?"insufficient_history_or_window":!fundingReady?"incomplete_funding":"observed",
+    evaluatedCount:evaluated.length,qualifiedCount:qualified.length,linkedCount:excluded.length,
+    evaluatedBuySharePct:candidateTotal>0?100*(evaluated.reduce((n,p)=>n+p.earlyBuyTokens,0)/candidateTotal):null,
+    score:ready && fundingReady ? 100*(qualified.reduce((n,p)=>n+(p.linked?0:p.earlyBuyTokens),0)/candidateTotal):null,
+    examples:qualified.slice(0,limit),
+  };
   const overlap=[...directMembers].filter(wallet=>narrowMembers.has(wallet)).length;
   const hhi=total>0 ? amounts.reduce((sum,n)=>sum+(n/total)**2,0) : null;
   // Observed purchases by addresses, not balances, supply or common ownership.
@@ -1053,6 +1094,7 @@ export function summarizeWallets(
       cohort.anchor==="stored_creation",launch,recipients,walletPolicy.commonSenderThreshold,
       prior.flatMap(p=>p.exit ? [p.exit] : []),limit),
     concentration,
+    smartMoney,
     repeatHistory,
     fundingGraph,
     crossLaunchFunding:crossLaunchFundingReport,
