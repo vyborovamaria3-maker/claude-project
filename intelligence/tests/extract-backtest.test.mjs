@@ -134,7 +134,10 @@ test("summary reports Wilson uncertainty, quartiles and matched-only baseline",(
   assert.ok(r.pairedBaseline.positiveRate95CI.high>0.75);
   assert.equal(r.signalMatchedBaseline.n,4);
   assert.deepEqual(r.bands.map(row=>row.n),[1,1,1,1]);
-  assert.equal(r.bands[0].positiveRate,0);\n  assert.equal(r.bands[0].positiveRate95CI.low,0);\n  assert.ok(r.bands[0].positiveRate95CI.high>0.7);\n  assert.ok(r.bands[1].positiveRate95CI.low>0.20 && r.bands[1].positiveRate95CI.low<0.21);
+  assert.equal(r.bands[0].positiveRate,0);
+  assert.equal(r.bands[0].positiveRate95CI.low,0);
+  assert.ok(r.bands[0].positiveRate95CI.high>0.7);
+  assert.ok(r.bands[1].positiveRate95CI.low>0.20 && r.bands[1].positiveRate95CI.low<0.21);
   assert.equal(r.uncertainty.includes("do not correct selection bias"),true);
 });
 
