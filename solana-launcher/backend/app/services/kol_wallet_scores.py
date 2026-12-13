@@ -219,7 +219,11 @@ async def build_kol_wallet_scores(
         leads = lead_minutes.get(attribution_id, [])
         scores.append(
             {
-                **info,
+                **{
+                    key: value
+                    for key, value in info.items()
+                    if key not in {"analyticsWalletId", "firstSeenAt"}
+                },
                 "earlyEntryScore": round(sum(entries) / len(entries), 2) if entries else None,
                 "earlyEntrySampleMints": len(entries),
                 "medianLeadMinutesVsCohort": (
