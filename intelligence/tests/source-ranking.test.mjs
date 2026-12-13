@@ -5,8 +5,8 @@ import { sourceReport,xAudience } from "../scripts/source-ranking-report.mjs";
 
 const now=Date.parse("2026-12-10T00:00:00Z"), hour=3600000;
 const a="tg:source:-10010", b="tg:source:-10020";
-const posts=Array.from({length:10},()=>({views:1000,forwards:10}));
-const audiences=new Map([[a,telegramAudience(posts)],[b,telegramAudience(posts)]]);
+const posts=Array.from({length:10},()=>({views:1000,forwards:10,replies:2,collectedAtMs:now-hour}));
+const audiences=new Map([[a,telegramAudience(posts,now)],[b,telegramAudience(posts,now)]]);
 function calls(source=a,size=20,delay=0) {
   return Array.from({length:size},(_,i)=>{
     const published=now-48*hour+delay;
@@ -83,30 +83,49 @@ test("one extreme return cannot dominate the median; risk and low liquidity lowe
   assert.ok(score()<risky);
 });
 
-test("Telegram reshares distinguish known zero from missing, never estimate subscribers",()=>{
-  const zero=telegramAudience(posts.map(p=>({...p,forwards:0})));
+test("Telegram audience proxy distinguishes known zero from missing and reports reach coverage",()=>{
+  const zero=telegramAudience(posts.map(p=>({...p,forwards:0})),now);
   assert.equal(zero.score,0);
-  assert.equal(zero.organicFollowersEstimate,null);
-  assert.equal(telegramAudience(posts.map(p=>({...p,forwards:null}))).score,null);
-  assert.equal(telegramAudience(posts).score,50);
+  assert.equal(zero.method,"tg_engagement_proxy_v2");
+  assert.equal(zero.medianViews,1000);
+  assert.equal(zero.madViews,0);
+  assert.equal(zero.medianForwardRate,0);
+  assert.equal(zero.medianReplyRate,0.002);
+  assert.equal(zero.coverage,1);
+  assert.equal(zero.observationAgeMinutes,60);
+  assert.equal(zero.interpretation,"forward_reply_reach_proxy_not_member_verification");
+  assert.equal("organicFollowersEstimate" in zero,false);
+  assert.equal(telegramAudience(posts.map(p=>({...p,forwards:null})),now).score,null);
+  assert.equal(telegramAudience(posts,now).score,50);
   const rows=[...calls(),...calls(b)];
-  const [high,low]=rankSources("tg",rows,new Map([[a,zero],[b,telegramAudience(posts)]]),now);
+  const [high,low]=rankSources("tg",rows,new Map([[a,zero],[b,telegramAudience(posts,now)]]),now);
   assert.equal(high.source,b);
   assert.equal(high.score-low.score,7.5);
   assert.equal(rankSources("tg",rows,new Map(),now)[0].score,null);
 });
 
-test("X uses the original AQS and suppresses estimates with incomplete profile or unknown metrics",()=>{
+test("X uses the AQS quality proxy with sample coverage, robust dispersion and observation age",()=>{
   const sample=Array.from({length:12},()=>({views:"500",likes:"20",reposts:"5",
+    metrics_observed_at:new Date(now-hour),
     profile:{followers_count:1000,following_count:100,tweet_count:2000,listed_count:10},
     created:"2020-06-01T00:00:00Z"}));
   const r=xAudience(sample,now);
   assert.ok(r.score>0 && r.score<=100);
-  assert.equal(r.organicFollowersEstimate,Math.round(1000*r.score/100));
-  assert.equal(r.followerLevelEvidence,"not_sampled");
+  assert.equal(r.method,"x_aqs_v4_proxy");
+  assert.equal(r.sampled,12);
+  assert.equal(r.usable,12);
+  assert.equal(r.coverage,1);
+  assert.equal(r.medianViews,500);
+  assert.equal(r.madViews,0);
+  assert.equal(r.reachSpikeRatio,1);
+  assert.equal(r.observationAgeMinutes,60);
+  assert.ok(r.accountAgeDays>2000);
+  assert.equal(r.interpretation,"engagement_quality_proxy_not_verified_followers");
+  assert.equal("organicFollowersEstimate" in r,false);
   assert.equal(xAudience(sample.map(p=>({...p,profile:null})),now).score,null);
-  assert.equal(xAudience(sample.map(p=>({...p,likes:null})),now).organicFollowersEstimate,null);
-  assert.equal(xAudience(sample.map(p=>({...p,created:null})),now).organicRange,null);
+  assert.equal(xAudience(sample.map(p=>({...p,likes:null})),now).score,null);
+  assert.equal(xAudience(sample.map(p=>({...p,created:null})),now).score,null);
+  assert.equal(xAudience(sample.map(p=>({...p,metrics_observed_at:null})),now).score,null);
 });
 
 test("oversized samples fail before ranking instead of silently excluding late IDs",async()=>{
