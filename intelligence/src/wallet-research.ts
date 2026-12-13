@@ -195,8 +195,10 @@ function launchFundingEvidence(
       row.lastAt=Math.max(row.lastAt,link.at);
     }
   }
+  const creatorFunderLimit=walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit;
   const creatorFunders=[...creatorBySender.values()].sort((a,b)=>b.observedSol-a.observedSol ||
-    a.sender.localeCompare(b.sender)).slice(0,walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit);
+    a.sender.localeCompare(b.sender)).slice(0,creatorFunderLimit);
+  const creatorFundersTruncated=creatorBySender.size>creatorFunderLimit;
   const incoming=new Map<string,Pair[]>();
   for(const edge of pairs.values()){
     if(!incoming.has(edge.to))incoming.set(edge.to,[]);
@@ -205,7 +207,9 @@ function launchFundingEvidence(
   const relayMap=new Map<string,{root:string;via:string;recipient:string;
     sourceTransferCount:number;relayTransferCount:number;sourceObservedSol:number;
     relayObservedSol:number;sourceAt:number;relayAt:number}>();
-  for(const outgoing of pairs.values()){
+  const relayPathLimit=walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit;
+  let relayPathsTruncated=false;
+  relaySearch: for(const outgoing of pairs.values()){
     const via=buyerByWallet.get(outgoing.from);
     const recipient=buyerByWallet.get(outgoing.to);
     if(!via || !recipient || outgoing.lastAt<=via.first)continue;
@@ -213,6 +217,7 @@ function launchFundingEvidence(
       if(cohortWallets.has(source.from) || source.from===creator || source.firstAt>=via.first)continue;
       const k=key(source.from,via.wallet)+key(via.wallet,recipient.wallet);
       const old=relayMap.get(k);
+      if(!old && relayMap.size>=relayPathLimit){relayPathsTruncated=true;break relaySearch;}
       if(!old)relayMap.set(k,{root:source.from,via:via.wallet,recipient:recipient.wallet,
         sourceTransferCount:source.transferCount,relayTransferCount:outgoing.transferCount,
         sourceObservedSol:source.observedSol,relayObservedSol:outgoing.observedSol,
@@ -229,7 +234,7 @@ function launchFundingEvidence(
   }
   const relayPaths=[...relayMap.values()].sort((a,b)=>a.root.localeCompare(b.root) ||
     a.via.localeCompare(b.via) || a.recipient.localeCompare(b.recipient))
-    .slice(0,walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit);
+    ;
   const external=funders.filter(f=>f.senderRole==="external");
   const currentWalletProjectionPct=trackedWalletCount>0
     ?100*currentWalletProjectionCount/trackedWalletCount:null;
@@ -248,8 +253,8 @@ function launchFundingEvidence(
     creatorFundingSourceCount:creatorBySender.size,
     creatorFundingTransferCount:creatorLinks.length,
     creatorObservedSol:creatorLinks.reduce((sum,l)=>sum+l.quantity,0),
-    creatorFunders,
-    relayPathCount:relayMap.size,relayPaths,
+    creatorFunders,creatorFundersTruncated,
+    relayPathCount:relayMap.size,relayPaths,relayPathsTruncated,
   };
 }
 
@@ -352,8 +357,15 @@ function crossLaunchFunding(
     prior.reduce((sum,p)=>sum+(p.fundingCurrentWalletCount??0),0);
   const walletProjectionCoveragePct=trackedWalletCount>0
     ?100*currentWalletProjectionCount/trackedWalletCount:null;
-  const truncatedLaunchCount=Number(currentFunding.trackedWalletsTruncated)+
-    prior.filter(p=>p.fundingTruncated===true).length;
+  const truncatedLaunches=new Set<string>();
+  for(const snapshot of usable){
+    if(snapshot.funding.trackedWalletsTruncated || snapshot.funding.creatorFundersTruncated ||
+        snapshot.funding.relayPathsTruncated)truncatedLaunches.add(snapshot.mint);
+  }
+  for(const p of prior)if(p.fundingTruncated===true)truncatedLaunches.add(p.mint);
+  const truncatedLaunchCount=truncatedLaunches.size;
+  const relayPathsTruncatedLaunchCount=usable.filter(s=>s.funding.relayPathsTruncated).length;
+  const creatorFundingSourcesTruncatedLaunchCount=usable.filter(s=>s.funding.creatorFundersTruncated).length;
   const launchesWithCurrentWalletProjections=Number(currentFunding.currentWalletProjectionCount>0)+
     prior.filter(p=>(p.fundingCurrentWalletCount??0)>0).length;
   const launchesWithFullWalletProjectionCoverage=Number(currentFunding.trackedWalletCount>0 &&
@@ -381,7 +393,7 @@ function crossLaunchFunding(
     fundingEvidenceCoveragePct:fundingCoveragePct,
     trackedWalletCount,currentWalletProjectionCount,walletProjectionCoveragePct,
     launchesWithCurrentWalletProjections,launchesWithFullWalletProjectionCoverage,
-    truncatedLaunchCount,
+    truncatedLaunchCount,relayPathsTruncatedLaunchCount,creatorFundingSourcesTruncatedLaunchCount,
     uniqueFundingSourceCount:bySender.size,recurrentFundingSourceCount:recurrentFunders.length,
     recurrentFunders:recurrentFunders.slice(0,limit),
     recurrentRelayRootCount:recurrentRelayRoots.length,
@@ -597,7 +609,8 @@ export function summarizeWallets(
     cycles:cycles.slice(0,limit),
     externalFunders:currentFunding.funders.filter(f=>f.senderRole==="external").slice(0,limit),
     creatorFunders:currentFunding.creatorFunders,
-    relayPathCount:currentFunding.relayPathCount,
+    relayPathCount:currentFunding.relayPathCount,relayPathsTruncated:currentFunding.relayPathsTruncated,
+    creatorFundersTruncated:currentFunding.creatorFundersTruncated,
     relayPaths:currentFunding.relayPaths.slice(0,limit),
     edges:[...pairs.values()].sort((a,b)=>b.observedSol-a.observedSol ||
       b.transferCount-a.transferCount || a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
