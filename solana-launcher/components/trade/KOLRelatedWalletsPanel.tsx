@@ -59,6 +59,8 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
     async function load() {
       setLoading(true);
       setError(null);
+      setScore(null);
+      setScoreNote(null);
       try {
         const response = await fetch(`/api/kols/related/${encodeURIComponent(handle)}`, { cache: "no-store" });
         const payload = (await response.json()) as RelatedResponse;
