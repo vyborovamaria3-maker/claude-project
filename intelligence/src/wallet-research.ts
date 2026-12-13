@@ -627,7 +627,8 @@ export function summarizeWallets(
     policy:"recurrent-early-buyer-cohort-v1",
     priorLaunchesExamined:prior.length,
     priorLaunchesWithObservedBuyers:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==dev)).length,
-    priorLaunchesOverLimit:prior.filter(p=>p.cohortStatus==="over_limit").length,
+    priorLaunchesOverLimit:prior.filter(p=>p.cohortStatus==="over_limit" ||
+      (p.cohortAvailable===false && p.cohortStatus===undefined)).length,
     priorLaunchesIncompleteEarlyWindow:prior.filter(p=>p.cohortStatus==="incomplete_early_window").length,
     repeatBuyerCount:repeatCandidates.length,
     repeatBuyerCurrentBuySharePct:candidateTotal>0 && repeatCandidates.length
