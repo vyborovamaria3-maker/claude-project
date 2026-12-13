@@ -117,6 +117,11 @@ function printReport(r) {
     "Корень":f.root,"Запусков":f.launchCount,"Цепочек":f.pathCount,
     "Промежуточных кошельков":f.viaWalletCount,"Покупателей":f.recipientWalletCount,
   })));
+  if(cross.recurrentCreatorFunders.length)console.table(cross.recurrentCreatorFunders.map(f=>({
+    "Источник":f.sender,"Запусков":f.launchCount,
+    "Наблюдаемый объём SOL":f.observedSolAcrossLaunches.toFixed(4),
+  })));
+
 
 
 
