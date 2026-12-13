@@ -635,7 +635,8 @@ function crossDeveloperFunding(
     const rows=root.creators;
     for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
       const a=rows[i]!,b=rows[j]!;
-      const [creatorA,creatorB]=[a.creator,b.creator].sort();
+      const sortedCreators=[a.creator,b.creator].sort();
+      const creatorA=sortedCreators[0]!,creatorB=sortedCreators[1]!;
       const key=creatorA+"\\0"+creatorB;
       const pair=pairMap.get(key)??{creatorA,creatorB,roots:new Set<string>(),
         direct:new Set<string>(),relays:new Set<string>(),multiHops:new Set<string>(),
