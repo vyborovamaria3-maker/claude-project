@@ -342,6 +342,32 @@ async def related_wallet_candidates(
     }
     token_sets = await _token_participation(session, {wallet.id, *candidate_ids})
 
+    # Jaccard overlap says two wallets traded the same assets, not that they
+    # coordinated. Add a separate, bounded temporal-co-activity evidence signal.
+    temporal_cutoff = utcnow() - timedelta(days=90)
+    temporal_rows = (
+        await session.execute(
+            select(
+                KOLTradeEvent.analytics_wallet_id,
+                KOLTradeEvent.mint_address,
+                KOLTradeEvent.occurred_at,
+            )
+            .where(
+                KOLTradeEvent.analytics_wallet_id.in_({wallet.id, *candidate_ids}),
+                KOLTradeEvent.mint_address.in_(source_tokens),
+                KOLTradeEvent.occurred_at >= temporal_cutoff,
+            )
+            .order_by(KOLTradeEvent.occurred_at.desc())
+            .limit(20_000)
+        )
+    ).all()
+    temporal_sample_truncated = len(temporal_rows) == 20_000
+    activity: dict[tuple[int, str], set[datetime]] = defaultdict(set)
+    for wallet_id, mint, occurred_at in temporal_rows:
+        normalized_at = _as_utc(occurred_at)
+        if normalized_at is not None:
+            activity[(int(wallet_id), str(mint))].add(normalized_at)
+
     result: list[dict[str, Any]] = []
     for other_id in candidate_ids:
         other = others.get(other_id)
@@ -353,11 +379,41 @@ async def related_wallet_candidates(
             continue
         union_tokens = source_tokens | other_tokens
         similarity = len(shared_tokens) / len(union_tokens) if union_tokens else 0.0
+        temporal_gaps_minutes: list[float] = []
+        for mint in shared_tokens:
+            source_times = sorted(activity.get((wallet.id, mint), set()))
+            candidate_times = sorted(activity.get((other_id, mint), set()))
+            left = right = 0
+            minimum_gap: float | None = None
+            while left < len(source_times) and right < len(candidate_times):
+                gap = abs((source_times[left] - candidate_times[right]).total_seconds()) / 60
+                minimum_gap = gap if minimum_gap is None else min(minimum_gap, gap)
+                if source_times[left] < candidate_times[right]:
+                    left += 1
+                else:
+                    right += 1
+            if minimum_gap is not None:
+                temporal_gaps_minutes.append(minimum_gap)
+
+        coactive_tokens = sum(1 for gap in temporal_gaps_minutes if gap <= 30)
+        min_temporal_gap = min(temporal_gaps_minutes) if temporal_gaps_minutes else None
         legacy_link = legacy_by_other.get(other_id)
         result.append(
             {
                 "address": other.wallet_address,
                 "similarity_score": round(max(0.0, min(1.0, similarity)), 6),
+                "co_activity_shared_tokens_30m": coactive_tokens,
+                "co_activity_ratio_30m": round(coactive_tokens / len(shared_tokens), 6),
+                "co_activity_min_gap_minutes": (
+                    round(min_temporal_gap, 2) if min_temporal_gap is not None else None
+                ),
+                "temporal_evidence": {
+                    "method": "same_mint_activity_within_30m",
+                    "lookback_days": 90,
+                    "sample_truncated": temporal_sample_truncated,
+                    "events_scanned": len(temporal_rows),
+                    "is_ownership_proof": False,
+                },
                 "shared_tokens_count": len(shared_tokens),
                 "first_interaction_date": (
                     legacy_link.first_interaction_date.isoformat()
