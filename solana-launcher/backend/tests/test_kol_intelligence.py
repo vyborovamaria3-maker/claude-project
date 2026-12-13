@@ -504,3 +504,90 @@ async def test_token_intelligence_does_not_serialize_overflowed_usd_totals(test_
     assert one_hour["valuation_coverage"]["buy_events"] == 2
     assert one_hour["valuation_coverage"]["totals_finite"] is False
     assert result["signal"] == "mixed_kol_activity"
+
+
+
+@pytest.mark.asyncio
+async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistency(test_app):
+    from app.services.kol_wallet_scores import build_kol_wallet_scores
+
+    now = datetime.now(UTC)
+    mint = "EarlyEntryScoreMint111111111111111111111111111111"
+    wallet_specs = [
+        ("early_score_wallet", "early_score_kol", 60, 2.0),
+        ("middle_score_wallet", "middle_score_kol", 30, 0.5),
+        ("late_score_wallet", "late_score_kol", 10, 0.8),
+    ]
+
+    async with test_app.state.sessionmaker() as session:
+        for index, (address, handle, minutes_ago, sell_price) in enumerate(wallet_specs):
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=2),
+                tags=["kol"],
+            )
+            profile = KOLProfile(twitter_handle=handle, confidence=95, verified=True)
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add(
+                KOLWalletAttribution(
+                    kol_id=profile.id,
+                    analytics_wallet_id=wallet.id,
+                    address=address,
+                    chain="solana",
+                    confidence=95,
+                    verified=True,
+                    source_count=1,
+                    first_seen_at=now - timedelta(hours=2),
+                    last_seen_at=now,
+                )
+            )
+            buy_at = now - timedelta(minutes=minutes_ago)
+            session.add_all(
+                [
+                    KOLTradeEvent(
+                        analytics_wallet_id=wallet.id,
+                        chain="solana",
+                        address=address,
+                        tx_signature=f"early-entry-buy-{index}",
+                        event_index=1,
+                        side="buy",
+                        mint_address=mint,
+                        amount=1,
+                        price_usd=1.0,
+                        value_usd=1.0,
+                        source="test",
+                        occurred_at=buy_at,
+                    ),
+                    KOLTradeEvent(
+                        analytics_wallet_id=wallet.id,
+                        chain="solana",
+                        address=address,
+                        tx_signature=f"early-entry-sell-{index}",
+                        event_index=1,
+                        side="sell",
+                        mint_address=mint,
+                        amount=1,
+                        price_usd=sell_price,
+                        value_usd=sell_price,
+                        source="test",
+                        occurred_at=now - timedelta(minutes=2 + index),
+                    ),
+                ]
+            )
+        await session.commit()
+        result = await build_kol_wallet_scores(session, lookback_days=90)
+
+    by_handle = {item["handle"]: item for item in result["items"]}
+    assert result["status"] == "ok"
+    assert result["coverage"]["eligibleUniqueEvents"] == 6
+    assert by_handle["early_score_kol"]["earlyEntryScore"] == 100.0
+    assert by_handle["middle_score_kol"]["earlyEntryScore"] == 50.0
+    assert by_handle["late_score_kol"]["earlyEntryScore"] == 0.0
+    assert all(item["earlyEntrySampleMints"] == 1 for item in result["items"])
+    assert all(item["consistencySampleTrades"] == 1 for item in result["items"])
+    assert all(item["sampleConfidence"] == "low" for item in result["items"])
+    assert by_handle["early_score_kol"]["consistencyScore"] == 100.0
+    assert by_handle["middle_score_kol"]["consistencyScore"] == 0.0
+    assert by_handle["late_score_kol"]["consistencyScore"] == 0.0
+    assert result["methodology"]["ownershipClaim"] is False
