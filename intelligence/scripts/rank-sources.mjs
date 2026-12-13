@@ -45,7 +45,7 @@ async function main() {
         "Потери ≥50%":s.severeLossRate===null ? "—" : pct(s.severeLossRate*100),
         "Ликвидность USD":s.medianLiquidityUsd?.toFixed(0) ?? "—",
         "Отставание, мин":s.medianDelayMinutes?.toFixed(1) ?? "—",
-        "AQS/прокси":s.audience?.score?.toFixed(1) ?? "—",
+        "Аудитория/прокси":s.audience?.score?.toFixed(1) ?? "—",
         "Метод":s.audience?.method ?? "—",
         "Выборка":s.audience ? s.audience.usable+"/"+s.audience.sampled : "—",
         "Покрытие":s.audience ? pct(s.audience.coverage*100) : "—",
