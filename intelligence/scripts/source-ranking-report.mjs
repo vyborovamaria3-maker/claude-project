@@ -19,6 +19,12 @@ function displayLabel(platform, label) {
   return label.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0,64) || null;
 }
 
+function dateMillis(value) {
+  const ms = value instanceof Date ? value.getTime() :
+    typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export function xAudience(posts, now) {
   const p = posts[0]?.profile;
   const createdAt = posts[0]?.created;
@@ -31,15 +37,23 @@ export function xAudience(posts, now) {
   }));
   const result = computeAQS({...profile, createdAt, recentPosts}, now);
   const blockers = [...result.blockers];
-  if (Object.values(profile).includes(null) || typeof createdAt !== "string" ||
-      !Number.isFinite(Date.parse(createdAt)) || Date.parse(createdAt)>now) blockers.push("incomplete_profile");
+  const createdMs = dateMillis(createdAt);
+  if (Object.values(profile).includes(null) || createdMs === null || createdMs > now) blockers.push("incomplete_profile");
+  const metricTimes = posts.map(row=>dateMillis(row.metrics_observed_at)).filter(value=>value!==null && value<=now);
+  const observationAgeMinutes = metricTimes.length ? (now-Math.max(...metricTimes))/60000 : null;
+  if (observationAgeMinutes === null) blockers.push("missing_observation_time");
+  else if (observationAgeMinutes > 48*60) blockers.push("stale_observation");
+  const flags = [...result.flags];
+  if (blockers.includes("stale_observation")) flags.push("stale_observation");
   return {
-    method: "x_aqs_v3", score: blockers.length ? null : result.aqs,
-    sampled: posts.length, usable: result.usablePostCount, blockers,
-    organicFollowersEstimate: blockers.length ? null : result.organicFollowersEstimate,
-    organicRange: blockers.length ? null : result.organicRange,
-    followerLevelEvidence: result.followerLevelEvidence,
-    interpretation: result.organicEstimateInterpretation,
+    method: "x_aqs_v4_proxy", score: blockers.length ? null : result.aqs,
+    sampled: result.sampleSize, usable: result.usablePostCount, coverage: result.metricCoverage,
+    observationAgeMinutes, accountAgeDays: createdMs === null ? null : (now-createdMs)/86400000,
+    medianViews: result.metrics.medianViews, madViews: result.metrics.madViews,
+    reachSpikeRatio: result.metrics.spikeRatio, reachCv: result.metrics.coefficientOfVariation,
+    medianForwardRate: null, medianReplyRate: null,
+    confidence: blockers.length ? "Low" : result.confidence,
+    blockers, flags, interpretation: "engagement_quality_proxy_not_verified_followers",
   };
 }
 
@@ -69,7 +83,10 @@ async function readAudiences(tx, platform, ids, from, now) {
     const groups = new Map(batch.map(id => [id,[]]));
     for (const row of rows) groups.get(row.account).push(row);
     for (const [id,posts] of groups) {
-      result.set(formatSourceId(platform,id),platform==="tg" ? telegramAudience(posts) : xAudience(posts,now));
+      result.set(formatSourceId(platform,id),platform==="tg" ? telegramAudience(posts.map(row=>({
+        views:counter(row.views), forwards:counter(row.forwards), replies:counter(row.replies),
+        collectedAtMs:dateMillis(row.collected_at),
+      })),now) : xAudience(posts,now));
     }
   }
   return result;
