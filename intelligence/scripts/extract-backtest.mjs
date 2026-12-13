@@ -1,3 +1,4 @@
+import {rankDevelopers,observeEarly} from "./developer-ranking.mjs";
 import {inspectLaunches,rpcCoverage} from "./extract-rpc.mjs";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
@@ -68,7 +69,7 @@ export async function fetchSample(start,key,request=fetch){
   const mints=launches.map(l=>"'"+l.mint+"'").join(",");
 
   const pumpfunQuery="SELECT base_coin AS mint,toUnixTimestamp(block_time) AS at,"+
-    " base_coin_amount AS tokens,quote_coin_amount AS lamports,signature,slot,tx_idx"+
+    " base_coin_amount AS tokens,quote_coin_amount AS lamports,signature,slot,tx_idx,signing_wallet,direction,base_coin AS baseAsset"+
     " FROM pumpfun_all_swaps WHERE "+window+end+") AND failed=0"+
     " AND quote_coin='"+sol+"' AND base_coin IN ("+mints+")"+
     " ORDER BY slot,tx_idx LIMIT 49001";
@@ -80,7 +81,7 @@ export async function fetchSample(start,key,request=fetch){
     "toUnixTimestamp(block_time) AS at,"+
     "if(base_token = '"+sol+"', quote_token_amount, base_token_amount) AS tokens,"+
     "if(base_token = '"+sol+"', base_token_amount, quote_token_amount) AS lamports,"+
-    "signature,slot,tx_idx "+
+    "signature,slot,tx_idx,signing_wallet,direction,base_token AS baseAsset "+
     "FROM pumpswap_all_swaps "+
     "WHERE "+window+end+") AND ("+
     "(base_token = '"+sol+"' AND quote_token IN ("+mints+")) "+
@@ -111,11 +112,11 @@ export async function fetchSamples(starts,key,request=fetch){
 
 // Snapshots must already exist when the entry window opens. Never regenerate
 // old scores using current wallet projections or a retrospective trade database.
-export function evaluate({launches,trades,sampleStarts=[]},reports=[]){
+export function evaluate({launches,trades,sampleStarts=[]},reports=[],audit){
   const byMint=new Map();
   for(const l of launches){
     if(byMint.has(l.mint))throw Error("ambiguous_launch");
-    byMint.set(l.mint,{...l,entry:[],exit:[],snapshots:[]});
+    byMint.set(l.mint,{...l,entry:[],exit:[],snapshots:[],early:new Map()});
   }
   const seen=new Set(),duplicates=new Set();
   for(const t of trades){
@@ -131,9 +132,15 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[]){
     const lamports=positiveRawInteger(t.lamports);
     if(!row || at===null || tokens===null || lamports===null ||
       !isSolanaSignature(t.signature) || duplicates.has(t.mint+":"+t.signature)){
+      if(audit && row){
+        const age=at===null?null:at-row.created;
+        if(age===null || (age>=0 && age<300))row.earlyInvalid=true;
+        if(age===null || (age>=360 && age<420) || (age>=3600 && age<3660))row.priceInvalid=true;
+      }
       rejected++;continue;
     }
     const age=at-row.created;
+    if(audit && age>=0 && age<300)observeEarly(row,t,at,lamports);
     const trade={tokens,lamports};
     if(age>=360 && age<420)row.entry.push(trade);
     if(age>=3600 && age<3660)row.exit.push(trade);
@@ -210,6 +217,7 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[]){
   const bands=[[0,0],[0,10],[10,25],[25,100]].map(([lo,hi])=>({lo,hi,
     ...group(signalSample.filter(r=>hi===0?r.score===0:r.score>lo && r.score<=hi))}));
   return {
+    ...(audit?{developerRanking:rankDevelopers(byMint.values(),sample,audit)}:{}),
     sampleStarts,stats,pairedBaseline:group(sample),signalMatchedBaseline:group(signalSample),bands,
     uncertainty:"Wilson 95% intervals describe the observed positive-return proportion only; they do not correct selection bias or establish predictive significance.",
     calibration:"research_only",sample
@@ -229,7 +237,7 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
       audit=await inspectLaunches(data.launches,process.env.EXTRACT_API_KEY);
       data.launches=data.launches.map((l,i)=>({...l,creator:audit[i].creatorSigned?audit[i].creator:null}));
     }
-    console.log(JSON.stringify({...evaluate(data,reports),rpc:audit?rpcCoverage(audit):undefined,audit},null,2));
+    console.log(JSON.stringify({...evaluate(data,reports,audit),rpc:audit?rpcCoverage(audit):undefined,audit},null,2));
   }catch(e){
     console.error(/^extract_http_\d+$/.test(e.message)?e.message:"extract_backtest_failed");
     process.exitCode=1;
