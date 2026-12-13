@@ -27,6 +27,7 @@ export type Audience = {
   medianForwardRate: number | null;
   medianReplyRate: number | null;
   confidence: "Low" | "Medium" | "High";
+  confidenceInterpretation: "sample_quality_not_calibrated_probability";
   blockers: string[];
   flags: string[];
   interpretation: "engagement_quality_proxy_not_verified_followers" | "forward_rate_score_with_reply_and_reach_diagnostics_not_member_verification";
