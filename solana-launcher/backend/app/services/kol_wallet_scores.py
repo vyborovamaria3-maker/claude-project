@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from math import isfinite
+from statistics import median
 from typing import Any
 
 from sqlalchemy import select
@@ -91,13 +92,22 @@ async def build_kol_wallet_scores(
         eligible_mints += 1
         ordered = sorted(firsts.items(), key=lambda item: (item[1], item[0]))
         cohort_times = [timestamp for _wallet_id, timestamp in ordered]
-        median_timestamp = cohort_times[len(cohort_times) // 2]
+        median_timestamp = median(cohort_times)
         denominator = max(1, len(ordered) - 1)
-        for rank, (attribution_id, timestamp) in enumerate(ordered):
-            entry_scores[attribution_id].append(100.0 * (1.0 - rank / denominator))
-            lead_minutes[attribution_id].append(
-                (median_timestamp - timestamp).total_seconds() / 60.0
-            )
+        rank = 0
+        while rank < len(ordered):
+            end = rank + 1
+            while end < len(ordered) and ordered[end][1] == ordered[rank][1]:
+                end += 1
+            average_rank = (rank + end - 1) / 2
+            timestamp = ordered[rank][1]
+            score = 100.0 * (1.0 - average_rank / denominator)
+            for attribution_id, _same_timestamp in ordered[rank:end]:
+                entry_scores[attribution_id].append(score)
+                lead_minutes[attribution_id].append(
+                    (median_timestamp - timestamp).total_seconds() / 60.0
+                )
+            rank = end
 
     scores: list[dict[str, Any]] = []
     consistency_coverage = 0
