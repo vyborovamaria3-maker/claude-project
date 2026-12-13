@@ -93,8 +93,16 @@ async def build_kol_wallet_scores(
         if existing is None or occurred_at < existing:
             first_by_mint_wallet[event.mint_address][attribution_id] = occurred_at
 
+    normalized_handle = handle.strip().lstrip("@").casefold() if handle else None
+    selected_attribution_ids = {
+        attribution_id
+        for attribution_id, info in attribution_info.items()
+        if normalized_handle is None
+        or str(info["handle"]).strip().lstrip("@").casefold() == normalized_handle
+    }
     analytics_wallet_ids = {
-        int(info["analyticsWalletId"]) for info in attribution_info.values()
+        int(attribution_info[attribution_id]["analyticsWalletId"])
+        for attribution_id in selected_attribution_ids
     }
     sync_states = list(
         (
@@ -253,8 +261,7 @@ async def build_kol_wallet_scores(
     )
     # Keep the full cohort in the calculation above; filtering in SQL would
     # destroy the cross-wallet comparison required by Early Entry Score.
-    if handle:
-        normalized_handle = handle.strip().lstrip("@").casefold()
+    if normalized_handle is not None:
         scores = [
             item for item in scores
             if str(item["handle"]).strip().lstrip("@").casefold() == normalized_handle
