@@ -16,7 +16,13 @@ type Transfer = {
   quantity: number; mint: string;
 };
 type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string; quantity: number };
-type PriorLaunch = { mint: string; created?: number; buyers: string[]; exit?: HistoricalExit; cohortAvailable?: boolean };
+type FundingBuyer = { wallet:string; first:number; firstSignature:string; tokens:number };
+type PriorLaunch = {
+  mint:string; created?:number; buyers:string[]; exit?:HistoricalExit; cohortAvailable?:boolean;
+  fundingAvailable?:boolean; fundingStatus?:string; fundingBuyers?:FundingBuyer[];
+  fundingTransfers?:Transfer[]; fundingCandidateBuyerCount?:number;
+  fundingTrackedWalletCount?:number; fundingCurrentWalletCount?:number; fundingTruncated?:boolean;
+};
 type Buyer = { wallet: string; first: number; firstSignature: string; tokens: number; fills: number };
 const validTime = (n: number, now: number) => Number.isSafeInteger(n) && n > 0 && n <= now;
 const positive = (n: number) => Number.isFinite(n) && n > 0;
@@ -118,6 +124,254 @@ function transferLinks(rows: Transfer[], mint: string, now: number) {
     links:[...links.values()].sort((a,b)=>a.at-b.at || a.signature.localeCompare(b.signature)),
     discarded, conflicts:conflicts.size,
   };
+}
+
+
+function launchFundingEvidence(
+  links:Link[], creator:string|null, created:number|null, buyers:FundingBuyer[],
+  available:boolean, candidateBuyerCount:number, currentWalletProjectionCount:number,
+  trackedWalletCount:number, trackedWalletsTruncated:boolean, limit:number,
+) {
+  const buyerByWallet=new Map(buyers.map(b=>[b.wallet,b]));
+  const tracked=new Set(buyerByWallet.keys());
+  const buyerLinks=links.filter(link=>{
+    const buyer=buyerByWallet.get(link.to);
+    return link.asset==="SOL" && buyer!==undefined && link.at<buyer.first &&
+      link.at>=buyer.first-walletPolicy.fundingLookbackSeconds &&
+      link.signature!==buyer.firstSignature;
+  });
+  const creatorLinks=links.filter(link=>link.asset==="SOL" && creator!==null &&
+    link.to===creator && created!==null && link.at<created &&
+    link.at>=created-walletPolicy.fundingLookbackSeconds);
+  type Pair={from:string;to:string;transferCount:number;observedSol:number;
+    firstAt:number;lastAt:number};
+  const pairs=new Map<string,Pair>();
+  const key=(from:string,to:string)=>from+"\\0"+to;
+  for(const link of buyerLinks){
+    const k=key(link.from,link.to),row=pairs.get(k);
+    if(!row)pairs.set(k,{from:link.from,to:link.to,transferCount:1,
+      observedSol:link.quantity,firstAt:link.at,lastAt:link.at});
+    else{
+      row.transferCount++;
+      row.observedSol+=link.quantity;
+      row.firstAt=Math.min(row.firstAt,link.at);
+      row.lastAt=Math.max(row.lastAt,link.at);
+    }
+  }
+  const trackedBuyTokens=buyers.reduce((sum,b)=>sum+b.tokens,0);
+  const bySender=new Map<string,{sender:string;senderRole:string;recipients:Map<string,FundingBuyer>;
+    transferCount:number;observedSol:number}>();
+  for(const edge of pairs.values()){
+    const row=bySender.get(edge.from)??{
+      sender:edge.from,
+      senderRole:edge.from===creator?"creator":tracked.has(edge.from)?"early_buyer":"external",
+      recipients:new Map<string,FundingBuyer>(),transferCount:0,observedSol:0,
+    };
+    row.recipients.set(edge.to,buyerByWallet.get(edge.to)!);
+    row.transferCount+=edge.transferCount;
+    row.observedSol+=edge.observedSol;
+    bySender.set(edge.from,row);
+  }
+  const funders=[...bySender.values()].map(row=>{
+    const recipients=[...row.recipients.values()].sort((a,b)=>b.tokens-a.tokens ||
+      a.first-b.first || a.wallet.localeCompare(b.wallet));
+    const recipientBuyTokens=recipients.reduce((sum,b)=>sum+b.tokens,0);
+    return {sender:row.sender,senderRole:row.senderRole,recipientCount:recipients.length,
+      transferCount:row.transferCount,observedSol:row.observedSol,recipientBuyTokens,
+      recipientBuySharePct:trackedBuyTokens>0?100*recipientBuyTokens/trackedBuyTokens:null,
+      recipients:recipients.slice(0,limit).map(b=>b.wallet)};
+  }).sort((a,b)=>b.recipientCount-a.recipientCount || b.observedSol-a.observedSol ||
+    a.sender.localeCompare(b.sender));
+  const creatorBySender=new Map<string,{sender:string;transferCount:number;observedSol:number;
+    firstAt:number;lastAt:number}>();
+  for(const link of creatorLinks){
+    const row=creatorBySender.get(link.from);
+    if(!row)creatorBySender.set(link.from,{sender:link.from,transferCount:1,
+      observedSol:link.quantity,firstAt:link.at,lastAt:link.at});
+    else{
+      row.transferCount++;
+      row.observedSol+=link.quantity;
+      row.firstAt=Math.min(row.firstAt,link.at);
+      row.lastAt=Math.max(row.lastAt,link.at);
+    }
+  }
+  const creatorFunders=[...creatorBySender.values()].sort((a,b)=>b.observedSol-a.observedSol ||
+    a.sender.localeCompare(b.sender)).slice(0,limit);
+  const incoming=new Map<string,Pair[]>();
+  for(const edge of pairs.values()){
+    if(!incoming.has(edge.to))incoming.set(edge.to,[]);
+    incoming.get(edge.to)!.push(edge);
+  }
+  const relayMap=new Map<string,{root:string;via:string;recipient:string;
+    sourceTransferCount:number;relayTransferCount:number;sourceObservedSol:number;
+    relayObservedSol:number;sourceAt:number;relayAt:number}>();
+  for(const outgoing of pairs.values()){
+    const via=buyerByWallet.get(outgoing.from);
+    const recipient=buyerByWallet.get(outgoing.to);
+    if(!via || !recipient || outgoing.lastAt<=via.first)continue;
+    for(const source of incoming.get(via.wallet)??[]){
+      if(tracked.has(source.from) || source.from===creator || source.firstAt>=via.first)continue;
+      const k=key(source.from,via.wallet)+key(via.wallet,recipient.wallet);
+      const old=relayMap.get(k);
+      if(!old)relayMap.set(k,{root:source.from,via:via.wallet,recipient:recipient.wallet,
+        sourceTransferCount:source.transferCount,relayTransferCount:outgoing.transferCount,
+        sourceObservedSol:source.observedSol,relayObservedSol:outgoing.observedSol,
+        sourceAt:source.firstAt,relayAt:outgoing.lastAt});
+      else{
+        old.sourceTransferCount+=source.transferCount;
+        old.relayTransferCount+=outgoing.transferCount;
+        old.sourceObservedSol+=source.observedSol;
+        old.relayObservedSol+=outgoing.observedSol;
+        old.sourceAt=Math.min(old.sourceAt,source.firstAt);
+        old.relayAt=Math.max(old.relayAt,outgoing.lastAt);
+      }
+    }
+  }
+  const relayPaths=[...relayMap.values()].sort((a,b)=>a.root.localeCompare(b.root) ||
+    a.via.localeCompare(b.via) || a.recipient.localeCompare(b.recipient)).slice(0,limit);
+  const external=funders.filter(f=>f.senderRole==="external");
+  const currentWalletProjectionPct=trackedWalletCount>0
+    ?100*currentWalletProjectionCount/trackedWalletCount:null;
+  return {
+    available,
+    status:!available?"unavailable":currentWalletProjectionCount===0
+      ?"no_current_wallet_projections":buyerLinks.length||creatorLinks.length?"observed":"no_observed_links",
+    candidateBuyerCount,trackedBuyerCount:buyers.length,trackedWalletCount,
+    currentWalletProjectionCount,currentWalletProjectionPct,trackedWalletsTruncated,
+    observedBuyerFundingTransferCount:buyerLinks.length,
+    observedCreatorFundingTransferCount:creatorLinks.length,
+    externalFunderCount:new Set(external.map(f=>f.sender)).size,
+    externalFundingTransferCount:external.reduce((sum,f)=>sum+f.transferCount,0),
+    externalObservedSol:external.reduce((sum,f)=>sum+f.observedSol,0),
+    funders,
+    creatorFundingSourceCount:creatorBySender.size,
+    creatorFundingTransferCount:creatorLinks.length,
+    creatorObservedSol:creatorLinks.reduce((sum,l)=>sum+l.quantity,0),
+    creatorFunders,
+    relayPathCount:relayMap.size,relayPaths,
+  };
+}
+
+function crossLaunchFunding(
+  mint:string,created:number|null,currentFunding:ReturnType<typeof launchFundingEvidence>,
+  prior:PriorLaunch[],priorLaunchesQueryable:boolean,limit:number,
+){
+  const priorEligible=prior.filter(p=>p.cohortAvailable!==false);
+  const priorWithEvidence=priorEligible.filter(p=>p.fundingAvailable===true);
+  const snapshots=[
+    {mint,created,current:true,funding:currentFunding},
+    ...priorWithEvidence.map(p=>{
+      const normalized=transferLinks(p.fundingTransfers??[],p.mint,Number.MAX_SAFE_INTEGER);
+      return {mint:p.mint,created:p.created??null,current:false,
+        funding:launchFundingEvidence(normalized.links,undefinedCreator(p),p.created??null,
+          p.fundingBuyers??[],true,p.fundingCandidateBuyerCount??p.buyers.length,
+          p.fundingCurrentWalletCount??0,p.fundingTrackedWalletCount??0,
+          p.fundingTruncated??false,limit)};
+    }),
+  ];
+  const usable=snapshots.filter(s=>s.funding.available);
+  const bySender=new Map<string,{sender:string;launches:Array<{mint:string;created:number|null;
+    current:boolean;senderRole:string;recipientCount:number;observedSol:number;
+    recipientBuyTokens:number;recipientBuySharePct:number|null;recipients:string[]}>;
+    recipients:Set<string>;roles:Set<string>;observedSol:number;recipientLaunchPairs:number}>();
+  for(const snapshot of usable){
+    for(const funder of snapshot.funding.funders){
+      const row=bySender.get(funder.sender)??{sender:funder.sender,launches:[],
+        recipients:new Set<string>(),roles:new Set<string>(),observedSol:0,recipientLaunchPairs:0};
+      row.launches.push({mint:snapshot.mint,created:snapshot.created,current:snapshot.current,
+        senderRole:funder.senderRole,recipientCount:funder.recipientCount,observedSol:funder.observedSol,
+        recipientBuyTokens:funder.recipientBuyTokens,recipientBuySharePct:funder.recipientBuySharePct,
+        recipients:funder.recipients});
+      for(const wallet of funder.recipients)row.recipients.add(wallet);
+      row.roles.add(funder.senderRole);
+      row.observedSol+=funder.observedSol;
+      row.recipientLaunchPairs+=funder.recipientCount;
+      bySender.set(funder.sender,row);
+    }
+  }
+  const recurrentFunders=[...bySender.values()].filter(row=>row.launches.length>=2)
+    .map(row=>{
+      const current=row.launches.find(l=>l.current);
+      return {sender:row.sender,senderRole:row.roles.size>1?"mixed":[...row.roles][0]!,
+        launchCount:row.launches.length,priorLaunchCount:row.launches.filter(l=>!l.current).length,
+        presentInCurrentLaunch:Boolean(current),uniqueRecipientCount:row.recipients.size,
+        recipientLaunchPairs:row.recipientLaunchPairs,observedSolAcrossLaunches:row.observedSol,
+        currentRecipientCount:current?.recipientCount??0,
+        currentRecipientBuySharePct:current?.recipientBuySharePct??null,
+        launches:row.launches.sort((a,b)=>Number(b.current)-Number(a.current) ||
+          (b.created??0)-(a.created??0)).slice(0,limit)};
+    }).sort((a,b)=>b.launchCount-a.launchCount || Number(b.presentInCurrentLaunch)-Number(a.presentInCurrentLaunch) ||
+      b.uniqueRecipientCount-a.uniqueRecipientCount || b.observedSolAcrossLaunches-a.observedSolAcrossLaunches ||
+      a.sender.localeCompare(b.sender));
+  const relayByRoot=new Map<string,{root:string;launches:Map<string,{mint:string;created:number|null;
+    current:boolean;pathCount:number;via:Set<string>;recipients:Set<string>;examples:Array<{via:string;recipient:string;
+    sourceAt:number;relayAt:number}>}>}>();
+  for(const snapshot of usable){
+    for(const path of snapshot.funding.relayPaths){
+      const row=relayByRoot.get(path.root)??{root:path.root,launches:new Map()};
+      const launch=row.launches.get(snapshot.mint)??{mint:snapshot.mint,created:snapshot.created,
+        current:snapshot.current,pathCount:0,via:new Set<string>(),recipients:new Set<string>(),examples:[]};
+      launch.pathCount++;
+      launch.via.add(path.via);launch.recipients.add(path.recipient);
+      if(launch.examples.length<limit)launch.examples.push({via:path.via,recipient:path.recipient,
+        sourceAt:path.sourceAt,relayAt:path.relayAt});
+      row.launches.set(snapshot.mint,launch);relayByRoot.set(path.root,row);
+    }
+  }
+  const recurrentRelayRoots=[...relayByRoot.values()].filter(row=>row.launches.size>=2)
+    .map(row=>({root:row.root,launchCount:row.launches.size,
+      pathCount:[...row.launches.values()].reduce((sum,l)=>sum+l.pathCount,0),
+      viaWalletCount:new Set([...row.launches.values()].flatMap(l=>[...l.via])).size,
+      recipientWalletCount:new Set([...row.launches.values()].flatMap(l=>[...l.recipients])).size,
+      launches:[...row.launches.values()].map(l=>({mint:l.mint,created:l.created,current:l.current,
+        pathCount:l.pathCount,viaWallets:[...l.via].slice(0,limit),
+        recipients:[...l.recipients].slice(0,limit),examples:l.examples}))}))
+    .sort((a,b)=>b.launchCount-a.launchCount || b.pathCount-a.pathCount || a.root.localeCompare(b.root));
+  const creatorBySender=new Map<string,Array<{mint:string;created:number|null;current:boolean;
+    transferCount:number;observedSol:number}>>();
+  for(const snapshot of usable){
+    for(const funder of snapshot.funding.creatorFunders){
+      if(!creatorBySender.has(funder.sender))creatorBySender.set(funder.sender,[]);
+      creatorBySender.get(funder.sender)!.push({mint:snapshot.mint,created:snapshot.created,
+        current:snapshot.current,transferCount:funder.transferCount,observedSol:funder.observedSol});
+    }
+  }
+  const recurrentCreatorFunders=[...creatorBySender].filter(([,launches])=>launches.length>=2)
+    .map(([sender,launches])=>({sender,launchCount:launches.length,
+      observedSolAcrossLaunches:launches.reduce((sum,l)=>sum+l.observedSol,0),launches}))
+    .sort((a,b)=>b.launchCount-a.launchCount || b.observedSolAcrossLaunches-a.observedSolAcrossLaunches ||
+      a.sender.localeCompare(b.sender));
+  const priorFundingUnavailable=prior.length-priorWithEvidence.length;
+  const evidenceLaunchCount=usable.length;
+  const fundingCoveragePct=priorLaunchesQueryable
+    ?100*evidenceLaunchCount/(prior.length+1):null;
+  const recurrence=recurrentFunders.length>0 || recurrentRelayRoots.length>0 ||
+    recurrentCreatorFunders.length>0;
+  let status:string;
+  if(!priorLaunchesQueryable)status="history_unavailable";
+  else if(prior.length===0)status="no_prior_launches";
+  else if(!currentFunding.available)status="current_funding_unavailable";
+  else if(priorWithEvidence.length===0)status="prior_funding_unavailable";
+  else if(priorFundingUnavailable>0)status=recurrence?"partial_recurrence_observed":"partial";
+  else status=recurrence?"recurrence_observed":"no_recurring_funding_sources";
+  return {
+    policy:"cross-launch-funding-recurrence-v1",status,
+    launchesExamined:prior.length+1,launchesWithFundingEvidence:evidenceLaunchCount,
+    priorLaunchesWithFundingEvidence:priorWithEvidence.length,
+    priorLaunchesFundingUnavailable:priorFundingUnavailable,
+    fundingCoveragePct,
+    uniqueFundingSourceCount:bySender.size,recurrentFundingSourceCount:recurrentFunders.length,
+    recurrentFunders:recurrentFunders.slice(0,limit),
+    recurrentRelayRootCount:recurrentRelayRoots.length,
+    recurrentRelayRoots:recurrentRelayRoots.slice(0,limit),
+    recurrentCreatorFunderCount:recurrentCreatorFunders.length,
+    recurrentCreatorFunders:recurrentCreatorFunders.slice(0,limit),
+  };
+}
+
+// A creator can be null in an incomplete historical record; never infer one.
+function undefinedCreator(prior:PriorLaunch):string|null {
+  return null;
 }
 
 export function summarizeWallets(
