@@ -4,6 +4,7 @@ from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
 from statistics import median
+from math import isfinite, sqrt
 from typing import Any
 
 from sqlalchemy import select
@@ -95,7 +96,9 @@ def _price_at_or_after(
 
 
 def _summary(values: list[float]) -> dict[str, Any]:
-    if not values:
+    # Invalid returns must never contaminate win rates or risk statistics.
+    clean = [value for value in values if isfinite(value)]
+    if not clean:
         return {
             "samples": 0,
             "winRate": None,
@@ -105,17 +108,45 @@ def _summary(values: list[float]) -> dict[str, Any]:
             "p75DirectionalReturnPct": None,
             "bestDirectionalReturnPct": None,
             "worstDirectionalReturnPct": None,
+            "risk": {
+                "averageWinPct": None,
+                "averageLossPct": None,
+                "profitFactor": None,
+                "volatilityStdDevPct": None,
+                "downsideDeviationPct": None,
+                "returnToVolatility": None,
+                "returnToDownside": None,
+                "interpretation": "descriptive_per_signal_not_portfolio_performance",
+            },
         }
-    wins = sum(1 for value in values if value > 0)
+
+    wins = [value for value in clean if value > 0]
+    losses = [value for value in clean if value < 0]
+    mean = sum(clean) / len(clean)
+    variance = sum((value - mean) ** 2 for value in clean) / len(clean)
+    volatility = sqrt(variance)
+    downside = sqrt(sum(min(value, 0.0) ** 2 for value in clean) / len(clean))
+    gross_profit = sum(wins)
+    gross_loss = abs(sum(losses))
     return {
-        "samples": len(values),
-        "winRate": round(wins / len(values) * 100, 2),
-        "avgDirectionalReturnPct": round(sum(values) / len(values), 3),
-        "medianDirectionalReturnPct": round(median(values), 3),
-        "p25DirectionalReturnPct": _round(_percentile(values, 0.25)),
-        "p75DirectionalReturnPct": _round(_percentile(values, 0.75)),
-        "bestDirectionalReturnPct": round(max(values), 3),
-        "worstDirectionalReturnPct": round(min(values), 3),
+        "samples": len(clean),
+        "winRate": round(len(wins) / len(clean) * 100, 2),
+        "avgDirectionalReturnPct": round(mean, 3),
+        "medianDirectionalReturnPct": round(median(clean), 3),
+        "p25DirectionalReturnPct": _round(_percentile(clean, 0.25)),
+        "p75DirectionalReturnPct": _round(_percentile(clean, 0.75)),
+        "bestDirectionalReturnPct": round(max(clean), 3),
+        "worstDirectionalReturnPct": round(min(clean), 3),
+        "risk": {
+            "averageWinPct": _round(sum(wins) / len(wins)) if wins else None,
+            "averageLossPct": _round(sum(losses) / len(losses)) if losses else None,
+            "profitFactor": _round(gross_profit / gross_loss, 3) if gross_loss else None,
+            "volatilityStdDevPct": _round(volatility),
+            "downsideDeviationPct": _round(downside),
+            "returnToVolatility": _round(mean / volatility, 4) if volatility > 0 else None,
+            "returnToDownside": _round(mean / downside, 4) if downside > 0 else None,
+            "interpretation": "descriptive_per_signal_not_portfolio_performance",
+        },
     }
 
 
