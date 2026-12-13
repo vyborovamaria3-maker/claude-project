@@ -130,7 +130,7 @@ async def backtest_kol_signals(
     cost_bps: int = 50,
     horizons_hours: tuple[int, ...] = (1, 6, 24),
     max_signals: int = 500,
-    strict_attribution_time: bool = False,
+    strict_attribution_time: bool = True,
 ) -> dict[str, Any]:
     """Backtest granular KOL swap events against independently timestamped prices.
 
@@ -255,7 +255,12 @@ async def backtest_kol_signals(
             # event even when it traded through multiple attributed wallets.
             by_handle: dict[str, dict[str, Any]] = {}
             for active_event in active:
-                by_handle[active_event["handle"]] = active_event
+                # X handles are case-insensitive. Multiple wallets or casing
+                # variants for one identity must not inflate the KOL quorum.
+                identity_key = str(active_event["handle"]).strip().lstrip("@").casefold()
+                if not identity_key:
+                    continue
+                by_handle[identity_key] = active_event
             if len(by_handle) < min_kols:
                 continue
             if last_signal_at is not None and timestamp - last_signal_at < cooldown:
