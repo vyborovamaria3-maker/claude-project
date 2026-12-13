@@ -114,3 +114,6 @@ The standalone Intelligence report uses the existing read-only connections, Sola
 The wallet report now includes HHI, effective buying-address count, top-1/top-10 buy shares, creator purchase share and deduplicated direct/narrow common-sender recipient shares, calculated over the full observed early-buy cohort before display limits. Broad common senders remain separate. The same block is rendered in terminal, offline HTML and JSON. Holder balances, supply concentration and capital concentration remain unknown. No change to AQS, risk scoring, source producers, migrations or execution.
 
 Six isolated assertions against the concentration block fetched from GitHub (blob 3b156184c577397d925fd752f0f3e2ca6bcda622, TypeScript annotations removed for JS execution) passed. Three integration regression cases are added; native typecheck, full suite and CI have not been executed.
+
+
+Clarification: only a prior launch whose early five-minute cohort itself exceeded the row limit is excluded from recurrence analysis. A limit hit while reading the later 24-hour exit window does not erase an already complete early cohort; it only limits the historical exit analysis.

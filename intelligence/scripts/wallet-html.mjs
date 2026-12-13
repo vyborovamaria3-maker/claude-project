@@ -51,6 +51,38 @@ function concentration(c) {
     Прочерк означает отсутствие расчёта, а не доказанное отсутствие связей.</small>`;
 }
 
+function repeatHistory(h,sources={}) {
+  if (!h) return "";
+  const queryable=sources?.priorLaunchesQueryable===true;
+  const status=!queryable
+    ? "Сравнение недоступно: нет однозначного создателя, времени запуска или таблицы сделок."
+    : h.priorLaunchesExamined===0
+      ? "В доступной базе не найдено подходящих предыдущих запусков."
+      : "Сравнение выполнено по доступным локальным данным; полнота истории не подтверждена.";
+  const emptyCohorts=queryable
+    ? "<p>Совпадающие ранние покупатели между доступными запусками не выявлены.</p>"
+    : "<p>Когорты не оцениваются без доступной истории.</p>";
+  const cohorts=h.cohorts.map(g=>`<details><summary>${short(g.mint)} · повторных адресов ${fmt(g.repeatBuyerCount)}
+    <b>${pct(g.currentBuySharePct)}</b><small>Ранее наблюдались покупатели · ${fmt(g.priorBuyerCount)}
+    · объём их покупок сейчас · ${fmt(g.currentBuyTokens)} токенов</small></summary>
+    <div class="body"><small>Предыдущий запуск · ${utc(g.created)}</small>${id(g.mint)}
+    ${g.members.map(m=>`<p>${id(m.wallet)} · сейчас куплено ${fmt(m.currentBuyTokens)} токенов
+      · прежних запусков ${fmt(m.priorLaunchCount)}</p>`).join("")}
+    ${g.members.length<g.repeatBuyerCount?"<small>Показана часть адресов; итоговый объём учитывает всю группу.</small>":""}
+    </div></details>`).join("");
+  return `<h2>Повторяющиеся группы покупателей</h2>
+    <div class="grid">${metric("Повторных адресов",fmt(h.repeatBuyerCount))}
+      ${metric("Их доля покупок сейчас",pct(h.repeatBuyerCurrentBuySharePct))}
+      ${metric("Покупали на 2+ прошлых запусках",fmt(h.multiLaunchBuyerCount))}
+      ${metric("Их доля покупок сейчас",pct(h.multiLaunchBuyerCurrentBuySharePct))}
+      ${metric("Проверено прошлых запусков",fmt(h.priorLaunchesExamined))}
+      ${metric("Исключено из-за лимита",fmt(h.priorLaunchesOverLimit))}</div>
+    <small>${status} ${fmt(h.priorLaunchesWithObservedBuyers)} прошлых запусков содержат видимых ранних покупателей.
+    Повторяемость не доказывает общий контроль кошельков или координацию.</small>
+    ${cohorts||emptyCohorts}
+  `;
+}
+
 function patterns(p) {
   if (!p) return "";
   const {snipers:s,bundles:b,roundTrips:r,selling:x,history:h}=p;
@@ -126,6 +158,7 @@ ${c.status==="conflict"?"<em>Источники расходятся. Привя
 <p>Куплено за первые 5 минут · ${fmt(c.earlyBuyTokens)}<br>Прежних запусков в сравнении · ${fmt(c.priorLaunchesExamined)}</p>
 ${sale(c.observedSales)}</section>
 ${concentration(r.concentration)}
+${repeatHistory(r.repeatHistory,r.sources)}
 ${patterns(r.patterns)}
 <h2>Ранние покупатели</h2>
 <small>Актуальные данные по кошелькам · ${fmt(coverage.buyerProjectionsCurrent)} из ${fmt(o.buyerProfiles)}.

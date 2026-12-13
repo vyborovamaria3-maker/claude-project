@@ -16,7 +16,7 @@ type Transfer = {
   quantity: number; mint: string;
 };
 type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string };
-type PriorLaunch = { mint: string; buyers: string[]; exit?: HistoricalExit };
+type PriorLaunch = { mint: string; created?: number; buyers: string[]; exit?: HistoricalExit; cohortAvailable?: boolean };
 type Buyer = { wallet: string; first: number; firstSignature: string; tokens: number; fills: number };
 const validTime = (n: number, now: number) => Number.isSafeInteger(n) && n > 0 && n <= now;
 const positive = (n: number) => Number.isFinite(n) && n > 0;
@@ -146,6 +146,7 @@ export function summarizeWallets(
   }
   const repeat = new Map<string,Set<string>>();
   for (const launch of prior) {
+    if (launch.cohortAvailable===false) continue;
     for (const wallet of launch.buyers) {
       if (!repeat.has(wallet)) repeat.set(wallet,new Set());
       repeat.get(wallet)!.add(launch.mint);
@@ -199,6 +200,39 @@ export function summarizeWallets(
         observedBuySharePct:share(earlyBuyTokens),members:[...members].sort().slice(0,limit)};
     })
     .sort((a,b)=>b.recipientCount-a.recipientCount || a.sender.localeCompare(b.sender));
+  // Compare the current non-creator early-buyer cohort with each eligible
+  // prior launch. This is observed recurrence, not proof of common control.
+  const candidateTotal=candidates.reduce((sum,b)=>sum+b.tokens,0);
+  const repeatCandidates=profiles.filter(p=>p.priorMints.length>0);
+  const multiLaunchCandidates=profiles.filter(p=>p.priorMints.length>=2);
+  const cohortOverlaps=prior.filter(p=>p.cohortAvailable!==false).map(p=>{
+    const priorWallets=new Set(p.buyers.filter(wallet=>wallet!==dev));
+    const members=candidates.filter(b=>priorWallets.has(b.wallet))
+      .sort((a,b)=>b.tokens-a.tokens || a.first-b.first || a.wallet.localeCompare(b.wallet));
+    const currentBuyTokens=members.reduce((sum,b)=>sum+b.tokens,0);
+    return {
+      mint:p.mint,created:p.created??null,priorBuyerCount:priorWallets.size,
+      repeatBuyerCount:members.length,currentBuyTokens,
+      currentBuySharePct:candidateTotal>0?100*(currentBuyTokens/candidateTotal):null,
+      members:members.slice(0,limit).map(b=>({wallet:b.wallet,currentBuyTokens:b.tokens,
+        priorLaunchCount:repeat.get(b.wallet)?.size??0})),
+    };
+  }).filter(p=>p.repeatBuyerCount>0)
+    .sort((a,b)=>b.repeatBuyerCount-a.repeatBuyerCount || b.currentBuyTokens-a.currentBuyTokens ||
+      (b.created??0)-(a.created??0) || a.mint.localeCompare(b.mint));
+  const repeatHistory={
+    policy:"recurrent-early-buyer-cohort-v1",
+    priorLaunchesExamined:prior.length,
+    priorLaunchesWithObservedBuyers:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==dev)).length,
+    priorLaunchesOverLimit:prior.filter(p=>p.cohortAvailable===false).length,
+    repeatBuyerCount:repeatCandidates.length,
+    repeatBuyerCurrentBuySharePct:candidateTotal>0 && repeatCandidates.length
+      ? 100*(repeatCandidates.reduce((sum,p)=>sum+p.earlyBuyTokens,0)/candidateTotal):null,
+    multiLaunchBuyerCount:multiLaunchCandidates.length,
+    multiLaunchBuyerCurrentBuySharePct:candidateTotal>0 && multiLaunchCandidates.length
+      ? 100*(multiLaunchCandidates.reduce((sum,p)=>sum+p.earlyBuyTokens,0)/candidateTotal):null,
+    cohorts:cohortOverlaps.slice(0,10),
+  };
   const directMembers=new Set(profiles.filter(p=>p.directTransferCount>0).map(p=>p.wallet));
   const linkedMembers=new Set([...directMembers,...narrowMembers]);
   const overlap=[...directMembers].filter(wallet=>narrowMembers.has(wallet)).length;
@@ -232,6 +266,7 @@ export function summarizeWallets(
       cohort.anchor==="stored_creation",launch,recipients,walletPolicy.commonSenderThreshold,
       prior.flatMap(p=>p.exit ? [p.exit] : []),limit),
     concentration,
+    repeatHistory,
     policy:walletPolicy, tokenId:"solana:"+mint, generatedAt:new Date(now*1000).toISOString(),
     creator:{...creator, priorLaunchesExamined:prior.length,
       earlyBuyTokens:devBuy?.tokens ?? null,
