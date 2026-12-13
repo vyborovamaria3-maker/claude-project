@@ -635,6 +635,38 @@ test("cross-launch funding reports zero projection coverage as incomplete, not a
 });
 
 
+
+test("prior launch cohorts use verified forensic trades when legacy trade tables are absent",()=>{
+  const db=new Database(":memory:");
+  try{
+    db.exec(`CREATE TABLE dev_tokens(mint TEXT,creator TEXT,created_at INTEGER,
+      PRIMARY KEY(mint,creator));
+      CREATE TABLE dev_forensics_analyses(source_mint TEXT,creator TEXT);`);
+    rawTables(db);
+    const priorMint=key("H"),priorCreated=start-100000;
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(mint,dev,start);
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,dev,priorCreated);
+    const swap=(wallet,tokenMint,at,signature)=>{
+      const leg={userAccount:wallet,mint:tokenMint,
+        rawTokenAmount:{tokenAmount:"30",decimals:0}};
+      return {signature,timestamp:at,type:"SWAP",feePayer:wallet,fee:5000,
+        accountData:[{account:wallet,nativeBalanceChange:-1000005000,tokenBalanceChanges:[leg]}],
+        events:{swap:{nativeInput:{account:wallet,amount:"1000000000"},tokenOutputs:[leg]}}};
+    };
+    observe(db,buyer,swap(buyer,mint,start+15,sig("2")));
+    observe(db,other,swap(other,priorMint,priorCreated+15,sig("3")));
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.sources.tradeSource,"current_forensic_activities");
+    assert.equal(r.sources.priorLaunchesQueryable,true);
+    assert.equal(r.sources.priorLaunchesWithObservedBuys,1);
+    assert.equal(r.repeatHistory.priorLaunchesWithObservedBuyers,1);
+    assert.equal(r.crossLaunchFunding.priorLaunchesWithFundingEvidence,1);
+    assert.equal(r.crossLaunchFunding.fundingEvidenceCoveragePct,100);
+    assert.equal(r.crossLaunchFunding.walletProjectionCoveragePct,50);
+    assert.equal(r.crossLaunchFunding.status,"partial_coverage");
+  }finally{db.close();}
+});
+
 test("a prior launch with an incomplete five-minute cohort window is excluded from recurrence",()=>{
   const db=new Database(":memory:");
   try{
