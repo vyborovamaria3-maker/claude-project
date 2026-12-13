@@ -347,21 +347,42 @@ function crossLaunchFunding(
   const evidenceLaunchCount=usable.length;
   const fundingCoveragePct=priorLaunchesQueryable
     ?100*evidenceLaunchCount/(prior.length+1):null;
+  const trackedWalletCount=currentFunding.trackedWalletCount+
+    prior.reduce((sum,p)=>sum+(p.fundingTrackedWalletCount??0),0);
+  const currentWalletProjectionCount=currentFunding.currentWalletProjectionCount+
+    prior.reduce((sum,p)=>sum+(p.fundingCurrentWalletCount??0),0);
+  const walletProjectionCoveragePct=trackedWalletCount>0
+    ?100*currentWalletProjectionCount/trackedWalletCount:null;
+  const truncatedLaunchCount=Number(currentFunding.trackedWalletsTruncated)+
+    prior.filter(p=>p.fundingTruncated===true).length;
+  const launchesWithCurrentWalletProjections=Number(currentFunding.currentWalletProjectionCount>0)+
+    prior.filter(p=>(p.fundingCurrentWalletCount??0)>0).length;
+  const launchesWithFullWalletProjectionCoverage=Number(currentFunding.trackedWalletCount>0 &&
+    currentFunding.currentWalletProjectionCount>=currentFunding.trackedWalletCount)+
+    prior.filter(p=>(p.fundingTrackedWalletCount??0)>0 &&
+      (p.fundingCurrentWalletCount??0)>=(p.fundingTrackedWalletCount??0)).length;
   const recurrence=recurrentFunders.length>0 || recurrentRelayRoots.length>0 ||
     recurrentCreatorFunders.length>0;
+  const incompleteCoverage=priorFundingUnavailable>0 || truncatedLaunchCount>0 ||
+    walletProjectionCoveragePct!==100;
   let status:string;
   if(!priorLaunchesQueryable)status="history_unavailable";
   else if(prior.length===0)status="no_prior_launches";
   else if(!currentFunding.available)status="current_funding_unavailable";
   else if(priorWithEvidence.length===0)status="prior_funding_unavailable";
-  else if(priorFundingUnavailable>0)status=recurrence?"partial_recurrence_observed":"partial";
-  else status=recurrence?"recurrence_observed":"no_recurring_funding_sources";
+  else if(recurrence && incompleteCoverage)status="partial_recurrence_observed";
+  else if(recurrence)status="recurrence_observed";
+  else if(incompleteCoverage)status="partial_coverage";
+  else status="no_recurring_funding_sources";
   return {
     policy:"cross-launch-funding-recurrence-v1",status,
     launchesExamined:prior.length+1,launchesWithFundingEvidence:evidenceLaunchCount,
     priorLaunchesWithFundingEvidence:priorWithEvidence.length,
     priorLaunchesFundingUnavailable:priorFundingUnavailable,
-    fundingCoveragePct,
+    fundingEvidenceCoveragePct:fundingCoveragePct,
+    trackedWalletCount,currentWalletProjectionCount,walletProjectionCoveragePct,
+    launchesWithCurrentWalletProjections,launchesWithFullWalletProjectionCoverage,
+    truncatedLaunchCount,
     uniqueFundingSourceCount:bySender.size,recurrentFundingSourceCount:recurrentFunders.length,
     recurrentFunders:recurrentFunders.slice(0,limit),
     recurrentRelayRootCount:recurrentRelayRoots.length,
