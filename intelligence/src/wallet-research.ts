@@ -129,7 +129,7 @@ function transferLinks(rows: Transfer[], mint: string, now: number) {
 
 function launchFundingEvidence(
   links:Link[], creator:string|null, created:number|null, buyers:FundingBuyer[],
-  available:boolean, candidateBuyerCount:number, currentWalletProjectionCount:number,
+  cohortWallets:Set<string>, available:boolean, candidateBuyerCount:number, currentWalletProjectionCount:number,
   trackedWalletCount:number, trackedWalletsTruncated:boolean, limit:number,
 ) {
   const buyerByWallet=new Map(buyers.map(b=>[b.wallet,b]));
@@ -164,7 +164,7 @@ function launchFundingEvidence(
   for(const edge of pairs.values()){
     const row=bySender.get(edge.from)??{
       sender:edge.from,
-      senderRole:edge.from===creator?"creator":tracked.has(edge.from)?"early_buyer":"external",
+      senderRole:edge.from===creator?"creator":cohortWallets.has(edge.from)?"early_buyer":"external",
       recipients:new Map<string,FundingBuyer>(),transferCount:0,observedSol:0,
     };
     row.recipients.set(edge.to,buyerByWallet.get(edge.to)!);
@@ -211,7 +211,7 @@ function launchFundingEvidence(
     const recipient=buyerByWallet.get(outgoing.to);
     if(!via || !recipient || outgoing.lastAt<=via.first)continue;
     for(const source of incoming.get(via.wallet)??[]){
-      if(tracked.has(source.from) || source.from===creator || source.firstAt>=via.first)continue;
+      if(cohortWallets.has(source.from) || source.from===creator || source.firstAt>=via.first)continue;
       const k=key(source.from,via.wallet)+key(via.wallet,recipient.wallet);
       const old=relayMap.get(k);
       if(!old)relayMap.set(k,{root:source.from,via:via.wallet,recipient:recipient.wallet,
@@ -266,7 +266,7 @@ function crossLaunchFunding(
       const normalized=transferLinks(p.fundingTransfers??[],p.mint,now);
       return {mint:p.mint,created:p.created??null,current:false,
         funding:launchFundingEvidence(normalized.links,creator,p.created??null,
-          p.fundingBuyers??[],true,p.fundingCandidateBuyerCount??p.buyers.length,
+          p.fundingBuyers??[],new Set(p.buyers.filter(wallet=>wallet!==creator)),true,p.fundingCandidateBuyerCount??p.buyers.length,
           p.fundingCurrentWalletCount??0,p.fundingTrackedWalletCount??0,
           p.fundingTruncated??false,limit)};
     }),
@@ -571,7 +571,7 @@ export function summarizeWallets(
   const currentFunding=launchFundingEvidence(
     links,graphCreatorIncluded?dev:null,graphCreatorIncluded?creator.created:null,
     graphBuyers.map(b=>({wallet:b.wallet,first:b.first,firstSignature:b.firstSignature,tokens:b.tokens})),
-    transferEvidenceAvailable,candidates.length,graphCurrent,graphNodes.size,
+    new Set(candidates.map(b=>b.wallet)),transferEvidenceAvailable,candidates.length,graphCurrent,graphNodes.size,
     graphCandidates.length>graphBuyers.length,limit);
   const crossLaunchFundingReport=crossLaunchFunding(mint,creator.created,
     graphCreatorIncluded?dev:null,now,currentFunding,prior,priorLaunchesQueryable,limit);
