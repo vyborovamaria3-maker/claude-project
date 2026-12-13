@@ -232,7 +232,9 @@ export async function attachWalletLabels(report, {
     .map(row=>row.root).filter(isSolanaPublicKey))];
   const crossDeveloperRows=crossDeveloperRoots.map(address=>addressByAddress.get(address)??null);
   const crossDeveloperAssessment={
-    sharedRootCount:crossDeveloperRoots.length,
+    totalSharedRootCount:Number.isSafeInteger(report?.crossDeveloperFunding?.sharedFundingSourceCount)
+      ? Math.max(0,report.crossDeveloperFunding.sharedFundingSourceCount) : crossDeveloperRoots.length,
+    displayedSharedRootCount:crossDeveloperRoots.length,
     serviceOrInfrastructureLabelCount:crossDeveloperRows.filter(row=>row?.infrastructureLike).length,
     centralizedExchangeLabelCount:crossDeveloperRows.filter(row=>row?.classification==="centralized_exchange").length,
     protocolInfrastructureLabelCount:crossDeveloperRows.filter(row=>row?.classification==="protocol_infrastructure").length,
