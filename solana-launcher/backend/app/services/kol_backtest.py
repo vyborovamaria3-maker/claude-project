@@ -122,7 +122,7 @@ def _summary(values: list[float]) -> dict[str, Any]:
 
     wins = [value for value in clean if value > 0]
     losses = [value for value in clean if value < 0]
-    scale = max(abs(value) for value in clean)
+    scale = max(max(abs(value) for value in clean), 1.0)
     normalized = [value / scale for value in clean]
     normalized_mean = sum(normalized) / len(normalized)
     mean = normalized_mean * scale
