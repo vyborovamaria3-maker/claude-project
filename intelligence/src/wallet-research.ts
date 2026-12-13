@@ -143,18 +143,29 @@ function launchFundingEvidence(
     link.to===creator && created!==null && link.at<created &&
     link.at>=created-walletPolicy.fundingLookbackSeconds);
   type Pair={from:string;to:string;transferCount:number;observedSol:number;
-    firstAt:number;lastAt:number};
+    firstAt:number;lastAt:number;postSenderTransferCount:number;
+    postSenderObservedSol:number;postSenderLastAt:number};
   const pairs=new Map<string,Pair>();
   const key=(from:string,to:string)=>from+"\\0"+to;
   for(const link of buyerLinks){
     const k=key(link.from,link.to),row=pairs.get(k);
+    const senderBuyer=buyerByWallet.get(link.from);
+    const postSender=senderBuyer!==undefined && link.at>senderBuyer.first;
     if(!row)pairs.set(k,{from:link.from,to:link.to,transferCount:1,
-      observedSol:link.quantity,firstAt:link.at,lastAt:link.at});
+      observedSol:link.quantity,firstAt:link.at,lastAt:link.at,
+      postSenderTransferCount:postSender?1:0,
+      postSenderObservedSol:postSender?link.quantity:0,
+      postSenderLastAt:postSender?link.at:0});
     else{
       row.transferCount++;
       row.observedSol+=link.quantity;
       row.firstAt=Math.min(row.firstAt,link.at);
       row.lastAt=Math.max(row.lastAt,link.at);
+      if(postSender){
+        row.postSenderTransferCount++;
+        row.postSenderObservedSol+=link.quantity;
+        row.postSenderLastAt=Math.max(row.postSenderLastAt,link.at);
+      }
     }
   }
   const trackedBuyTokens=buyers.reduce((sum,b)=>sum+b.tokens,0);
@@ -212,23 +223,23 @@ function launchFundingEvidence(
   relaySearch: for(const outgoing of pairs.values()){
     const via=buyerByWallet.get(outgoing.from);
     const recipient=buyerByWallet.get(outgoing.to);
-    if(!via || !recipient || outgoing.lastAt<=via.first)continue;
+    if(!via || !recipient || outgoing.postSenderTransferCount===0)continue;
     for(const source of incoming.get(via.wallet)??[]){
       if(cohortWallets.has(source.from) || source.from===creator || source.firstAt>=via.first)continue;
       const k=key(source.from,via.wallet)+key(via.wallet,recipient.wallet);
       const old=relayMap.get(k);
       if(!old && relayMap.size>=relayPathLimit){relayPathsTruncated=true;break relaySearch;}
       if(!old)relayMap.set(k,{root:source.from,via:via.wallet,recipient:recipient.wallet,
-        sourceTransferCount:source.transferCount,relayTransferCount:outgoing.transferCount,
-        sourceObservedSol:source.observedSol,relayObservedSol:outgoing.observedSol,
-        sourceAt:source.firstAt,relayAt:outgoing.lastAt});
+        sourceTransferCount:source.transferCount,relayTransferCount:outgoing.postSenderTransferCount,
+        sourceObservedSol:source.observedSol,relayObservedSol:outgoing.postSenderObservedSol,
+        sourceAt:source.firstAt,relayAt:outgoing.postSenderLastAt});
       else{
         old.sourceTransferCount+=source.transferCount;
-        old.relayTransferCount+=outgoing.transferCount;
+        old.relayTransferCount+=outgoing.postSenderTransferCount;
         old.sourceObservedSol+=source.observedSol;
-        old.relayObservedSol+=outgoing.observedSol;
+        old.relayObservedSol+=outgoing.postSenderObservedSol;
         old.sourceAt=Math.min(old.sourceAt,source.firstAt);
-        old.relayAt=Math.max(old.relayAt,outgoing.lastAt);
+        old.relayAt=Math.max(old.relayAt,outgoing.postSenderLastAt);
       }
     }
   }
