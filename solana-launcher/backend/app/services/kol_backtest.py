@@ -122,29 +122,53 @@ def _summary(values: list[float]) -> dict[str, Any]:
 
     wins = [value for value in clean if value > 0]
     losses = [value for value in clean if value < 0]
-    mean = sum(clean) / len(clean)
-    variance = sum((value - mean) ** 2 for value in clean) / len(clean)
-    volatility = sqrt(variance)
-    downside = sqrt(sum(min(value, 0.0) ** 2 for value in clean) / len(clean))
-    gross_profit = sum(wins)
-    gross_loss = abs(sum(losses))
+    scale = max(abs(value) for value in clean)
+    normalized = [value / scale for value in clean]
+    normalized_mean = sum(normalized) / len(normalized)
+    mean = normalized_mean * scale
+    normalized_variance = sum((value - normalized_mean) ** 2 for value in normalized) / len(normalized)
+    volatility = scale * sqrt(normalized_variance)
+    downside = scale * sqrt(
+        sum(min(value, 0.0) ** 2 for value in normalized) / len(normalized)
+    )
+    gross_profit_scaled = sum(value / scale for value in wins)
+    gross_loss_scaled = abs(sum(value / scale for value in losses))
+    profit_factor = (
+        gross_profit_scaled / gross_loss_scaled if gross_loss_scaled else None
+    )
+    average_win = sum(value / len(wins) for value in wins) if wins else None
+    average_loss = sum(value / len(losses) for value in losses) if losses else None
+    if not isfinite(mean):
+        mean = None
+    if not isfinite(volatility):
+        volatility = None
+    if not isfinite(downside):
+        downside = None
     return {
         "samples": len(clean),
         "winRate": round(len(wins) / len(clean) * 100, 2),
-        "avgDirectionalReturnPct": round(mean, 3),
+        "avgDirectionalReturnPct": _round(mean),
         "medianDirectionalReturnPct": round(median(clean), 3),
         "p25DirectionalReturnPct": _round(_percentile(clean, 0.25)),
         "p75DirectionalReturnPct": _round(_percentile(clean, 0.75)),
         "bestDirectionalReturnPct": round(max(clean), 3),
         "worstDirectionalReturnPct": round(min(clean), 3),
         "risk": {
-            "averageWinPct": _round(sum(wins) / len(wins)) if wins else None,
-            "averageLossPct": _round(sum(losses) / len(losses)) if losses else None,
-            "profitFactor": _round(gross_profit / gross_loss, 3) if gross_loss else None,
+            "averageWinPct": _round(average_win),
+            "averageLossPct": _round(average_loss),
+            "profitFactor": _round(profit_factor, 3),
             "volatilityStdDevPct": _round(volatility),
             "downsideDeviationPct": _round(downside),
-            "returnToVolatility": _round(mean / volatility, 4) if volatility > 0 else None,
-            "returnToDownside": _round(mean / downside, 4) if downside > 0 else None,
+            "returnToVolatility": (
+                _round(mean / volatility, 4)
+                if mean is not None and volatility is not None and volatility > 0
+                else None
+            ),
+            "returnToDownside": (
+                _round(mean / downside, 4)
+                if mean is not None and downside is not None and downside > 0
+                else None
+            ),
             "interpretation": "descriptive_per_signal_not_portfolio_performance",
         },
     }
@@ -330,8 +354,14 @@ async def backtest_kol_signals(
                     continue
                 future_price, future_timestamp = future
                 raw_return = (future_price / baseline_price - 1) * 100
+                if not isfinite(raw_return):
+                    returns[f"{horizon}h"] = None
+                    continue
                 directional = raw_return if signal_type == "accumulation" else -raw_return
                 net_directional = directional - (cost_bps / 100)
+                if not isfinite(net_directional):
+                    returns[f"{horizon}h"] = None
+                    continue
                 returns[f"{horizon}h"] = {
                     "futurePriceUsd": round(future_price, 12),
                     "priceTimestamp": future_timestamp.isoformat(),
