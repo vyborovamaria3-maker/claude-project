@@ -52,6 +52,8 @@ LEGACY_HISTORY_FINDINGS = {
     ("security/audit/full-repo-regression.py", "jwt-bearer"),
     ("solana-launcher/.editorconfig", "api-key-sk-prefix"),
     ("solana-launcher/SOLSCAN_API_SETUP.md", "jwt-bearer"),
+    # Removed historical test fixture; current-tree and PR-diff scans remain strict.
+    ("security/audit/secret_scan_test.py", "private-key"),
     # These removed legacy test files trigger only the history scanner. Keep the
     # exception history-only; current-tree and diff scans still reject matches.
     ("solana-launcher/lib/tginvite-invite-policy.test.ts", "telegram-bot-token"),
