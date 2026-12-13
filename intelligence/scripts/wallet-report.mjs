@@ -180,10 +180,11 @@ function printReport(r) {
       "· не вошло в лимит —",labels.addressesNotQueriedDueToLimit);
     if(labels.providerErrorCode)console.log("Метки Helius не получены —",labels.providerErrorCode);
     const cross=labels.crossDeveloperAssessment;
-    if(cross?.sharedRootCount)console.log("Общие корни между разработчиками —",cross.sharedRootCount,
-      "· с меткой биржи/инфраструктуры —",cross.serviceOrInfrastructureLabelCount,
-      "· без классификации —",cross.unclassifiedRootCount,
-      "· с риск-меткой —",cross.riskTaggedLabelCount);
+    if(cross?.totalSharedRootCount)console.log("Общие корни между разработчиками —",cross.totalSharedRootCount,
+      "· в отчёте показано —",cross.displayedSharedRootCount,
+      "· с меткой биржи/инфраструктуры среди показанных —",cross.serviceOrInfrastructureLabelCount,
+      "· без классификации среди показанных —",cross.unclassifiedRootCount,
+      "· с риск-меткой среди показанных —",cross.riskTaggedLabelCount);
     const labelled=labels.addresses.filter(row=>row.status==="labeled");
     if(labelled.length)console.table(labelled.map(row=>({
       "Адрес":row.address,"Название":row.labels[0]?.name??"—",
