@@ -70,7 +70,11 @@ function nonNegative(value: number): number {
 /** Arithmetic mean. Empty arrays return 0. */
 export function mean(values: number[]): number {
   if (values.length === 0) return 0;
-  return values.reduce((sum, value) => sum + nonNegative(value), 0) / values.length;
+  const normalized = values.map(nonNegative);
+  const scale = Math.max(...normalized);
+  if (scale === 0) return 0;
+  return (normalized.reduce((sum, value) => sum + value / scale, 0) /
+    normalized.length) * scale;
 }
 
 /** Median. Empty arrays return 0. */
@@ -80,19 +84,22 @@ export function median(values: number[]): number {
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1
     ? sorted[middle]
-    : (sorted[middle - 1] + sorted[middle]) / 2;
+    : sorted[middle - 1] / 2 + sorted[middle] / 2;
 }
 
 /** Population standard deviation. Empty/single arrays return 0. */
 export function std(values: number[]): number {
   if (values.length <= 1) return 0;
   const normalized = values.map(nonNegative);
-  const avg = mean(normalized);
-  const variance = normalized.reduce(
+  const scale = Math.max(...normalized);
+  if (scale === 0) return 0;
+  const scaled = normalized.map((value) => value / scale);
+  const avg = scaled.reduce((sum, value) => sum + value, 0) / scaled.length;
+  const variance = scaled.reduce(
     (sum, value) => sum + (value - avg) ** 2,
     0,
-  ) / normalized.length;
-  return Math.sqrt(variance);
+  ) / scaled.length;
+  return scale * Math.sqrt(variance);
 }
 
 /**
