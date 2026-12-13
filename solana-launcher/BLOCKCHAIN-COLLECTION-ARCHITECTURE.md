@@ -75,6 +75,21 @@ These are evaluation triggers, not automatic guarantees that PostgreSQL will sol
 - Run the read-only audit from `solana-launcher` after a local collection has been performed: `node scripts/blockchain-trade-reconcile.cjs <mint> [max-trades=100000]`. It opens `data/trade.db` in read-only mode, makes no API calls, and always marks the report `diagnostic_only`.
 - The inventory decoder and reconciliation tests use local fixtures only. They do not call Alchemy or start collection.
 
+## Read-only native SOL wallet-flow graph
+
+`scripts/blockchain-wallet-flow-graph.cjs` derives a bounded directed graph from parsed `nativeTransfers` in the already retained `chain_seed_events` wallet histories. It is exposed as an optional field in the existing read-only report:
+
+```text
+node scripts/blockchain-seed-analytics.cjs --db data/trade.db --wallet-graph
+node scripts/blockchain-seed-analytics.cjs --db data/trade.db --wallet-graph --since <unix-seconds> --until <unix-seconds>
+```
+
+Default limits are 100 active wallet targets, 1,000 stored events per target and 16 MiB of uncompressed payload. The report deduplicates transaction signatures across tracked wallet histories and excludes signatures with conflicting raw revisions. Amounts are exact integer lamports; SOL strings are presentation-only conversions. A transaction is considered only when its parsed transfer leg touches a wallet whose address history supplied that transaction.
+
+The graph reports directed transfer edges and candidate shared funding sources (one sender observed funding at least three tracked recipient wallets). It also reports chronological 2–4 hop cycles between tracked wallets when every hop is a distinct transaction, block times strictly increase within 24 hours, and each observed transfer is at least 0.01 SOL. The threshold is a bounded noise filter, not a risk threshold. Cycles are temporal path candidates; they do not establish that capital returned to its origin.
+
+Coverage explicitly records omitted targets/events, stale or incomplete wallet histories, corrupt/conflicting payloads, unknown timestamps and graph-search limits. `chainComplete` is always false: the graph describes only the selected, locally retained provider observations. Shared funding does not prove common ownership, and transfer cycles do not prove laundering, wash trading, artificial trading volume, profitability or malicious intent. The graph performs no RPC requests, writes no database rows and does not alter canonical trades, inventory or PnL.
+
 ## Status at this revision
 
 Implemented schema/code scaffolding:
