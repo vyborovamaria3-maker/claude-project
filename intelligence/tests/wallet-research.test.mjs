@@ -634,6 +634,24 @@ test("cross-launch funding reports zero projection coverage as incomplete, not a
   }finally{db.close();}
 });
 
+
+test("a prior launch with an incomplete five-minute cohort window is excluded from recurrence",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const priorMint=key("H"),priorCreated=start-100;
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,dev,priorCreated);
+    db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)")
+      .run(priorMint,sig("7"),buyer,priorCreated+15,"buy",10);
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.repeatHistory.priorLaunchesExamined,1);
+    assert.equal(r.repeatHistory.repeatBuyerCount,0);
+    assert.equal(r.repeatHistory.priorLaunchesOverLimit,0);
+    assert.equal(r.repeatHistory.priorLaunchesIncompleteEarlyWindow,1);
+    assert.equal(r.crossLaunchFunding.priorLaunchesFundingUnavailable,1);
+  }finally{db.close();}
+});
+
 test("recurrent wallet history keeps unavailable percentages null when no prior launches were supplied",()=>{
   const rows=[buy(buyer,1,"2"),buy(other,2,"3")];
   const r=summarizeWallets(mint,now,collectCohort(claims,rows,now),[],[],[],20);
