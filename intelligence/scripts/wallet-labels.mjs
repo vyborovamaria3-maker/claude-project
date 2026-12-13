@@ -240,7 +240,8 @@ export async function attachWalletLabels(report, {
     providerAddressesUnlabeled:providerUnlabeled.length,
     providerAddressesNotReturned:providerMissing.length,
     providerRowsRejected:rejectedRows,
-    addressesNotQueriedDueToLimit:targets.truncatedCount,
+    addressesNotQueriedDueToLimit:targets.all.filter(row=>
+      !selectedAddresses.has(row.address) && !staticRows.has(row.address)).length,
     staticProgramLabelCount:staticRows.size,
     labeledAddressCount:labeled.length,
     infrastructureLikeAddressCount:infrastructure.length,
