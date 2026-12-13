@@ -14,7 +14,7 @@ test("rank native X and TG samples with the same market snapshots in PostgreSQL"
       CREATE TEMP TABLE tg_sources(id bigint, peer_id text, title text);
       CREATE TEMP TABLE tg_messages(source_id bigint,message_id bigint,posted_at timestamptz,
         collected_at timestamptz,deleted_at timestamptz,forward_message_id bigint,forward_date timestamptz,
-        forward_from_name text,views integer,forwards integer);
+        forward_from_name text,views integer,forwards integer,replies integer);
       CREATE TEMP TABLE tg_message_links(source_id bigint,message_id bigint,kind text,orphaned boolean);
       CREATE TEMP TABLE tg_token_mentions(source_id bigint,message_id bigint,chain_id text,mint text,
         analysis_version smallint,mention_type text,resolution_status text,orphaned boolean,
@@ -34,14 +34,14 @@ test("rank native X and TG samples with the same market snapshots in PostgreSQL"
         FROM generate_series(1,25) n;
       INSERT INTO tg_sources VALUES (1,'-100123','Channel A'),(2,'-100456','Channel B');
       INSERT INTO tg_messages
-        SELECT id,n,t,t+interval '30 seconds',CASE WHEN n=25 THEN t END,
-          CASE WHEN n=21 THEN 12 END,NULL,NULL,1000,10 FROM fixture CROSS JOIN tg_sources;
+        SELECT id,n,t,t+interval '70 hours',CASE WHEN n=25 THEN t END,
+          CASE WHEN n=21 THEN 12 END,NULL,NULL,1000,10,2 FROM fixture CROSS JOIN tg_sources;
       INSERT INTO tg_token_mentions
         SELECT id,n,'solana-mainnet',mint,5,'mint','confirmed',false,t,t+interval '30 seconds'
         FROM fixture CROSS JOIN tg_sources;
       -- A later original must not replace the first known forward.
-      INSERT INTO tg_messages SELECT 1,101,t+interval '1 minute',t+interval '1 minute',
-        NULL,NULL,NULL,NULL,1000,10 FROM fixture WHERE n=21;
+      INSERT INTO tg_messages SELECT 1,101,t+interval '1 minute',t+interval '70 hours',
+        NULL,NULL,NULL,NULL,1000,10,2 FROM fixture WHERE n=21;
       INSERT INTO tg_token_mentions SELECT 1,101,'solana-mainnet',mint,5,'mint','confirmed',false,
         t+interval '1 minute',t+interval '1 minute' FROM fixture WHERE n=21;
 
@@ -53,7 +53,7 @@ test("rank native X and TG samples with the same market snapshots in PostgreSQL"
       INSERT INTO archive_token_links SELECT id||n,mint,'address_literal' FROM fixture CROSS JOIN archive_users;
       INSERT INTO archive_edges SELECT id||'21','123','retweeted' FROM archive_users;
       INSERT INTO archive_metrics SELECT id,500,20,4,posted_at+interval '1 hour',
-        posted_at+interval '1 hour','fixture','sample' FROM archive_posts;
+        posted_at+interval '70 hours','fixture','sample' FROM archive_posts;
 
       -- n=22 only has a different exit pool. n=23 has a pre-publication entry.
       -- n=24 is an explicit loss. No missing price can be replaced by zero.
@@ -81,9 +81,22 @@ test("rank native X and TG samples with the same market snapshots in PostgreSQL"
         assert.equal(source.medianLiquidityUsd,100000);
         assert.equal(source.comparableTokens,23);
         assert.equal(source.rank,1);
-        if (platform==="x") assert.equal(source.label,"@shared_alias");
-        if(platform==="x") assert.ok(source.audience.organicFollowersEstimate>0);
-        else assert.equal(source.audience.organicFollowersEstimate,null);
+        assert.ok(source.audience.score>0 && source.audience.score<=100);
+        assert.equal(source.audience.coverage,1);
+        assert.ok(source.audience.observationAgeMinutes>=0 && source.audience.observationAgeMinutes<48*60);
+        assert.ok(source.audience.medianViews>0);
+        assert.ok(source.audience.madViews!==null);
+        assert.equal("organicFollowersEstimate" in source.audience,false);
+        if (platform==="x") {
+          assert.equal(source.label,"@shared_alias");
+          assert.equal(source.audience.method,"x_aqs_v4_proxy");
+          assert.ok(source.audience.accountAgeDays>2000);
+        } else {
+          assert.equal(source.audience.method,"tg_engagement_proxy_v2");
+          assert.equal(source.audience.medianForwardRate,0.01);
+          assert.equal(source.audience.medianReplyRate,0.002);
+          assert.equal(source.audience.accountAgeDays,null);
+        }
       }
     }
   } finally {
