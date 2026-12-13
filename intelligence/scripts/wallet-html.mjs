@@ -113,6 +113,7 @@ function fundingGraph(g) {
       ${metric("Трёхадресных циклов",fmt(g.cycle3Count))}</div>
     <small>${status} Отслеживается ${fmt(g.trackedBuyerCount)} из ${fmt(g.candidateBuyerCount)} покупателей.
     ${g.trackedWalletsTruncated?"Граф ограничен первыми 100 покупателями по объёму; часть связей не включена.":""}
+    ${g.relayPathsTruncated?"Вывод двухшаговых маршрутов достиг лимита; список цепочек усечён.":""}
     Цикл — последовательность направленных переводов между адресами, а не доказательство возврата тех же монет.
     Сумма по рёбрам не является трассировкой капитала.</small>
     ${cycles?'<h3>Найденные циклы</h3>'+cycles:""}
@@ -166,7 +167,8 @@ function crossLaunchFunding(x) {
     прошлых запусков без неё · ${fmt(x.priorLaunchesFundingUnavailable)}.
     Актуальные проекции присутствуют в ${fmt(x.launchesWithCurrentWalletProjections)} запусках;
     полное покрытие отслеживаемых кошельков · ${fmt(x.launchesWithFullWalletProjectionCoverage)}.
-    Усечённых графов · ${fmt(x.truncatedLaunchCount)}.</small>
+    Усечённых графов · ${fmt(x.truncatedLaunchCount)}; запусков с ограниченным выводом relay-маршрутов · ${fmt(x.relayPathsTruncatedLaunchCount)};
+    запусков с ограниченным списком источников создателя · ${fmt(x.creatorFundingSourcesTruncatedLaunchCount)}.</small>
     ${funders?'<h3>Один источник — разные ранние покупатели</h3>'+funders:"<p>Повторные источники среди доступных выборок не выявлены.</p>"}
     ${relays?'<h3>Повторяющиеся цепочки из двух переводов</h3>'+relays:""}
     ${creators?'<h3>Повторное финансирование создателя до запуска</h3>'+creators:""}
