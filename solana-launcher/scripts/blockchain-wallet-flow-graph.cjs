@@ -90,8 +90,6 @@ function buildWalletFlowGraph(db, input = {}) {
     "SELECT * FROM chain_seed_targets WHERE kind='wallet' AND source_mask<>0 ORDER BY priority DESC,address LIMIT ?"
   ).all(options.maxWallets);
   const tracked = new Set(targets.map(row => row.address).filter(isSolanaAddress));
-  coverage.invalidWalletTargets = targets.length - tracked.size;
-  if (coverage.invalidWalletTargets) coverageReasons.add("invalid_wallet_target");
   const events = new Map();
   const conflictingSignatures = new Set();
   const coverageReasons = new Set();
@@ -125,6 +123,8 @@ function buildWalletFlowGraph(db, input = {}) {
     nodeLimitReached: false,
     reasons: [],
   };
+  coverage.invalidWalletTargets = targets.length - tracked.size;
+  if (coverage.invalidWalletTargets) coverageReasons.add("invalid_wallet_target");
   if (coverage.omittedWalletTargets) coverageReasons.add("wallet_target_limit");
 
   let remainingBytes = options.maxBytes;
