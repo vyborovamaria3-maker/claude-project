@@ -29,7 +29,7 @@ export type Audience = {
   confidence: "Low" | "Medium" | "High";
   blockers: string[];
   flags: string[];
-  interpretation: "engagement_quality_proxy_not_verified_followers" | "forward_reply_reach_proxy_not_member_verification";
+  interpretation: "engagement_quality_proxy_not_verified_followers" | "forward_rate_score_with_reply_and_reach_diagnostics_not_member_verification";
 };
 
 function median(values: number[]): number | null {
