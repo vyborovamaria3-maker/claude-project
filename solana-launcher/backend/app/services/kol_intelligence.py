@@ -468,6 +468,7 @@ async def related_wallet_candidates(
 
     result.sort(
         key=lambda item: (
+            item["co_activity_score"],
             item["similarity_score"],
             item["shared_tokens_count"],
             item["address"],
