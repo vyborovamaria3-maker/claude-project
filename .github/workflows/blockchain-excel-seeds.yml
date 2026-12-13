@@ -16,6 +16,7 @@ on:
       - "solana-launcher/scripts/blockchain-dex-adversarial-test.cjs"
       - "solana-launcher/scripts/blockchain-four-routes-regression.cjs"
       - "solana-launcher/scripts/blockchain-wallet-cache*.cjs"
+      - "solana-launcher/scripts/blockchain-wallet-flow-graph.cjs"
       - "solana-launcher/scripts/blockchain-collector-regression.mjs"
       - "solana-launcher/scripts/blockchain-inventory-decoder.cjs"
       - "solana-launcher/scripts/blockchain-inventory-reconciliation*.cjs"
