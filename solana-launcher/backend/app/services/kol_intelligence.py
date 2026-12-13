@@ -36,6 +36,32 @@ def _attribution_rank(
     )
 
 
+def _temporal_coactivity_assessment(
+    shared_token_count: int,
+    gaps_minutes: list[float],
+    *,
+    sample_truncated: bool,
+) -> tuple[int, float | None, float | None, str]:
+    """Return observed co-active mint count, ratio, score and coverage label."""
+    if shared_token_count <= 0:
+        return 0, None, None, "no_shared_tokens"
+    coactive_tokens = sum(
+        1 for gap in gaps_minutes if isfinite(gap) and 0 <= gap <= 30
+    )
+    if sample_truncated:
+        return coactive_tokens, None, None, "insufficient_temporal_coverage"
+
+    ratio = coactive_tokens / shared_token_count
+    score = min(100.0, ratio * 60.0 + min(coactive_tokens, 5) * 8.0)
+    if coactive_tokens >= 2 and score >= 70:
+        level = "elevated_temporal_coactivity"
+    elif score >= 35:
+        level = "moderate_temporal_coactivity"
+    else:
+        level = "low_temporal_coactivity"
+    return coactive_tokens, ratio, score, level
+
+
 def canonical_kol_event_rows(
     rows: list[tuple[KOLTradeEvent, Wallet, KOLWalletAttribution, KOLProfile]],
 ) -> list[tuple[KOLTradeEvent, Wallet, KOLWalletAttribution, KOLProfile]]:
@@ -414,27 +440,16 @@ async def related_wallet_candidates(
             if minimum_gap is not None:
                 temporal_gaps_minutes.append(minimum_gap)
 
-        coactive_tokens = sum(1 for gap in temporal_gaps_minutes if gap <= 30)
-        coactivity_ratio = coactive_tokens / len(shared_tokens)
-        # A truncated event sample is not sufficient for a reliable negative or
-        # positive classification. Preserve observed counts but withhold the score.
-        if temporal_sample_truncated:
-            coactivity_score = None
-            coactivity_level = "insufficient_temporal_coverage"
-        else:
-            # This is a triage score for synchronized behavior, never an insider or
-            # common-ownership verdict. Require multiple co-active mints for the
-            # strongest classification to avoid overreacting to one popular token.
-            coactivity_score = min(
-                100.0,
-                coactivity_ratio * 60.0 + min(coactive_tokens, 5) * 8.0,
-            )
-            if coactive_tokens >= 2 and coactivity_score >= 70:
-                coactivity_level = "elevated_temporal_coactivity"
-            elif coactivity_score >= 35:
-                coactivity_level = "moderate_temporal_coactivity"
-            else:
-                coactivity_level = "low_temporal_coactivity"
+        (
+            coactive_tokens,
+            coactivity_ratio,
+            coactivity_score,
+            coactivity_level,
+        ) = _temporal_coactivity_assessment(
+            len(shared_tokens),
+            temporal_gaps_minutes,
+            sample_truncated=temporal_sample_truncated,
+        )
         min_temporal_gap = min(temporal_gaps_minutes) if temporal_gaps_minutes else None
         legacy_link = legacy_by_other.get(other_id)
         result.append(
@@ -443,7 +458,7 @@ async def related_wallet_candidates(
                 "similarity_score": round(max(0.0, min(1.0, similarity)), 6),
                 "co_activity_shared_tokens_30m": coactive_tokens,
                 "co_activity_ratio_30m": (
-                    None if temporal_sample_truncated else round(coactivity_ratio, 6)
+                    round(coactivity_ratio, 6) if coactivity_ratio is not None else None
                 ),
                 "co_activity_score": (
                     round(coactivity_score, 2) if coactivity_score is not None else None
