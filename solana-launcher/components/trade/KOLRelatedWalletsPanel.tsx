@@ -20,12 +20,31 @@ type RelatedResponse = {
   error?: string;
 };
 
+type WalletScore = {
+  earlyEntryScore: number | null;
+  earlyEntrySampleMints: number;
+  medianLeadMinutesVsCohort: number | null;
+  consistencyScore: number | null;
+  consistencySampleTrades: number;
+  winRatePct: number | null;
+  profitableDaysPct: number | null;
+  sampleConfidence: "low" | "medium" | "high";
+};
+
+type WalletScoreResponse = {
+  items?: WalletScore[];
+  methodology?: { earlyEntry?: string; consistency?: string; lookaheadGuard?: string };
+  error?: string;
+};
+
 function shortAddress(value: string) {
   return value.length > 16 ? `${value.slice(0, 7)}…${value.slice(-6)}` : value;
 }
 
 export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
   const [data, setData] = useState<RelatedWallet[]>([]);
+  const [score, setScore] = useState<WalletScore | null>(null);
+  const [scoreNote, setScoreNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,6 +58,17 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
         const payload = (await response.json()) as RelatedResponse;
         if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
         if (!cancelled) setData(payload.items ?? []);
+
+        const scoreResponse = await fetch(
+          `/api/kols/wallet-scores?handle=${encodeURIComponent(handle)}&lookbackDays=90`,
+          { cache: "no-store" },
+        );
+        const scorePayload = (await scoreResponse.json()) as WalletScoreResponse;
+        if (!scoreResponse.ok) throw new Error(scorePayload.error || `Score HTTP ${scoreResponse.status}`);
+        if (!cancelled) {
+          setScore(scorePayload.items?.[0] ?? null);
+          setScoreNote(scorePayload.methodology?.lookaheadGuard ?? null);
+        }
       } catch (loadError) {
         if (!cancelled) setError(loadError instanceof Error ? loadError.message : "Related wallets unavailable");
       } finally {
@@ -65,6 +95,39 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
         {loading ? <div className="mt-4 flex items-center gap-2 text-xs text-content-muted"><Loader2 className="h-4 w-4 animate-spin" /> Проверяю wallet graph…</div> : null}
         {error ? <div className="mt-4 flex items-center gap-2 text-xs text-danger"><AlertTriangle className="h-4 w-4" /> {error}</div> : null}
         {!loading && !error && data.length === 0 ? <div className="mt-4 text-xs text-content-muted">Связанные кандидаты пока не найдены.</div> : null}
+
+        {score ? (
+          <div className="mt-4 rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-content-faint">
+              Historical wallet behaviour · 90 days
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div>
+                <div className="text-[10px] text-content-muted">Early Entry Score</div>
+                <div className="mt-1 text-xl font-semibold text-content">
+                  {score.earlyEntryScore == null ? "—" : `${score.earlyEntryScore.toFixed(1)}/100`}
+                </div>
+                <div className="mt-1 text-[10px] text-content-faint">
+                  {score.earlyEntrySampleMints} comparable mints
+                  {score.medianLeadMinutesVsCohort == null ? "" : ` · ${score.medianLeadMinutesVsCohort > 0 ? "+" : ""}${score.medianLeadMinutesVsCohort.toFixed(1)} min vs cohort median`}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-content-muted">Consistency Score</div>
+                <div className="mt-1 text-xl font-semibold text-content">
+                  {score.consistencyScore == null ? "—" : `${score.consistencyScore.toFixed(1)}/100`}
+                </div>
+                <div className="mt-1 text-[10px] text-content-faint">
+                  {score.consistencySampleTrades} fully priced FIFO closes · {score.sampleConfidence} sample
+                </div>
+              </div>
+            </div>
+            <div className="mt-3 text-[10px] leading-5 text-content-faint">
+              Early entry compares only against other eligible KOL wallets seen trading the same mint. Consistency is sample-adjusted and based on closed, priced sells; low sample counts are not predictive.
+              {scoreNote ? ` ${scoreNote}` : ""}
+            </div>
+          </div>
+        ) : null}
 
         {data.length ? (
           <div className="mt-4 grid gap-2 md:grid-cols-2">
