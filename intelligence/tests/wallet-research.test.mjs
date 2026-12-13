@@ -502,6 +502,72 @@ test("repeat cohorts compare current early buyers against prior launches without
   assert.ok(walletHtml({...r,sources:{priorLaunchesQueryable:true}}).includes(priorA));
 });
 
+
+test("SOL transfer graph finds time-ordered two- and three-wallet cycles and repeat funder groups",()=>{
+  const third=key("F"),funder=key("G"),priorMint=key("H");
+  const rows=[
+    {...buy(dev,1,"2"),tokens:40},{...buy(buyer,10,"3"),tokens:30},
+    {...buy(other,20,"4"),tokens:20},{...buy(third,30,"5"),tokens:10},
+  ];
+  const links=[
+    payment(buyer,funder,1,"6"),payment(other,funder,2,"7"),
+    payment(other,buyer,3,"8"),payment(third,other,4,"9"),
+    payment(buyer,third,5,"A"),payment(buyer,other,6,"B"),
+  ];
+  const prior=[{mint:priorMint,buyers:[buyer,other]}];
+  const r=summarizeWallets(mint,now,collectCohort(claims,rows,now),links,
+    [dev,buyer,other,third],prior,20);
+  const g=r.fundingGraph;
+  assert.equal(g.available,true);
+  assert.equal(g.status,"observed");
+  assert.equal(g.trackedBuyerCount,3);
+  assert.equal(g.currentWalletProjectionCount,4);
+  assert.equal(g.observedInboundTransferCount,6);
+  assert.equal(g.internalTransferCount,4);
+  assert.equal(g.internalObservedSol,4);
+  assert.equal(g.externalFundingTransferCount,2);
+  assert.equal(g.externalFunderCount,1);
+  assert.equal(g.externallyFundedBuyerCount,2);
+  assert.equal(g.externalObservedSol,2);
+  assert.equal(g.cycle2Count,1);
+  assert.equal(g.cycle3Count,1);
+  const three=g.cycles.find(c=>c.length===3);
+  assert.deepEqual(three.wallets,[buyer,other,third,buyer]);
+  assert.equal(three.spanSeconds,2);
+  const two=g.cycles.find(c=>c.length===2);
+  assert.equal(two.spanSeconds,3);
+  assert.equal(g.edges.length,4);
+  const group=r.fundingGroups.find(x=>x.sender===funder);
+  assert.equal(group.repeatRecipientCount,2);
+  assert.equal(group.repeatRecipientBuySharePct,50);
+  assert.equal(group.repeatRecipientGroupBuySharePct,100);
+  assert.equal(group.repeatPriorLaunchCount,1);
+  assert.ok(walletHtml(r).includes("Граф переводов SOL"));
+  assert.ok(walletHtml(r).includes("Повторные покупатели среди получателей"));
+});
+
+test("conflicting mirrored SOL transfer amounts are excluded from funding graph",()=>{
+  const first=payment(buyer,sender,-10,"6");
+  const conflicting={...first,quantity:2};
+  const rows=[buy(dev,1,"2"),buy(buyer,10,"3")];
+  const r=summarizeWallets(mint,now,collectCohort(claims,rows,now),
+    [first,conflicting],[buyer],[],20);
+  assert.equal(r.coverage.conflictingTransfers,1);
+  assert.equal(r.buyers[0].directTransferCount,0);
+  assert.equal(r.fundingGraph.observedInboundTransferCount,0);
+  assert.equal(r.fundingGraph.externalFundingTransferCount,0);
+});
+
+test("SOL funding graph distinguishes unavailable projections from an observed empty graph",()=>{
+  const rows=[buy(buyer,10,"2")];
+  const cohort=collectCohort(claims,rows,now);
+  const unavailable=summarizeWallets(mint,now,cohort,[],[],[],20,null,false);
+  assert.equal(unavailable.fundingGraph.status,"unavailable");
+  const noProjection=summarizeWallets(mint,now,cohort,[],[],[],20,null,true);
+  assert.equal(noProjection.fundingGraph.status,"no_current_wallet_projections");
+  assert.equal(noProjection.fundingGraph.currentWalletProjectionPct,0);
+});
+
 test("recurrent wallet history keeps unavailable percentages null when no prior launches were supplied",()=>{
   const rows=[buy(buyer,1,"2"),buy(other,2,"3")];
   const r=summarizeWallets(mint,now,collectCohort(claims,rows,now),[],[],[],20);
