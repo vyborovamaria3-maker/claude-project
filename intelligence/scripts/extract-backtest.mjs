@@ -1,3 +1,4 @@
+import {launchReview} from "./launch-review.mjs";
 import {rankDevelopers,observeEarly} from "./developer-ranking.mjs";
 import {inspectLaunches,rpcCoverage} from "./extract-rpc.mjs";
 import {readFileSync} from "node:fs";
@@ -116,7 +117,7 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[],audit){
   const byMint=new Map();
   for(const l of launches){
     if(byMint.has(l.mint))throw Error("ambiguous_launch");
-    byMint.set(l.mint,{...l,entry:[],exit:[],snapshots:[],early:new Map()});
+    byMint.set(l.mint,{...l,entry:[],exit:[],snapshots:[],early:new Map(),reviewTrades:[]});
   }
   const seen=new Set(),duplicates=new Set();
   for(const t of trades){
@@ -140,7 +141,10 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[],audit){
       rejected++;continue;
     }
     const age=at-row.created;
-    if(audit && age>=0 && age<300)observeEarly(row,t,at,lamports);
+    if(audit && age>=0 && age<300){
+      observeEarly(row,t,at,lamports);
+      row.reviewTrades.push({t,at,tokens,lamports});
+    }
     const trade={tokens,lamports};
     if(age>=360 && age<420)row.entry.push(trade);
     if(age>=3600 && age<3660)row.exit.push(trade);
@@ -217,7 +221,7 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[],audit){
   const bands=[[0,0],[0,10],[10,25],[25,100]].map(([lo,hi])=>({lo,hi,
     ...group(signalSample.filter(r=>hi===0?r.score===0:r.score>lo && r.score<=hi))}));
   return {
-    ...(audit?{developerRanking:rankDevelopers(byMint.values(),sample,audit)}:{}),
+    ...(audit?{launchReview:launchReview(byMint.values(),audit),developerRanking:rankDevelopers(byMint.values(),sample,audit)}:{}),
     sampleStarts,stats,pairedBaseline:group(sample),signalMatchedBaseline:group(signalSample),bands,
     uncertainty:"Wilson 95% intervals describe the observed positive-return proportion only; they do not correct selection bias or establish predictive significance.",
     calibration:"research_only",sample
