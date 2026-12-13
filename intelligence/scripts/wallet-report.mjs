@@ -74,7 +74,8 @@ function printReport(r) {
     percent(rh.repeatBuyerCurrentBuySharePct),"· на 2+ прошлых запусках —",rh.multiLaunchBuyerCount,
     "· их доля —",percent(rh.multiLaunchBuyerCurrentBuySharePct));
   console.log("Исторические когорты —",r.sources.priorLaunchesQueryable?"сравнимы по доступной локальной базе":"сравнение недоступно",
-    "· запусков проверено —",rh.priorLaunchesExamined,"· с превышением лимита —",rh.priorLaunchesOverLimit);
+    "· запусков проверено —",rh.priorLaunchesExamined,"· превышен лимит —",rh.priorLaunchesOverLimit,
+    "· неполных ранних окон —",rh.priorLaunchesIncompleteEarlyWindow);
   if (rh.cohorts.length) console.table(rh.cohorts.map(g=>({
     "Прошлый mint":g.mint,"Дата":g.created===null?"—":new Date(g.created*1000).toISOString(),
     "Повторных адресов":g.repeatBuyerCount,"Покупок сейчас":g.currentBuyTokens,
@@ -98,6 +99,30 @@ function printReport(r) {
     "Цикл":c.wallets.join(" → "),"Секунд":c.spanSeconds,
     "Объём по рёбрам, SOL":c.observedSolOnEdges.toFixed(4),
   })));
+  const cross=r.crossLaunchFunding;
+  console.log("Финансирование между запусками —",cross.status,
+    "· покрытие истории —",percent(cross.fundingEvidenceCoveragePct),
+    "· покрытие проекциями кошельков —",percent(cross.walletProjectionCoveragePct));
+  console.log("Повторные источники —",cross.recurrentFundingSourceCount,
+    "· повторные корни цепочек —",cross.recurrentRelayRootCount,
+    "· источники финансирования создателя —",cross.recurrentCreatorFunderCount,
+    "· усечённых запусков —",cross.truncatedLaunchCount,
+    "· ограниченных relay-выборок —",cross.relayPathsTruncatedLaunchCount);
+  if(cross.recurrentFunders.length)console.table(cross.recurrentFunders.map(f=>({
+    "Источник":f.sender,"Запусков":f.launchCount,"Разных получателей":f.uniqueRecipientCount,
+    "Есть в текущем":f.presentInCurrentLaunch?"да":"нет",
+    "Объём переводов SOL":f.observedSolAcrossLaunches.toFixed(4),
+  })));
+  if(cross.recurrentRelayRoots.length)console.table(cross.recurrentRelayRoots.map(f=>({
+    "Корень":f.root,"Запусков":f.launchCount,"Цепочек":f.pathCount,
+    "Промежуточных кошельков":f.viaWalletCount,"Покупателей":f.recipientWalletCount,
+  })));
+  if(cross.recurrentCreatorFunders.length)console.table(cross.recurrentCreatorFunders.map(f=>({
+    "Источник":f.sender,"Запусков":f.launchCount,
+    "Наблюдаемый объём SOL":f.observedSolAcrossLaunches.toFixed(4),
+  })));
+
+
 
 
 

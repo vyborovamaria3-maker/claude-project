@@ -568,6 +568,128 @@ test("SOL funding graph distinguishes unavailable projections from an observed e
   assert.equal(noProjection.fundingGraph.currentWalletProjectionPct,0);
 });
 
+
+test("cross-launch funding recognizes the same source and relay root with different buyer wallets",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const priorMint=key("H"),priorCreated=start-100000;
+    const priorVia=key("F"),priorTarget=key("G");
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,dev,priorCreated);
+    const insert=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
+    insert.run(priorMint,sig("7"),priorVia,priorCreated+15,"buy",20);
+    insert.run(priorMint,sig("8"),priorTarget,priorCreated+40,"buy",10);
+    insert.run(mint,sig("3"),other,start+40,"buy",10);
+
+    const currentSource=transfer(sender,buyer,"5",start+5);
+    const currentPreBuyRelay=transfer(buyer,other,"B",start+10);
+    const currentRelay=transfer(buyer,other,"6",start+25);
+    const priorSource=transfer(sender,priorVia,"9",priorCreated+5);
+    const priorRelay=transfer(priorVia,priorTarget,"A",priorCreated+25);
+    observe(db,sender,currentSource);observe(db,buyer,currentSource);
+    observe(db,buyer,currentPreBuyRelay);observe(db,other,currentPreBuyRelay);
+    observe(db,buyer,currentRelay);observe(db,other,currentRelay);
+    observe(db,sender,priorSource);observe(db,priorVia,priorSource);
+    observe(db,priorVia,priorRelay);observe(db,priorTarget,priorRelay);
+
+    const r=readWalletEvidence(db,mint,options);
+    const x=r.crossLaunchFunding;
+    assert.equal(r.repeatHistory.repeatBuyerCount,0);
+    assert.equal(r.sources.priorLaunchesWithFundingEvidence,1);
+    assert.equal(x.launchesExamined,2);
+    assert.equal(x.launchesWithFundingEvidence,2);
+    assert.equal(x.fundingEvidenceCoveragePct,100);
+    assert.equal(x.status,"partial_recurrence_observed");
+    const recurring=x.recurrentFunders.find(row=>row.sender===sender);
+    assert.ok(recurring);
+    assert.equal(recurring.launchCount,2);
+    assert.equal(recurring.presentInCurrentLaunch,true);
+    assert.equal(recurring.uniqueRecipientCount,2);
+    assert.deepEqual(new Set(recurring.launches.flatMap(row=>row.recipients)),
+      new Set([buyer,priorVia]));
+    const relay=x.recurrentRelayRoots.find(row=>row.root===sender);
+    assert.ok(relay);
+    assert.equal(relay.launchCount,2);
+    assert.equal(relay.pathCount,2);
+    assert.equal(relay.viaWalletCount,2);
+    assert.equal(relay.recipientWalletCount,2);
+    const currentPath=r.fundingGraph.relayPaths.find(row=>row.root===sender &&
+      row.via===buyer && row.recipient===other);
+    assert.ok(currentPath);
+    assert.equal(currentPath.relayTransferCount,1);
+    assert.equal(currentPath.relayObservedSol,0.5);
+    assert.equal(currentPath.relayAt,start+25);
+    assert.ok(walletHtml(r).includes("Повторяющиеся цепочки финансирования"));
+  }finally{db.close();}
+});
+
+test("cross-launch funding reports zero projection coverage as incomplete, not as no recurrence",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const priorMint=key("H"),priorCreated=start-100000;
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,dev,priorCreated);
+    db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)")
+      .run(priorMint,sig("7"),other,priorCreated+15,"buy",10);
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.fundingGraph.status,"no_current_wallet_projections");
+    assert.equal(r.crossLaunchFunding.walletProjectionCoveragePct,0);
+    assert.equal(r.crossLaunchFunding.status,"partial_coverage");
+    assert.equal(r.crossLaunchFunding.recurrentFundingSourceCount,0);
+    assert.equal(r.crossLaunchFunding.priorLaunchesFundingUnavailable,0);
+  }finally{db.close();}
+});
+
+
+
+test("prior launch cohorts use verified forensic trades when legacy trade tables are absent",()=>{
+  const db=new Database(":memory:");
+  try{
+    db.exec(`CREATE TABLE dev_tokens(mint TEXT,creator TEXT,created_at INTEGER,
+      PRIMARY KEY(mint,creator));
+      CREATE TABLE dev_forensics_analyses(source_mint TEXT,creator TEXT);`);
+    rawTables(db);
+    const priorMint=key("H"),priorCreated=start-100000;
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(mint,dev,start);
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,dev,priorCreated);
+    const swap=(wallet,tokenMint,at,signature)=>{
+      const leg={userAccount:wallet,mint:tokenMint,
+        rawTokenAmount:{tokenAmount:"30",decimals:0}};
+      return {signature,timestamp:at,type:"SWAP",feePayer:wallet,fee:5000,
+        accountData:[{account:wallet,nativeBalanceChange:-1000005000,tokenBalanceChanges:[leg]}],
+        events:{swap:{nativeInput:{account:wallet,amount:"1000000000"},tokenOutputs:[leg]}}};
+    };
+    observe(db,buyer,swap(buyer,mint,start+15,sig("2")));
+    observe(db,other,swap(other,priorMint,priorCreated+15,sig("3")));
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.sources.tradeSource,"current_forensic_activities");
+    assert.equal(r.sources.priorLaunchesQueryable,true);
+    assert.equal(r.sources.priorLaunchesWithObservedBuys,1);
+    assert.equal(r.repeatHistory.priorLaunchesWithObservedBuyers,1);
+    assert.equal(r.crossLaunchFunding.priorLaunchesWithFundingEvidence,1);
+    assert.equal(r.crossLaunchFunding.fundingEvidenceCoveragePct,100);
+    assert.equal(r.crossLaunchFunding.walletProjectionCoveragePct,50);
+    assert.equal(r.crossLaunchFunding.status,"partial_coverage");
+  }finally{db.close();}
+});
+
+test("a prior launch with an incomplete five-minute cohort window is excluded from recurrence",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const priorMint=key("H"),priorCreated=start-100;
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,dev,priorCreated);
+    db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)")
+      .run(priorMint,sig("7"),buyer,priorCreated+15,"buy",10);
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.repeatHistory.priorLaunchesExamined,1);
+    assert.equal(r.repeatHistory.repeatBuyerCount,0);
+    assert.equal(r.repeatHistory.priorLaunchesOverLimit,0);
+    assert.equal(r.repeatHistory.priorLaunchesIncompleteEarlyWindow,1);
+    assert.equal(r.crossLaunchFunding.priorLaunchesFundingUnavailable,1);
+  }finally{db.close();}
+});
+
 test("recurrent wallet history keeps unavailable percentages null when no prior launches were supplied",()=>{
   const rows=[buy(buyer,1,"2"),buy(other,2,"3")];
   const r=summarizeWallets(mint,now,collectCohort(claims,rows,now),[],[],[],20);
