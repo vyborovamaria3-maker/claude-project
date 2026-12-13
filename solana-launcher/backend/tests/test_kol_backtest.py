@@ -228,6 +228,50 @@ async def test_backtest_dedupes_multiple_labels_for_one_event(test_app):
 
 
 @pytest.mark.asyncio
+async def test_backtest_defaults_to_point_in_time_attribution(test_app):
+    start = await _seed_accumulation_case(test_app)
+
+    async with test_app.state.sessionmaker() as session:
+        attributions = list((await session.execute(select(KOLWalletAttribution))).scalars().all())
+        for attribution in attributions:
+            attribution.first_seen_at = start + timedelta(hours=1)
+        await session.commit()
+
+        payload = await backtest_kol_signals(
+            session,
+            lookback_days=7,
+            min_kols=3,
+        )
+
+    assert payload["parameters"]["strictAttributionTime"] is True
+    assert payload["coverage"]["signals"] == 0
+
+
+@pytest.mark.asyncio
+async def test_backtest_dedupes_case_variants_of_same_x_identity(test_app):
+    await _seed_accumulation_case(test_app)
+
+    async with test_app.state.sessionmaker() as session:
+        duplicate_identity = (
+            await session.execute(
+                select(KOLProfile).where(KOLProfile.twitter_handle == "kol_1")
+            )
+        ).scalar_one()
+        duplicate_identity.twitter_handle = "@KOL_0"
+        await session.commit()
+
+        payload = await backtest_kol_signals(
+            session,
+            lookback_days=7,
+            min_kols=3,
+            strict_attribution_time=True,
+        )
+
+    assert payload["coverage"]["rawSignalTriggers"] == 0
+    assert payload["coverage"]["signals"] == 0
+
+
+@pytest.mark.asyncio
 async def test_strict_attribution_time_excludes_pre_attribution_events(test_app):
     start = await _seed_accumulation_case(test_app)
 
