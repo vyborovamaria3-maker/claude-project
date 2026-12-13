@@ -175,6 +175,8 @@ describe("computeAQS", () => {
     expect(result.metrics.knownViewsPosts).toBe(0);
     expect(result.metrics.viewCoverage).toBe(0);
     expect(result.confidence).toBe("Low");
+    expect(result.metrics.engagementPerFollower).toBeGreaterThan(0);
+    expect(result.signals.s5).toBeGreaterThan(0);
     expect(result.flags).toContain("insufficient view-count coverage");
     expect(Number.isFinite(result.organicRange.low)).toBe(true);
     expect(Number.isFinite(result.organicRange.high)).toBe(true);
