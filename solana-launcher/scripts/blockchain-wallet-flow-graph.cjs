@@ -377,7 +377,7 @@ function buildWalletFlowGraph(db, input = {}) {
           classification: "temporal_cycle_candidate",
         });
         if (cycles.length >= MAX_CYCLES) searchTruncated = true;
-      } else if (transfer.to > start && !wallets.includes(transfer.to) && path.length + 1 < 4) {
+      } else if (!wallets.includes(transfer.to) && path.length + 1 < 4) {
         dfs(start, transfer.to, [...wallets, transfer.to], [...path, transfer], firstTime);
       }
       if (searchTruncated) return;
@@ -386,7 +386,6 @@ function buildWalletFlowGraph(db, input = {}) {
   for (const start of [...tracked].sort()) {
     if (searchTruncated || cycles.length >= MAX_CYCLES) break;
     for (const first of adjacency.get(start) || []) {
-      if (first.to <= start) continue;
       dfs(start, first.to, [start, first.to], [first], first.blockTime);
       if (searchTruncated || cycles.length >= MAX_CYCLES) break;
     }
