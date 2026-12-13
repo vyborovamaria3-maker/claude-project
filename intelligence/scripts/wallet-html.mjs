@@ -53,11 +53,15 @@ function concentration(c) {
 
 function repeatHistory(h,sources={}) {
   if (!h) return "";
-  const status=sources?.priorLaunchesQueryable!==true
+  const queryable=sources?.priorLaunchesQueryable===true;
+  const status=!queryable
     ? "Сравнение недоступно: нет однозначного создателя, времени запуска или таблицы сделок."
     : h.priorLaunchesExamined===0
       ? "В доступной базе не найдено подходящих предыдущих запусков."
       : "Сравнение выполнено по доступным локальным данным; полнота истории не подтверждена.";
+  const emptyCohorts=queryable
+    ? "<p>Совпадающие ранние покупатели между доступными запусками не выявлены.</p>"
+    : "<p>Когорты не оцениваются без доступной истории.</p>";
   const cohorts=h.cohorts.map(g=>`<details><summary>${short(g.mint)} · повторных адресов ${fmt(g.repeatBuyerCount)}
     <b>${pct(g.currentBuySharePct)}</b><small>Ранее наблюдались покупатели · ${fmt(g.priorBuyerCount)}
     · объём их покупок сейчас · ${fmt(g.currentBuyTokens)} токенов</small></summary>
@@ -75,7 +79,7 @@ function repeatHistory(h,sources={}) {
       ${metric("Исключено из-за лимита",fmt(h.priorLaunchesOverLimit))}</div>
     <small>${status} ${fmt(h.priorLaunchesWithObservedBuyers)} прошлых запусков содержат видимых ранних покупателей.
     Повторяемость не доказывает общий контроль кошельков или координацию.</small>
-    ${cohorts||"<p>Совпадающие ранние покупатели между доступными запусками не выявлены.</p>"}
+    ${cohorts||emptyCohorts}
   `;
 }
 
