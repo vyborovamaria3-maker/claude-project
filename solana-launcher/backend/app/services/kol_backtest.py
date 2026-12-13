@@ -132,7 +132,9 @@ def _summary(values: list[float]) -> dict[str, Any]:
     normalized = [value / scale for value in clean]
     normalized_mean = sum(normalized) / len(normalized)
     mean = normalized_mean * scale
-    normalized_variance = sum((value - normalized_mean) ** 2 for value in normalized) / len(normalized)
+    normalized_variance = (
+        sum((value - normalized_mean) ** 2 for value in normalized) / len(normalized)
+    )
     volatility = scale * sqrt(normalized_variance)
     downside = scale * sqrt(
         sum(min(value, 0.0) ** 2 for value in normalized) / len(normalized)
@@ -144,16 +146,13 @@ def _summary(values: list[float]) -> dict[str, Any]:
     )
     average_win = sum(value / len(wins) for value in wins) if wins else None
     average_loss = sum(value / len(losses) for value in losses) if losses else None
-    if not isfinite(mean):
-        mean = None
-    if not isfinite(volatility):
-        volatility = None
-    if not isfinite(downside):
-        downside = None
+    mean_result: float | None = mean if isfinite(mean) else None
+    volatility_result: float | None = volatility if isfinite(volatility) else None
+    downside_result: float | None = downside if isfinite(downside) else None
     return {
         "samples": len(clean),
         "winRate": round(len(wins) / len(clean) * 100, 2),
-        "avgDirectionalReturnPct": _round(mean),
+        "avgDirectionalReturnPct": _round(mean_result),
         "medianDirectionalReturnPct": _round(_percentile(clean, 0.5)),
         "p25DirectionalReturnPct": _round(_percentile(clean, 0.25)),
         "p75DirectionalReturnPct": _round(_percentile(clean, 0.75)),
@@ -163,10 +162,10 @@ def _summary(values: list[float]) -> dict[str, Any]:
             "averageWinPct": _round(average_win),
             "averageLossPct": _round(average_loss),
             "profitFactor": _round(profit_factor, 3),
-            "volatilityStdDevPct": _round(volatility),
-            "downsideDeviationPct": _round(downside),
-            "returnToVolatility": _round(_finite_ratio(mean, volatility), 4),
-            "returnToDownside": _round(_finite_ratio(mean, downside), 4),
+            "volatilityStdDevPct": _round(volatility_result),
+            "downsideDeviationPct": _round(downside_result),
+            "returnToVolatility": _round(_finite_ratio(mean_result, volatility_result), 4),
+            "returnToDownside": _round(_finite_ratio(mean_result, downside_result), 4),
             "interpretation": "descriptive_per_signal_not_portfolio_performance",
         },
     }
