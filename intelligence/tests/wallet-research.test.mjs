@@ -397,6 +397,9 @@ test("oversized prior early cohort is omitted without losing the current token r
     assert.equal(r.patterns.history.overLimit,1);
     assert.equal(r.patterns.history.evaluated,0);
     assert.equal(r.sources.priorLaunchesWithObservedBuys,0);
+    assert.equal(r.sources.priorLaunchesQueryable,true);
+    assert.equal(r.sources.priorLaunchesOverLimit,1);
+    assert.equal(r.repeatHistory.priorLaunchesOverLimit,1);
   } finally { db.close(); }
 });
 
@@ -453,4 +456,52 @@ test("no valid observed purchases leaves concentration unavailable",()=>{
     "creatorBuySharePct","directCreatorRecipientBuySharePct","linkedRecipientBuySharePct"])
     assert.equal(r.concentration[name],null,name);
   assert.equal(r.concentration.linkedRecipientCount,0);
+});
+
+test("repeat cohorts compare current early buyers against prior launches without truncating aggregates",()=>{
+  const third=key("F"),priorA=key("G"),priorB=key("H"),priorC=key("I"),over=key("J");
+  const rows=[
+    {...buy(dev,1,"2"),tokens:40},{...buy(buyer,2,"3"),tokens:30},
+    {...buy(other,3,"4"),tokens:20},{...buy(third,4,"5"),tokens:10},
+  ];
+  const prior=[
+    {mint:priorA,created:start-1000,buyers:[dev,buyer,other,third],exit:"no_observed_burst"},
+    {mint:priorB,created:start-2000,buyers:[buyer,third],exit:"sparse"},
+    {mint:priorC,created:start-3000,buyers:[other],exit:"sparse"},
+    {mint:over,created:start-4000,buyers:[],exit:"over_limit"},
+  ];
+  const report=limit=>summarizeWallets(mint,now,collectCohort(claims,rows,now),[],[],prior,limit);
+  const r=report(1),h=r.repeatHistory;
+  assert.equal(h.priorLaunchesExamined,4);
+  assert.equal(h.priorLaunchesWithObservedBuyers,3);
+  assert.equal(h.priorLaunchesOverLimit,1);
+  assert.equal(h.repeatBuyerCount,3);
+  assert.equal(h.repeatBuyerCurrentBuySharePct,100);
+  assert.equal(h.multiLaunchBuyerCount,3);
+  assert.equal(h.multiLaunchBuyerCurrentBuySharePct,100);
+  assert.equal(h.cohorts.length,3);
+  assert.equal(h.cohorts[0].mint,priorA);
+  assert.equal(h.cohorts[0].repeatBuyerCount,3);
+  assert.equal(h.cohorts[0].priorBuyerCount,3);
+  assert.equal(h.cohorts[0].currentBuyTokens,60);
+  assert.equal(h.cohorts[0].currentBuySharePct,100);
+  assert.equal(h.cohorts[0].members.length,1);
+  assert.equal(h.cohorts[0].members[0].wallet,buyer);
+  const full=report(100).repeatHistory;
+  assert.equal(full.repeatBuyerCurrentBuySharePct,h.repeatBuyerCurrentBuySharePct);
+  assert.equal(full.multiLaunchBuyerCurrentBuySharePct,h.multiLaunchBuyerCurrentBuySharePct);
+  assert.deepEqual(full.cohorts.map(g=>[g.mint,g.repeatBuyerCount,g.currentBuyTokens,g.currentBuySharePct]),
+    h.cohorts.map(g=>[g.mint,g.repeatBuyerCount,g.currentBuyTokens,g.currentBuySharePct]));
+  assert.ok(walletHtml({...r,sources:{priorLaunchesQueryable:true}}).includes("Повторяющиеся группы покупателей"));
+  assert.ok(walletHtml({...r,sources:{priorLaunchesQueryable:true}}).includes(priorA));
+});
+
+test("recurrent wallet history keeps unavailable percentages null when no prior launches were supplied",()=>{
+  const rows=[buy(buyer,1,"2"),buy(other,2,"3")];
+  const r=summarizeWallets(mint,now,collectCohort(claims,rows,now),[],[],[],20);
+  assert.equal(r.repeatHistory.priorLaunchesExamined,0);
+  assert.equal(r.repeatHistory.repeatBuyerCount,0);
+  assert.equal(r.repeatHistory.repeatBuyerCurrentBuySharePct,null);
+  assert.equal(r.repeatHistory.multiLaunchBuyerCurrentBuySharePct,null);
+  assert.deepEqual(r.repeatHistory.cohorts,[]);
 });
