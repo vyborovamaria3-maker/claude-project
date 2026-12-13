@@ -137,6 +137,25 @@ function printReport(r) {
 
 
 
+  const crossDev=r.crossDeveloperFunding;
+  console.log("Финансирование между разработчиками —",crossDev.status,
+    "· другие разработчики —",crossDev.otherDeveloperCount,
+    "· общие источники —",crossDev.sharedFundingSourceCount,
+    "· связи с текущим —",crossDev.currentDeveloperConnectedCreatorCount,
+    "· покрытие истории —",percent(crossDev.fundingEvidenceCoveragePct));
+  console.log("Усечённых запусков —",crossDev.truncatedLaunchCount,
+    "· список запусков усечён —",crossDev.launchesTruncated?"да":"нет",
+    "· запусков без funding evidence —",crossDev.launchesFundingUnavailable);
+  if(crossDev.currentDeveloperSharedSources.length)console.table(crossDev.currentDeveloperSharedSources.map(row=>({
+    "Общий источник":row.root,"Разработчиков":row.creatorCount,"Запусков":row.launchCount,
+    "Прямое финансирование":row.directCreatorCount,"Relay":row.relayCreatorCount,
+    "Multi-hop":row.multiHopCreatorCount,
+  })));
+  if(crossDev.currentDeveloperCreatorPairs.length)console.table(crossDev.currentDeveloperCreatorPairs.map(pair=>({
+    "Разработчик A":pair.creatorA,"Разработчик B":pair.creatorB,
+    "Общих источников":pair.sharedRootCount,"Прямых":pair.sharedDirectSourceCount,
+    "Relay":pair.sharedRelayRootCount,"Multi-hop":pair.sharedMultiHopRootCount,
+  })));
   console.log("Покупатели за первые 5 с —",snipers.fastBuyerCount ?? "—",
     "· в слот запуска или следующий —",snipers.observedCount ?? "нет данных");
   if (snipers.conflict) console.log("В базе есть сделки до заявленного слота запуска.");

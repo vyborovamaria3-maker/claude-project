@@ -595,6 +595,8 @@ test("cross-launch funding recognizes the same source and relay root with differ
     const r=readWalletEvidence(db,mint,options);
     const x=r.crossLaunchFunding;
     assert.equal(r.repeatHistory.repeatBuyerCount,0);
+    assert.equal(r.crossDeveloperFunding.status,"no_other_developer_launches");
+    assert.equal(r.sources.crossDeveloperLaunchesExamined,0);
     assert.equal(r.sources.priorLaunchesWithFundingEvidence,1);
     assert.equal(x.launchesExamined,2);
     assert.equal(x.launchesWithFundingEvidence,2);
@@ -623,6 +625,86 @@ test("cross-launch funding recognizes the same source and relay root with differ
   }finally{db.close();}
 });
 
+
+test("cross-developer launch sampling caps each creator so one prolific creator cannot crowd out others",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const creatorA=key("V"),creatorB=key("W");
+    const mints=[key("K"),key("L"),key("M"),key("N"),key("P")];
+    const created=[start-300000,start-400000,start-500000,start-600000,start-700000];
+    const buyers=[key("Q"),key("R"),key("S"),key("T"),key("U")];
+    const insertToken=db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)");
+    const insertTrade=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
+    for(let i=0;i<4;i++){
+      insertToken.run(mints[i],creatorA,created[i]);
+      insertTrade.run(mints[i],sig(String(i+3)),buyers[i],created[i]+15,"buy",10);
+    }
+    insertToken.run(mints[4],creatorB,created[4]);
+    insertTrade.run(mints[4],sig("8"),buyers[4],created[4]+15,"buy",10);
+
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.sources.crossDeveloperLaunchesQueryable,true);
+    assert.equal(r.sources.crossDeveloperLaunchesExamined,4);
+    assert.equal(r.sources.crossDeveloperLaunchesTruncated,false);
+    assert.equal(r.crossDeveloperFunding.otherDeveloperCount,2);
+    assert.equal(r.crossDeveloperFunding.launchesExamined,4);
+    assert.equal(r.crossDeveloperFunding.launchesFundingUnavailable,0);
+  }finally{db.close();}
+});
+
+test("cross-developer funding links distinct creators through a shared source without treating same-creator launches as cross-developer",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const otherDev=key("V"),priorMint=key("H"),priorBuyer=key("J");
+    const sameDevMint=key("K"),sameDevBuyer=key("L");
+    const ambiguousMint=key("M"),conflictingDev=key("N");
+    const priorCreated=start-100000,sameDevCreated=start-200000;
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,otherDev,priorCreated);
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(sameDevMint,dev,sameDevCreated);
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(ambiguousMint,otherDev,priorCreated-10000);
+    db.prepare("INSERT INTO dev_forensics_analyses VALUES(?,?)").run(ambiguousMint,conflictingDev);
+    const insert=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
+    insert.run(priorMint,sig("7"),priorBuyer,priorCreated+15,"buy",20);
+    insert.run(sameDevMint,sig("8"),sameDevBuyer,sameDevCreated+15,"buy",20);
+    insert.run(ambiguousMint,sig("9"),key("P"),priorCreated-9990,"buy",20);
+
+    const currentTransfer=transfer(sender,buyer,"A",start+5);
+    const priorTransfer=transfer(sender,priorBuyer,"B",priorCreated+5);
+    for(const wallet of [dev,buyer])observe(db,wallet,currentTransfer);
+    for(const wallet of [otherDev,priorBuyer])observe(db,wallet,priorTransfer);
+
+    const r=readWalletEvidence(db,mint,options);
+    const x=r.crossDeveloperFunding;
+    assert.equal(r.sources.crossDeveloperLaunchesQueryable,true);
+    assert.equal(r.sources.crossDeveloperLaunchesExamined,1);
+    assert.equal(r.sources.crossDeveloperLaunchesWithFundingEvidence,1);
+    assert.equal(x.launchesExamined,1);
+    assert.equal(x.launchesWithFundingEvidence,1);
+    assert.equal(x.fundingEvidenceCoveragePct,100);
+    assert.equal(x.otherDeveloperCount,1);
+    assert.equal(x.sharedFundingSourceCount,1);
+    assert.equal(x.currentDeveloperSharedFundingSourceCount,1);
+    assert.equal(x.currentDeveloperConnectedCreatorCount,1);
+    assert.equal(x.currentDeveloperCreatorPairCount,1);
+    const shared=x.currentDeveloperSharedSources.find(row=>row.root===sender);
+    assert.ok(shared);
+    assert.equal(shared.creatorCount,2);
+    assert.equal(shared.currentDeveloperIncluded,true);
+    assert.equal(shared.directCreatorCount,2);
+    assert.equal(shared.launchCount,2);
+    const pair=x.currentDeveloperCreatorPairs[0];
+    assert.deepEqual(new Set([pair.creatorA,pair.creatorB]),new Set([dev,otherDev]));
+    assert.equal(pair.sharedRootCount,1);
+    assert.equal(pair.sharedDirectSourceCount,1);
+    assert.equal(x.status,"connections_observed");
+    const html=walletHtml(r);
+    assert.ok(html.includes("Финансирование между разными разработчиками"));
+    assert.ok(html.includes("Общие источники с текущим разработчиком"));
+    assert.ok(html.includes("не доказывает общего владельца"));
+  }finally{db.close();}
+});
 
 test("multi-hop funding finds four-edge time-ordered routes recurring across disjoint buyer cohorts",()=>{
   const db=new Database(":memory:");

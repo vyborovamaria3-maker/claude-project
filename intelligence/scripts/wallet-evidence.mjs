@@ -190,6 +190,82 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
   });
 }
 
+function crossDeveloperLaunches(db,tables,read,mint,cohort,now,forensicReady) {
+  const creator=cohort.creator.address,created=cohort.creator.created;
+  if(!tables.has("dev_tokens") || (!read && !forensicReady) || !creator ||
+      created===null || cohort.launchTimeConflict)
+    return {queryable:false,truncated:false,invalidCount:0,launches:[]};
+  const forensicConflict=tables.has("dev_forensics_analyses")
+    ? "AND NOT EXISTS (SELECT 1 FROM dev_forensics_analyses f WHERE f.source_mint=d.mint AND f.creator<>d.creator)"
+    : "";
+  const rows=db.prepare(`WITH candidates AS (
+      SELECT d.mint,d.creator,MIN(d.created_at) AS created
+      FROM dev_tokens d
+      WHERE d.creator<>? AND d.mint<>? AND d.created_at>0
+        AND d.created_at>=? AND d.created_at<=?
+        AND NOT EXISTS (SELECT 1 FROM dev_tokens t WHERE t.mint=d.mint AND t.creator<>d.creator)
+        ${forensicConflict}
+      GROUP BY d.mint,d.creator
+      HAVING COUNT(DISTINCT d.created_at)=1
+    ), ranked AS (
+      SELECT mint,creator,created,
+        ROW_NUMBER() OVER (PARTITION BY creator ORDER BY created DESC,mint) AS creator_rank
+      FROM candidates
+    )
+    SELECT mint,creator,created FROM ranked
+    WHERE creator_rank<=? ORDER BY created DESC,mint LIMIT ?`).all(
+      creator,mint,created-walletPolicy.crossDeveloperLookbackSeconds,
+      created-walletPolicy.earlySeconds,walletPolicy.crossDeveloperLaunchesPerCreatorLimit,
+      walletPolicy.crossDeveloperLaunchLimit+1);
+  const truncated=rows.length>walletPolicy.crossDeveloperLaunchLimit;
+  let invalidCount=0;
+  const launches=rows.slice(0,walletPolicy.crossDeveloperLaunchLimit).flatMap(row=>{
+    if(!isSolanaPublicKey(row.mint) || !isSolanaPublicKey(row.creator) ||
+        !Number.isSafeInteger(row.created)){invalidCount++;return [];}
+    const completeEarlyEnd=row.created+walletPolicy.earlySeconds;
+    if(completeEarlyEnd>created)return [];
+    let early;
+    try{
+      early=readTradeWindow(db,read,forensicReady,row.mint,row.created,completeEarlyEnd-1)
+        .filter(trade=>validTrade(trade,now));
+    }catch(error){
+      if(error.message!=="wallet_evidence_limit")throw error;
+      return [{mint:row.mint,creator:row.creator,created:row.created,buyers:[],
+        cohortAvailable:false,cohortStatus:"over_limit",fundingAvailable:false,
+        fundingStatus:"over_limit",fundingCandidateBuyerCount:0,
+        fundingTrackedWalletCount:0,fundingCurrentWalletCount:0,fundingTruncated:false}];
+    }
+    const orderedEarly=early.slice().sort((a,b)=>a.at-b.at ||
+      a.signature.localeCompare(b.signature) || a.leg-b.leg);
+    const buyers=[...new Set(orderedEarly.filter(trade=>trade.side==="buy")
+      .map(trade=>trade.wallet))].sort();
+    const firstBuys=new Map();
+    for(const trade of orderedEarly){
+      if(trade.side!=="buy" || trade.wallet===row.creator)continue;
+      const buyer=firstBuys.get(trade.wallet)??{wallet:trade.wallet,first:trade.at,
+        firstSignature:trade.signature,tokens:0};
+      buyer.tokens+=trade.tokens;
+      if(trade.at<buyer.first || (trade.at===buyer.first &&
+          trade.signature.localeCompare(buyer.firstSignature)<0)){
+        buyer.first=trade.at;buyer.firstSignature=trade.signature;
+      }
+      firstBuys.set(trade.wallet,buyer);
+    }
+    const fundingBuyers=[...firstBuys.values()].sort((a,b)=>b.tokens-a.tokens ||
+      a.first-b.first || a.wallet.localeCompare(b.wallet));
+    const funding=priorFundingSample(db,row.created,fundingBuyers,row.creator,forensicReady);
+    return [{mint:row.mint,creator:row.creator,created:row.created,buyers,
+      cohortAvailable:true,fundingAvailable:funding.available,fundingStatus:funding.status,
+      fundingBuyers:fundingBuyers.slice(0,walletPolicy.fundingGraphWalletLimit),
+      fundingTransfers:funding.transfers,
+      fundingCandidateBuyerCount:funding.candidateBuyerCount,
+      fundingTrackedWalletCount:funding.trackedWalletCount,
+      fundingCurrentWalletCount:funding.currentWalletCount,
+      fundingTruncated:funding.truncated}];
+  });
+  return {queryable:true,truncated,invalidCount,launches};
+}
+
 // Local import of the existing chain-full response. Never infer the launch
 // slot from the earliest trade surviving in this database.
 export function launchAnchor(snapshot,mint,now) {
@@ -231,8 +307,10 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
   const priorLaunchesQueryable=Boolean((read || forensicReady) && cohort.creator.address &&
     cohort.creator.created!==null && !cohort.launchTimeConflict);
   const prior = previousLaunches(db,tables,read,mint,cohort,now,forensicReady);
+  const crossDev = crossDeveloperLaunches(db,tables,read,mint,cohort,now,forensicReady);
   return {
-    ...summarizeWallets(mint,now,cohort,links,current,prior,limit,launch,transferEvidenceAvailable,priorLaunchesQueryable),
+    ...summarizeWallets(mint,now,cohort,links,current,prior,limit,launch,transferEvidenceAvailable,
+      priorLaunchesQueryable,crossDev.launches,crossDev.queryable,crossDev.truncated),
     sources:{launchEvidenceSupplied:chainFull!==undefined,tradeSource,tradeRows:trades.length,forensicSchemaPresent:forensicReady,
       creatorTables:["dev_tokens","dev_forensics_analyses"].filter(t=>tables.has(t)),
       priorLaunchesQueryable,
@@ -240,6 +318,13 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
       priorLaunchesIncompleteEarlyWindow:prior.filter(p=>p.cohortStatus==="incomplete_early_window").length,
       priorLaunchesWithObservedBuys:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==cohort.creator.address)).length,
       priorLaunchesWithFundingEvidence:prior.filter(p=>p.cohortAvailable!==false && p.fundingAvailable===true).length,
-      priorLaunchesFundingUnavailable:prior.filter(p=>p.cohortAvailable!==false && p.fundingAvailable!==true).length},
+      priorLaunchesFundingUnavailable:prior.filter(p=>p.cohortAvailable!==false && p.fundingAvailable!==true).length,
+      crossDeveloperLaunchesQueryable:crossDev.queryable,
+      crossDeveloperLaunchesExamined:crossDev.launches.length,
+      crossDeveloperLaunchesTruncated:crossDev.truncated,
+      crossDeveloperLaunchesInvalid:crossDev.invalidCount,
+      crossDeveloperLaunchesOverLimit:crossDev.launches.filter(p=>p.cohortStatus==="over_limit").length,
+      crossDeveloperLaunchesWithFundingEvidence:crossDev.launches.filter(p=>p.cohortAvailable!==false && p.fundingAvailable===true).length,
+      crossDeveloperLaunchesFundingUnavailable:crossDev.launches.filter(p=>p.cohortAvailable!==false && p.fundingAvailable!==true).length},
   };
 }
