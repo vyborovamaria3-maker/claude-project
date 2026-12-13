@@ -359,7 +359,7 @@ async def test_token_intelligence_uses_point_in_time_unique_identities_and_requi
                 confidence=95,
                 verified=True,
                 source_count=1,
-                first_seen_at=now - timedelta(hours=1),
+                first_seen_at=now - timedelta(minutes=20),
                 last_seen_at=now,
             )
             session.add(attribution)
@@ -377,9 +377,9 @@ async def test_token_intelligence_uses_point_in_time_unique_identities_and_requi
                     value_usd=None,
                     source="test",
                     occurred_at=(
-                        now - timedelta(hours=2)
+                        now - timedelta(minutes=30)
                         if index == 4
-                        else now - timedelta(minutes=30)
+                        else now - timedelta(minutes=10)
                     ),
                 )
             )
@@ -388,7 +388,7 @@ async def test_token_intelligence_uses_point_in_time_unique_identities_and_requi
         result = await build_kol_token_intelligence(session, mint)
 
     one_hour = result["windows"]["1h"]
-    # The fourth wallet's event predates attribution and must not be backfilled
+    # The last wallet's event predates attribution and must not be backfilled
     # into the current KOL identity. Alpha and @alpha are one X identity.
     assert one_hour["buyers"] == 3
     assert one_hour["handles"] == ["Alpha", "Beta", "Gamma"]
