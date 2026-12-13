@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 import { computeAQS } from "@/lib/trade/audience-quality-score";
 import {
   normalizeTwitterHandle,
@@ -21,6 +22,24 @@ export async function GET(request: NextRequest) {
   );
   if (!handle) return json({ error: "invalid X handle" }, 400);
 
+  const rateLimit = checkRateLimit(
+    `kol-audience-quality:${getClientIp(request as unknown as Request)}`,
+    10,
+    60,
+  );
+  if (!rateLimit.success) {
+    return NextResponse.json(
+      { error: "Too many audience-quality requests", retryAfter: rateLimit.retryAfter },
+      {
+        status: 429,
+        headers: {
+          "cache-control": "private, no-store, max-age=0",
+          "Retry-After": String(rateLimit.retryAfter || 60),
+        },
+      },
+    );
+  }
+
   try {
     const timeline = await scrapeTwitterUserTimeline(handle, { limit: 20 });
     const posts = timeline.tweets
@@ -36,12 +55,7 @@ export async function GET(request: NextRequest) {
     }
 
     const profilePost =
-      posts.find(
-        (tweet) =>
-          tweet.authorFollowers != null ||
-          tweet.authorPostsCount != null ||
-          tweet.authorCreatedAt != null,
-      ) || posts[0];
+      posts.find((tweet) => tweet.authorFollowers != null) || posts[0];
 
     if (
       profilePost.authorFollowers == null ||
