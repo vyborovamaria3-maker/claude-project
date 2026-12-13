@@ -124,7 +124,14 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
       ${tables.has("dev_forensics_analyses") ? "AND NOT EXISTS (SELECT 1 FROM dev_forensics_analyses f WHERE f.source_mint=d.mint AND f.creator<>d.creator)" : ""}
     ORDER BY d.created_at DESC,d.mint LIMIT ?`).all(dev,mint,cohort.creator.created,walletPolicy.priorLaunchLimit);
   return rows.filter(r=>isSolanaPublicKey(r.mint) && Number.isSafeInteger(r.created)).map(r=>{
-    const end = Math.min(r.created+walletPolicy.earlySeconds,cohort.creator.created);
+    const completeEarlyEnd=r.created+walletPolicy.earlySeconds;
+    if(completeEarlyEnd>cohort.creator.created)return {
+      mint:r.mint,created:r.created,buyers:[],exit:"immature",cohortAvailable:false,
+      cohortStatus:"incomplete_early_window",fundingAvailable:false,
+      fundingStatus:"incomplete_early_window",fundingCandidateBuyerCount:0,
+      fundingTrackedWalletCount:0,fundingCurrentWalletCount:0,fundingTruncated:false,
+    };
+    const end=completeEarlyEnd;
     let early;
     try {
       early = read(r.mint,r.created,end-1).filter(t=>validTrade(t,now));
@@ -132,7 +139,7 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
       if (error.message!=="wallet_evidence_limit") throw error;
       // The prior launch is omitted entirely rather than letting a partial
       // cohort create repeat-buyer evidence or abort the current report.
-      return {mint:r.mint,created:r.created,buyers:[],exit:"over_limit",cohortAvailable:false};
+      return {mint:r.mint,created:r.created,buyers:[],exit:"over_limit",cohortAvailable:false,cohortStatus:"over_limit"};
     }
     const orderedEarly=early.slice().sort((a,b)=>a.at-b.at ||
       a.signature.localeCompare(b.signature) || a.leg-b.leg);
@@ -224,7 +231,8 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
     sources:{launchEvidenceSupplied:chainFull!==undefined,tradeSource,tradeRows:trades.length,forensicSchemaPresent:forensicReady,
       creatorTables:["dev_tokens","dev_forensics_analyses"].filter(t=>tables.has(t)),
       priorLaunchesQueryable,
-      priorLaunchesOverLimit:prior.filter(p=>p.cohortAvailable===false).length,
+      priorLaunchesOverLimit:prior.filter(p=>p.cohortStatus==="over_limit").length,
+      priorLaunchesIncompleteEarlyWindow:prior.filter(p=>p.cohortStatus==="incomplete_early_window").length,
       priorLaunchesWithObservedBuys:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==cohort.creator.address)).length,
       priorLaunchesWithFundingEvidence:prior.filter(p=>p.cohortAvailable!==false && p.fundingAvailable===true).length,
       priorLaunchesFundingUnavailable:prior.filter(p=>p.cohortAvailable!==false && p.fundingAvailable!==true).length},
