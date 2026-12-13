@@ -58,7 +58,7 @@ test("Helius batch identity enriches exchange and unknown rows with provenance a
   const a=key("N"),b=key("P");
   const report={
     fundingGraph:{externalFunders:[{sender:a},{sender:b}]},
-    crossDeveloperFunding:{sharedSources:[{root:a},{root:b}]},
+    crossDeveloperFunding:{sharedFundingSourceCount:5,sharedSources:[{root:a},{root:b}]},
   };
   let request;
   const result=await attachWalletLabels(report,{
@@ -83,7 +83,7 @@ test("Helius batch identity enriches exchange and unknown rows with provenance a
   assert.equal(result.walletLabels.providerAddressesUnlabeled,1);
   assert.equal(result.walletLabels.estimatedCredits,100);
   assert.equal(result.walletLabels.requestsMade,1);
-  assert.equal(result.walletLabels.crossDeveloperAssessment.totalSharedRootCount,2);
+  assert.equal(result.walletLabels.crossDeveloperAssessment.totalSharedRootCount,5);
   assert.equal(result.walletLabels.crossDeveloperAssessment.displayedSharedRootCount,2);
   assert.equal(result.walletLabels.crossDeveloperAssessment.serviceOrInfrastructureLabelCount,1);
   assert.equal(result.walletLabels.crossDeveloperAssessment.centralizedExchangeLabelCount,1);
