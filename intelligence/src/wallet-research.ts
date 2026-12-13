@@ -16,7 +16,7 @@ type Transfer = {
   quantity: number; mint: string;
 };
 type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string };
-type PriorLaunch = { mint: string; created?: number; buyers: string[]; exit?: HistoricalExit };
+type PriorLaunch = { mint: string; created?: number; buyers: string[]; exit?: HistoricalExit; cohortAvailable?: boolean };
 type Buyer = { wallet: string; first: number; firstSignature: string; tokens: number; fills: number };
 const validTime = (n: number, now: number) => Number.isSafeInteger(n) && n > 0 && n <= now;
 const positive = (n: number) => Number.isFinite(n) && n > 0;
@@ -204,7 +204,7 @@ export function summarizeWallets(
   const candidateTotal=candidates.reduce((sum,b)=>sum+b.tokens,0);
   const repeatCandidates=profiles.filter(p=>p.priorMints.length>0);
   const multiLaunchCandidates=profiles.filter(p=>p.priorMints.length>=2);
-  const cohortOverlaps=prior.map(p=>{
+  const cohortOverlaps=prior.filter(p=>p.cohortAvailable!==false).map(p=>{
     const priorWallets=new Set(p.buyers.filter(wallet=>wallet!==dev));
     const members=candidates.filter(b=>priorWallets.has(b.wallet))
       .sort((a,b)=>b.tokens-a.tokens || a.first-b.first || a.wallet.localeCompare(b.wallet));
@@ -222,8 +222,8 @@ export function summarizeWallets(
   const repeatHistory={
     policy:"recurrent-early-buyer-cohort-v1",
     priorLaunchesExamined:prior.length,
-    priorLaunchesWithObservedBuyers:prior.filter(p=>p.buyers.some(wallet=>wallet!==dev)).length,
-    priorLaunchesOverLimit:prior.filter(p=>p.exit==="over_limit").length,
+    priorLaunchesWithObservedBuyers:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==dev)).length,
+    priorLaunchesOverLimit:prior.filter(p=>p.cohortAvailable===false).length,
     repeatBuyerCount:repeatCandidates.length,
     repeatBuyerCurrentBuySharePct:candidateTotal>0 && repeatCandidates.length
       ? 100*(repeatCandidates.reduce((sum,p)=>sum+p.earlyBuyTokens,0)/candidateTotal):null,
