@@ -152,6 +152,38 @@ describe("computeAQS", () => {
     expect(result.flags).toContain("no verified view-count evidence");
   });
 
+  it("caps confidence when view coverage is incomplete", () => {
+    const base: ProfileInput = {
+      followers: 50_000,
+      following: 800,
+      postsCount: 6_000,
+      createdAt: "2016-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 120,
+      favouritesCount: 8_000,
+      mediaCount: 500,
+      recentPosts: Array.from({ length: 20 }, (_, i) => ({
+        ...post(20_000, 600, 40),
+        views: i < 12 ? 20_000 : null,
+      })),
+    };
+
+    const medium = computeAQS(base, Date.parse("2026-09-21T12:00:00Z"));
+    expect(medium.confidence).toBe("Medium");
+    expect(medium.metrics.viewsCoverage).toBeCloseTo(0.6, 8);
+
+    const low = computeAQS({
+      ...base,
+      recentPosts: base.recentPosts.map((item, i) => ({
+        ...item,
+        views: i < 8 ? 20_000 : null,
+      })),
+    }, Date.parse("2026-09-21T12:00:00Z"));
+    expect(low.confidence).toBe("Low");
+    expect(low.metrics.viewsCoverage).toBeCloseTo(0.4, 8);
+  });
+
   it("does not treat unknown createdAt as a young account", () => {
     const input: ProfileInput = {
       followers: 10_000,
