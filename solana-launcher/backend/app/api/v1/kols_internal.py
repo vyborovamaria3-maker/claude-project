@@ -332,6 +332,7 @@ async def internal_kol_wallet_scores(
     request: Request,
     lookback_days: int = Query(default=90, alias="lookbackDays", ge=7, le=365),
     limit: int = Query(default=100, ge=1, le=500),
+    handle: str | None = Query(default=None, max_length=15),
     session: AsyncSession = Depends(get_db),
     x_kol_internal_key: str | None = Header(default=None, alias="X-KOL-Internal-Key"),
 ) -> dict[str, Any]:
@@ -340,4 +341,5 @@ async def internal_kol_wallet_scores(
         session,
         lookback_days=lookback_days,
         limit=limit,
+        handle=_clean_handle(handle) if handle else None,
     )
