@@ -99,7 +99,21 @@ function printReport(r) {
     "Цикл":c.wallets.join(" → "),"Секунд":c.spanSeconds,
     "Объём по рёбрам, SOL":c.observedSolOnEdges.toFixed(4),
   })));
+  console.log("Маршруты SOL · три перевода",fg.threeHopPathCount,
+    "· четыре–шесть",fg.multiHopPathCount);
+  if(fg.threeHopPathsTruncated || fg.multiHopPathsTruncated)
+    console.log("Достигнут предел поиска. Часть маршрутов могла не попасть в отчёт.");
+  if(fg.threeHopPaths.length) console.table(fg.threeHopPaths.map(p=>({
+    "Источник":p.root,"Через":p.wallets.slice(1,-1).join(" → "),"Получатель":p.recipient,
+    "Длительность, с":p.lastAt-p.sourceAt,
+  })));
   const cross=r.crossLaunchFunding;
+  console.log("Повторные источники цепочек из трёх переводов —",cross.recurrentThreeHopRootCount,
+    "· запусков с ограниченным поиском —",cross.threeHopPathsTruncatedLaunchCount);
+  if(cross.recurrentThreeHopRoots.length) console.table(cross.recurrentThreeHopRoots.map(r=>({
+    "Источник":r.root,"Запусков":r.launchCount,"Маршрутов":r.pathCount,
+    "Среди текущих":r.presentInCurrentLaunch?"да":"нет",
+  })));
   console.log("Финансирование между запусками —",cross.status,
     "· покрытие истории —",percent(cross.fundingEvidenceCoveragePct),
     "· покрытие проекциями кошельков —",percent(cross.walletProjectionCoveragePct));
@@ -149,7 +163,7 @@ function printReport(r) {
   if(crossDev.currentDeveloperSharedSources.length)console.table(crossDev.currentDeveloperSharedSources.map(row=>({
     "Общий источник":row.root,"Разработчиков":row.creatorCount,"Запусков":row.launchCount,
     "Прямое финансирование":row.directCreatorCount,"Relay":row.relayCreatorCount,
-    "Multi-hop":row.multiHopCreatorCount,
+    "Три шага":row.threeHopCreatorCount,"4–6 шагов":row.multiHopCreatorCount,
   })));
   if(crossDev.currentDeveloperCreatorPairs.length)console.table(crossDev.currentDeveloperCreatorPairs.map(pair=>({
     "Разработчик A":pair.creatorA,"Разработчик B":pair.creatorB,

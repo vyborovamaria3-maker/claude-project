@@ -53,6 +53,10 @@ export interface AQSResult {
   metrics: {
     avgViews: number;
     medianViews: number;
+    medianLikes: number;
+    medianRetweets: number;
+    madViews: number;
+    accountAgeYears: number | null;
     avgLikes: number;
     viewsPerFollower: number;
     engagementPerFollower: number;
@@ -289,6 +293,7 @@ export function computeAQS(
     metrics: {
       avgViews,
       medianViews,
+      medianLikes, medianRetweets, madViews, accountAgeYears: ageYears,
       avgLikes,
       viewsPerFollower,
       engagementPerFollower,
