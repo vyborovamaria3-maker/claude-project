@@ -93,7 +93,7 @@ test("Telegram audience proxy distinguishes known zero from missing and reports 
   assert.equal(zero.medianReplyRate,0.002);
   assert.equal(zero.coverage,1);
   assert.equal(zero.observationAgeMinutes,60);
-  assert.equal(zero.interpretation,"forward_reply_reach_proxy_not_member_verification");
+  assert.equal(zero.interpretation,"forward_rate_score_with_reply_and_reach_diagnostics_not_member_verification");
   assert.equal("organicFollowersEstimate" in zero,false);
   assert.equal(telegramAudience(posts.map(p=>({...p,forwards:null})),now).score,null);
   assert.equal(telegramAudience(posts,now).score,50);
