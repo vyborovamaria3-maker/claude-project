@@ -95,7 +95,15 @@ function previousLaunches(db,tables,read,mint,cohort,now) {
     ORDER BY d.created_at DESC,d.mint LIMIT ?`).all(dev,mint,cohort.creator.created,walletPolicy.priorLaunchLimit);
   return rows.filter(r=>isSolanaPublicKey(r.mint) && Number.isSafeInteger(r.created)).map(r=>{
     const end = Math.min(r.created+walletPolicy.earlySeconds,cohort.creator.created);
-    const early = read(r.mint,r.created,end-1).filter(t=>validTrade(t,now));
+    let early;
+    try {
+      early = read(r.mint,r.created,end-1).filter(t=>validTrade(t,now));
+    } catch (error) {
+      if (error.message!=="wallet_evidence_limit") throw error;
+      // The prior launch is omitted entirely rather than letting a partial
+      // cohort create repeat-buyer evidence or abort the current report.
+      return {mint:r.mint,buyers:[],exit:"over_limit"};
+    }
     const buyers = [...new Set(early.filter(t=>t.side==="buy").map(t=>t.wallet))];
     let exit = "immature";
     const horizon = r.created+walletPolicy.followSeconds;

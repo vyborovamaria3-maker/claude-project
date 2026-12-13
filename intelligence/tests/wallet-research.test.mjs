@@ -359,3 +359,43 @@ test("sliding peak agrees with exhaustive windows on repeated sellers and sparse
     assert.equal(r.peak?.cappedTokens??null,best);
   }
 });
+
+test("first observed second with missing slot cannot establish sniper or bundle membership",()=>{
+  const anchor=launchAnchor(snapshot(),mint,now);
+  const rows=[
+    {...buy(buyer,0,"2"),slot:100,tipLamports:100},
+    buy(buyer,0,"3"),
+    {...buy(other,0,"4"),slot:100,tipLamports:0},
+    {...buy(other,0,"5"),slot:100,tipLamports:100},
+    {...buy(sender,0,"6"),slot:100,tipLamports:0},
+  ];
+  const r=sample(rows,[],20,anchor);
+  assert.equal(r.snipers.observedCount,2);
+  assert.equal(r.snipers.earlyMissingSlot,1);
+  assert.equal(r.snipers.fastBuyerCount,3);
+  assert.equal(r.bundles.examples[0].walletCount,2);
+  assert.equal(r.bundles.examples[0].tipSamples,1);
+  assert.equal(r.bundles.examples[0].tippedTransactions,0);
+  assert.deepEqual(sample(rows.slice().reverse(),[],20,anchor),r);
+  const later=sample(rows.map(t=>t.signature===sig("3")?{...t,at:start+1}:t),[],20,anchor);
+  assert.equal(later.snipers.observedCount,3);
+});
+
+test("oversized prior early cohort is omitted without losing the current token report",()=>{
+  const db=new Database(":memory:");
+  try {
+    tables(db);
+    const prior=key("F");
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(prior,dev,start-90000);
+    db.prepare(`WITH RECURSIVE seq(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM seq WHERE n<50000)
+      INSERT INTO token_trade_fills SELECT ?,?,?,?,'buy',1,n FROM seq`)
+      .run(prior,sig("7"),buyer,start-89999);
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.observed.buyerCount,1);
+    assert.equal(r.buyers[0].priorMints.length,0);
+    assert.equal(r.patterns.history.examined,1);
+    assert.equal(r.patterns.history.overLimit,1);
+    assert.equal(r.patterns.history.evaluated,0);
+    assert.equal(r.sources.priorLaunchesWithObservedBuys,0);
+  } finally { db.close(); }
+});
