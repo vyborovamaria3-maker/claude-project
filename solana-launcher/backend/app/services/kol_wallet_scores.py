@@ -116,8 +116,8 @@ async def build_kol_wallet_scores(
             key=lambda event: (_as_utc(event.occurred_at) or now, event.id),
         )
         realized = _fifo_realized(events)
-        daily: dict[str, float] = defaultdict(float)
-        closed = wins = losses = 0
+        daily: dict[str, list[float]] = defaultdict(list)
+        closed = wins = 0
         recent_cutoff = now - timedelta(days=30)
         for event in events:
             occurred_at = _as_utc(event.occurred_at)
@@ -128,10 +128,14 @@ async def build_kol_wallet_scores(
                 continue
             closed += 1
             wins += int(profit > 0)
-            losses += int(profit < 0)
-            daily[occurred_at.date().isoformat()] += profit
+            daily[occurred_at.date().isoformat()].append(profit)
 
-        profitable_days = sum(value > 0 for value in daily.values())
+        # Determine daily PnL sign using scaled values to avoid overflow.
+        profitable_days = 0
+        for day_values in daily.values():
+            scale = max((abs(value) for value in day_values), default=0.0)
+            if scale > 0 and sum(value / scale for value in day_values) > 0:
+                profitable_days += 1
         observed_days = len(daily)
         if closed:
             consistency_coverage += 1
@@ -155,7 +159,7 @@ async def build_kol_wallet_scores(
                 "earlyEntryScore": round(sum(entries) / len(entries), 2) if entries else None,
                 "earlyEntrySampleMints": len(entries),
                 "medianLeadMinutesVsCohort": (
-                    round(sorted(leads)[len(leads) // 2], 2) if leads else None
+                    round(median(leads), 2) if leads else None
                 ),
                 "consistencyScore": (
                     round(consistency_score, 2) if consistency_score is not None else None
