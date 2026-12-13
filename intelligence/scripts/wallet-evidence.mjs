@@ -102,7 +102,7 @@ function previousLaunches(db,tables,read,mint,cohort,now) {
       if (error.message!=="wallet_evidence_limit") throw error;
       // The prior launch is omitted entirely rather than letting a partial
       // cohort create repeat-buyer evidence or abort the current report.
-      return {mint:r.mint,created:r.created,buyers:[],exit:"over_limit"};
+      return {mint:r.mint,created:r.created,buyers:[],exit:"over_limit",cohortAvailable:false};
     }
     const buyers = [...new Set(early.filter(t=>t.side==="buy").map(t=>t.wallet))];
     let exit = "immature";
@@ -121,7 +121,7 @@ function previousLaunches(db,tables,read,mint,cohort,now) {
         }
       }
     }
-    return {mint:r.mint,created:r.created,buyers,exit};
+    return {mint:r.mint,created:r.created,buyers,exit,cohortAvailable:true};
   });
 }
 
@@ -169,7 +169,7 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
     sources:{launchEvidenceSupplied:chainFull!==undefined,tradeSource,tradeRows:trades.length,forensicSchemaPresent:forensicReady,
       creatorTables:["dev_tokens","dev_forensics_analyses"].filter(t=>tables.has(t)),
       priorLaunchesQueryable:Boolean(read && cohort.creator.address && cohort.creator.created!==null && !cohort.launchTimeConflict),
-      priorLaunchesOverLimit:prior.filter(p=>p.exit==="over_limit").length,
-      priorLaunchesWithObservedBuys:prior.filter(p=>p.buyers.some(wallet=>wallet!==cohort.creator.address)).length},
+      priorLaunchesOverLimit:prior.filter(p=>p.cohortAvailable===false).length,
+      priorLaunchesWithObservedBuys:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==cohort.creator.address)).length},
   };
 }
