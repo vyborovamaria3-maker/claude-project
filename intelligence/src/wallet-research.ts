@@ -233,8 +233,7 @@ function launchFundingEvidence(
     }
   }
   const relayPaths=[...relayMap.values()].sort((a,b)=>a.root.localeCompare(b.root) ||
-    a.via.localeCompare(b.via) || a.recipient.localeCompare(b.recipient))
-    ;
+    a.via.localeCompare(b.via) || a.recipient.localeCompare(b.recipient));
   const external=funders.filter(f=>f.senderRole==="external");
   const currentWalletProjectionPct=trackedWalletCount>0
     ?100*currentWalletProjectionCount/trackedWalletCount:null;
