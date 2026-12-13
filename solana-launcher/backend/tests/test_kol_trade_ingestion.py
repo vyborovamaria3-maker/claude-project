@@ -163,3 +163,16 @@ def test_fifo_realized_rejects_non_finite_cost_basis_and_prices():
 
     assert infinite_cost[11] is None
     assert infinite_amount[13] is None
+
+
+
+def test_fifo_realized_rejects_overflowed_profit():
+    import sys
+
+    result = _fifo_realized(
+        [
+            _event(20, "buy", 1, -sys.float_info.max),
+            _event(21, "sell", 1, sys.float_info.max),
+        ]
+    )
+    assert result[21] is None
