@@ -39,6 +39,41 @@ describe("twitter author impact", () => {
     expect(summary.direction).toBe("positive");
   });
 
+  it("calculates engagement-per-view only from posts with known views", () => {
+    const summary = summarizeReactions(
+      [
+        {
+          id: "known",
+          timestamp: start,
+          views: 10_000,
+          viewsKnown: true,
+          likes: 500,
+          retweets: 100,
+          replies: 50,
+          quotes: 10,
+          bookmarks: 20,
+        },
+        {
+          id: "unknown",
+          timestamp: start + 1,
+          views: 0,
+          viewsKnown: false,
+          likes: 5_000,
+          retweets: 1_000,
+          replies: 500,
+          quotes: 100,
+          bookmarks: 200,
+        },
+      ],
+      50_000,
+    );
+
+    expect(summary.sampleCount).toBe(2);
+    expect(summary.knownViewsCount).toBe(1);
+    expect(summary.engagementPerView).toBeCloseTo(680 / 10_000, 8);
+    expect(summary.engagementPerFollower).toBeCloseTo(7_480 / 50_000, 8);
+  });
+
   it("summarizes audience reaction metrics", () => {
     const summary = summarizeReactions(
       [
