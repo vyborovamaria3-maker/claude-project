@@ -971,8 +971,8 @@ export function computeWashTradingV2(
   }
 
   const observedTokenGrossVolume = scopedTrades.reduce((sum, trade) =>
-    sum + (trade.type === "buy" || trade.type === "sell") && finite(trade.amountTokens) && trade.amountTokens > 0
-      ? trade.amountTokens : 0, 0);
+    sum + ((trade.type === "buy" || trade.type === "sell") && finite(trade.amountTokens) && trade.amountTokens > 0
+      ? trade.amountTokens : 0), 0);
   const flaggedWalletTokenGrossVolume = [...observedSuspiciousWallets]
     .reduce((sum, wallet) => sum + (grossToken.get(wallet) ?? 0), 0);
   const flaggedWalletTokenNetVolume = [...observedSuspiciousWallets]
