@@ -80,7 +80,8 @@ export function telegramAudience(
     method: "tg_engagement_proxy_v2", score: blockers.length || rate === null ? null : rounded(clamp(100*rate/policy.tgFullShareRate)),
     sampled: posts.length, usable, coverage, observationAgeMinutes, accountAgeDays: null,
     medianViews, madViews, reachSpikeRatio, reachCv, medianForwardRate: rate, medianReplyRate: replyRate,
-    confidence, blockers, flags, interpretation: "forward_reply_reach_proxy_not_member_verification",
+    confidence, confidenceInterpretation: "sample_quality_not_calibrated_probability",
+    blockers, flags, interpretation: "forward_rate_score_with_reply_and_reach_diagnostics_not_member_verification",
   };
 }
 
