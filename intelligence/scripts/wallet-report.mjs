@@ -37,6 +37,11 @@ function printReport(r) {
   const dates = t => t===null ? "—" : new Date(t*1000).toISOString();
   const anchor = {stored_creation:"время создания из базы",first_observed_buy:"первая видимая покупка",missing:"нет данных"};
   console.log(r.tokenId);
+  const sm=r.smartMoney;
+  console.log("Smart Money · доля ранних покупок без выявленных связей —",
+    sm.score===null?"нет оценки ("+sm.status+")":sm.score.toFixed(2)+"%",
+    "· проверено",sm.evaluatedCount,"· прошли отбор",sm.qualifiedCount,"· исключены по связям",sm.linkedCount);
+  console.log("От 3 закрытых наблюдений у того же создателя, до комиссий. История может быть неполной.");
   console.log("Создатель по базе —",creator.address ?? (creator.status==="conflict" ? "противоречивые данные" : "неизвестен"));
   console.log("Начало окна —",dates(window.start),anchor[window.anchor]);
   console.log("Продажи создателя за первые 24 ч, токенов —",creator.observedSales?.tokens ?? "нет наблюдений");

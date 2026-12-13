@@ -348,6 +348,18 @@ ${c.status==="conflict"?"<em>Источники расходятся. Привя
 <p>Куплено за первые 5 минут · ${fmt(c.earlyBuyTokens)}<br>Прежних запусков в сравнении · ${fmt(c.priorLaunchesExamined)}</p>
 ${sale(c.observedSales)}</section>
 ${concentration(r.concentration)}
+<section><h2>Smart Money · история запусков этого создателя</h2>
+<div class="grid">
+${metric("Проверено адресов",fmt(r.smartMoney.evaluatedCount))}
+${metric("Доля проверенного объёма",pct(r.smartMoney.evaluatedBuySharePct))}
+${metric("Прошли отбор",fmt(r.smartMoney.qualifiedCount))}
+${metric("Исключены по связям",fmt(r.smartMoney.linkedCount))}
+${metric("Доля покупок после исключений",pct(r.smartMoney.score))}
+</div>
+<p>Доля в объёме ранних покупок без создателя. Минимум три закрытых наблюдения за первые сутки, от двух третей положительных и суммарный плюс в SOL до комиссий. Общий отправитель не доказывает общего владельца.</p>
+<p>${r.smartMoney.status==="incomplete_funding"?"Недостаточно данных о переводах.":r.smartMoney.score===null?"Недостаточно истории или окно ещё не завершено.":"Оценка по наблюдаемым сделкам. Полнота истории неизвестна."}</p>
+${r.smartMoney.examples.map(p=>`<p>${id(p.wallet)} · положительных ${fmt(p.wins)} из ${fmt(p.launches)} · ${fmt(p.grossSol)} SOL до комиссий · ${p.linked?"есть связь":"связь не обнаружена"}</p>`).join("")}
+</section>
 ${repeatHistory(r.repeatHistory,r.sources)}
 ${fundingGraph(r.fundingGraph)}
 ${crossLaunchFunding(r.crossLaunchFunding)}
