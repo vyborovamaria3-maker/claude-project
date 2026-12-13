@@ -322,6 +322,7 @@ export async function GET(request: NextRequest) {
     favouritesCount,
     mediaCount,
     recentPosts: posts.map((tweet) => ({
+      viewsKnown: tweet.viewsKnown,
       views: tweet.viewsKnown ? tweet.views : 0,
       likes: tweet.likes,
       retweets: tweet.retweets,
