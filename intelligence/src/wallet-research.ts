@@ -18,7 +18,7 @@ type Transfer = {
 type Link = { from: string; to: string; asset: "SOL" | "token"; at: number; signature: string; quantity: number };
 type FundingBuyer = { wallet:string; first:number; firstSignature:string; tokens:number };
 type PriorLaunch = {
-  mint:string; created?:number; buyers:string[]; exit?:HistoricalExit; cohortAvailable?:boolean;
+  mint:string; created?:number; buyers:string[]; exit?:HistoricalExit; cohortAvailable?:boolean; cohortStatus?:string;
   fundingAvailable?:boolean; fundingStatus?:string; fundingBuyers?:FundingBuyer[];
   fundingTransfers?:Transfer[]; fundingCandidateBuyerCount?:number;
   fundingTrackedWalletCount?:number; fundingCurrentWalletCount?:number; fundingTruncated?:boolean;
@@ -627,7 +627,8 @@ export function summarizeWallets(
     policy:"recurrent-early-buyer-cohort-v1",
     priorLaunchesExamined:prior.length,
     priorLaunchesWithObservedBuyers:prior.filter(p=>p.cohortAvailable!==false && p.buyers.some(wallet=>wallet!==dev)).length,
-    priorLaunchesOverLimit:prior.filter(p=>p.cohortAvailable===false).length,
+    priorLaunchesOverLimit:prior.filter(p=>p.cohortStatus==="over_limit").length,
+    priorLaunchesIncompleteEarlyWindow:prior.filter(p=>p.cohortStatus==="incomplete_early_window").length,
     repeatBuyerCount:repeatCandidates.length,
     repeatBuyerCurrentBuySharePct:candidateTotal>0 && repeatCandidates.length
       ? 100*(repeatCandidates.reduce((sum,p)=>sum+p.earlyBuyTokens,0)/candidateTotal):null,
