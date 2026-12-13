@@ -67,6 +67,20 @@ function printReport(r) {
     "Широкий охват":g.broad?"да":"—",
   })));
   console.log("Доли покупок не отражают балансы, долю эмиссии, вложенный капитал или общий контроль.");
+  const rh=r.repeatHistory;
+  console.log("Повторные ранние покупатели —",rh.repeatBuyerCount,"· их доля текущих покупок —",
+    percent(rh.repeatBuyerCurrentBuySharePct),"· на 2+ прошлых запусках —",rh.multiLaunchBuyerCount,
+    "· их доля —",percent(rh.multiLaunchBuyerCurrentBuySharePct));
+  console.log("Исторические когорты —",r.sources.priorLaunchesQueryable?"сравнимы по доступной локальной базе":"сравнение недоступно",
+    "· запусков проверено —",rh.priorLaunchesExamined,"· с превышением лимита —",rh.priorLaunchesOverLimit);
+  if (rh.cohorts.length) console.table(rh.cohorts.map(g=>({
+    "Прошлый mint":g.mint,"Дата":g.created===null?"—":new Date(g.created*1000).toISOString(),
+    "Повторных адресов":g.repeatBuyerCount,"Покупок сейчас":g.currentBuyTokens,
+    "Доля текущих покупок, %":g.currentBuySharePct?.toFixed(2)??"—",
+    "Примеры адресов":g.members.map(m=>m.wallet).join(", "),
+  })));
+  if (!r.sources.priorLaunchesQueryable) console.log("Нулевые показатели повторов не означают, что повторяющихся адресов нет: история недоступна.");
+
 
   console.log("Покупатели за первые 5 с —",snipers.fastBuyerCount ?? "—",
     "· в слот запуска или следующий —",snipers.observedCount ?? "нет данных");
