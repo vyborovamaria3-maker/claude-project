@@ -44,10 +44,10 @@ const chain: any = {
     },
     bundleAnalyticsV2: { bundleCount: 2, currentSupplyPct: 4, bundlePnlPct: 0.25 },
     fundingTree: { verifiedEdges: null, coverage: null },
-    washTradingV2: { walletSharePct: null, circularPatterns: null, suspiciousPairMatchedEvents: null,
-      observedTokenGrossVolume: null, flaggedWalletTokenGrossVolume: null, flaggedWalletTokenNetVolume: null,
-      flaggedWalletGrossVolumeSharePct: null, flaggedWalletNetExposurePct: null,
-      lowNetExposureWalletCount: null, lowNetExposureFlaggedVolumeSharePct: null },
+    washTradingV2: { walletSharePct: null, circularPatterns: null, suspiciousPairMatchedEvents: 6,
+      observedTokenGrossVolume: 1000, flaggedWalletTokenGrossVolume: 300, flaggedWalletTokenNetVolume: 30,
+      flaggedWalletGrossVolumeSharePct: 30, flaggedWalletNetExposurePct: 10,
+      lowNetExposureWalletCount: 2, lowNetExposureFlaggedVolumeSharePct: 25 },
     lifecycle: { stage: "acceleration", confidence: 0.7, rulesTriggered: [] },
     contradictions: [{ type: "flow_price_divergence", description: "flow up price down", evidence: [], severity: 0.6 }],
     compositeScores: {
@@ -104,6 +104,11 @@ assert.equal(snapshot.dataQuality.evidence.holders.ageMs, 0);
 assert.equal(snapshot.facts.find((row) => row.key === "flow.ofi_15m")?.coverageScale, "share01");
 assert.equal(snapshot.facts.find((row) => row.key === "flow.whale_net_1h")?.unit, "SOL");
 assert.equal(snapshot.facts.find((row) => row.key === "bundles.pnl_pct")?.value, 25, "fractional bundle PnL must be exported on percent-100 scale");
+assert.equal(snapshot.facts.find((row) => row.key === "wash.flagged_gross_volume_share_pct")?.value, 30);
+assert.equal(snapshot.facts.find((row) => row.key === "wash.flagged_gross_volume_share_pct")?.valueScale, "percent100");
+assert.equal(snapshot.facts.find((row) => row.key === "wash.low_net_exposure_volume_share_pct")?.value, 25);
+assert.equal(snapshot.facts.find((row) => row.key === "wash.flagged_wallet_net_exposure_pct")?.value, 10);
+assert.equal(snapshot.facts.find((row) => row.key === "wash.suspicious_pair_matched_events")?.value, 6);
 assert.equal(snapshot.facts.find((row) => row.key === "dev.migration_rate")?.valueScale, "share01");
 assert.equal(snapshot.facts.some((row) => row.key === "creator.historical_migration_rate"), false, "DEV History must be canonical when available");
 assert.equal((snapshot.sections.creator as any).historicalSource, "dev_history_v3");
