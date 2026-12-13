@@ -90,6 +90,8 @@ function buildWalletFlowGraph(db, input = {}) {
     "SELECT * FROM chain_seed_targets WHERE kind='wallet' AND source_mask<>0 ORDER BY priority DESC,address LIMIT ?"
   ).all(options.maxWallets);
   const tracked = new Set(targets.map(row => row.address).filter(isSolanaAddress));
+  coverage.invalidWalletTargets = targets.length - tracked.size;
+  if (coverage.invalidWalletTargets) coverageReasons.add("invalid_wallet_target");
   const events = new Map();
   const conflictingSignatures = new Set();
   const coverageReasons = new Set();
@@ -119,6 +121,8 @@ function buildWalletFlowGraph(db, input = {}) {
     edgeLimitReached: false,
     cycleSearchTruncated: false,
     cycleSearchSteps: 0,
+    invalidWalletTargets: 0,
+    nodeLimitReached: false,
     reasons: [],
   };
   if (coverage.omittedWalletTargets) coverageReasons.add("wallet_target_limit");
@@ -270,6 +274,7 @@ function buildWalletFlowGraph(db, input = {}) {
       amountSol: sol(transfer.lamports),
     });
     const fromNode = node(transfer.from), toNode = node(transfer.to);
+    if (!fromNode || !toNode) { coverage.nodeLimitReached = true; coverageReasons.add("graph_node_limit"); }
     if (fromNode) { fromNode.outCount++; fromNode.outLamports += transfer.lamports; }
     if (toNode) { toNode.inCount++; toNode.inLamports += transfer.lamports; }
   }
@@ -323,7 +328,8 @@ function buildWalletFlowGraph(db, input = {}) {
       classification: "shared_funding_source_candidate",
     }))
     .sort((a, b) => b.trackedRecipientCount - a.trackedRecipientCount ||
-      (BigInt(a.totalLamports) > BigInt(b.totalLamports) ? -1 : 1))
+      (BigInt(a.totalLamports) === BigInt(b.totalLamports) ? a.sender.localeCompare(b.sender) :
+        BigInt(a.totalLamports) > BigInt(b.totalLamports) ? -1 : 1))
     .slice(0, MAX_FUNDING_COHORTS);
 
   const adjacency = new Map();
