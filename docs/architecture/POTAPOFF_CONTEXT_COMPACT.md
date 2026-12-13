@@ -20,10 +20,12 @@ Repository: `vyborovamaria3-maker/claude-project`.
 
 - **PR #257** — cross-launch funding work; Draft, open, not merged; branch `intelligence/cross-launch-funding`.
 - **PR #258** — multi-hop SOL funding paths; Draft, open, not merged; branch `intelligence/multi-hop-funding`; base is PR #257.
-- **PR #260** — Cross-Developer Funding Intelligence; Draft, open, not merged; branch `intelligence/cross-developer-funding`; base is PR #258. GitHub initially returned `mergeable=false` at creation; re-check the live PR state before assuming whether conflicts exist.
+- **PR #260** — Cross-Developer Funding Intelligence; Draft, open, not merged; branch `intelligence/cross-developer-funding`; base is PR #258. GitHub reported `mergeable=true` at the latest check; re-check before any merge.
 - `main` has not been changed by this work. The PRs are stacked; do not merge a child independently of its parent.
 
 The previous #258 head was `89bd476870cfb62df696edb9d265dac95593022a`. PR #258 automatic checks on that head: Intelligence CI, Intelligence foundation, verified source-producer integration, and Native social token-link CI passed. Repository Hygiene failed only at its historical-history secret scan; current-tree and PR-diff scans passed. Historical findings were redacted; provider revocation/review remains an owner-side security task. Re-check the latest automatic workflows for #260; do not reuse stale results.
+
+Latest validated PR #260 code head before this handoff-file refresh: `b9cbd92c5397060f0d2e57a65122b3211af34319`. Its automatic Intelligence CI, Intelligence foundation/TypeScript/tests, verified source-producer integration, and Native social token-link CI all passed. Repository Hygiene passed current-tree and PR-diff secret scans but failed on the known historical-history findings; values remained redacted. The handoff-file refresh itself advances the branch, so check the new live HEAD and its automatically triggered workflows before relying on these results.
 
 ## 3. Project architecture to preserve
 
