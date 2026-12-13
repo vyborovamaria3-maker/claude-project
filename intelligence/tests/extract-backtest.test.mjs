@@ -43,7 +43,14 @@ test("no synthetic losses on missing exits or ambiguous signatures",()=>{
   assert.throws(()=>evaluate({...data,launches:[launch,launch]}),/ambiguous_launch/);
 });
 
-test("bounded Extract queries use header authentication and reject raw error bodies",async()=>{
+test("raw UInt64 amounts serialized as decimal strings remain exact and usable",()=>{
+  const stringAmounts={...data,trades:data.trades.map(t=>({...t,tokens:String(t.tokens),lamports:String(t.lamports)}))};
+  const r=evaluate(stringAmounts,[report(300,10)]);
+  assert.equal(r.stats.matched,1);
+  assert.equal(r.pairedBaseline.meanChangePct,100);
+});
+
+test("bounded Extract queries normalize both PumpSwap pair orientations",async()=>{
   const key="exr_"+"a".repeat(32);
   const calls=[];
   const sample=await fetchSample(created,key,async(url,opts)=>{
@@ -56,7 +63,10 @@ test("bounded Extract queries use header authentication and reject raw error bod
   });
   assert.equal(sample.trades.length,0);
   assert.match(calls[1],/failed=0/);
-  assert.match(calls[2],/base_token_amount/);
+  assert.match(calls[2],/if\(base_token = 'So11111111111111111111111111111111111111112', quote_token, base_token\) AS mint/);
+  assert.match(calls[2],/base_token = 'So11111111111111111111111111111111111111112' AND quote_token IN/);
+  assert.match(calls[2],/quote_token = 'So11111111111111111111111111111111111111112' AND base_token IN/);
+  assert.match(calls[2],/if\(base_token = 'So11111111111111111111111111111111111111112', quote_token_amount, base_token_amount\) AS tokens/);
   await assert.rejects(fetchSample(created,key,async()=>new Response("private",{status:403})),
     {message:"extract_http_403"});
   await assert.rejects(fetchSample(created,key,async()=>new Response(JSON.stringify({...launch,mint:"'"}))),
