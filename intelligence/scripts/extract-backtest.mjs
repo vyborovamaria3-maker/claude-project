@@ -1,3 +1,4 @@
+import {inspectLaunches,rpcCoverage} from "./extract-rpc.mjs";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {isSolanaPublicKey,isSolanaSignature} from "@claude-project/contracts";
@@ -58,7 +59,7 @@ export async function fetchSample(start,key,request=fetch){
   if(!positive(start) || start+7260>Date.now()/1000)throw Error("unfinished_sample");
   if(!/^exr_[a-f0-9]{32}$/.test(key))throw Error("invalid_extract_key");
   const window="block_date_utc >= toDate(toDateTime("+start+")) AND block_time >= toDateTime("+start+") AND block_time < toDateTime(";
-  const rawLaunches=await sql("SELECT mint,creator,toUnixTimestamp(block_time) AS created FROM pumpfun_token_creation WHERE "+
+  const rawLaunches=await sql("SELECT mint,creator,signature,slot,toUnixTimestamp(block_time) AS created FROM pumpfun_token_creation WHERE "+
     window+(start+3600)+") ORDER BY slot,mint LIMIT 100",key,request);
   const launches=rawLaunches.map(l=>({...l,created:unixSeconds(l.created)}));
   if(!launches.length || launches.length>100 || launches.some(l=>!isSolanaPublicKey(l.mint) ||
@@ -218,9 +219,17 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[]){
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
     const starts=parseSampleStarts(process.argv[2]);
-    const reports=process.argv[3]?lines(readFileSync(process.argv[3],"utf8")):[];
+    const args=process.argv.slice(3);
+    const paths=args.filter(x=>x!=="--rpc");
+    if(paths.length>1)throw Error("invalid_arguments");
+    const reports=paths.length?lines(readFileSync(paths[0],"utf8")):[];
     const data=await fetchSamples(starts,process.env.EXTRACT_API_KEY);
-    console.log(JSON.stringify(evaluate(data,reports),null,2));
+    let audit;
+    if(args.includes("--rpc")){
+      audit=await inspectLaunches(data.launches,process.env.EXTRACT_API_KEY);
+      data.launches=data.launches.map((l,i)=>({...l,creator:audit[i].creatorSigned?audit[i].creator:null}));
+    }
+    console.log(JSON.stringify({...evaluate(data,reports),rpc:audit?rpcCoverage(audit):undefined,audit},null,2));
   }catch(e){
     console.error(/^extract_http_\d+$/.test(e.message)?e.message:"extract_backtest_failed");
     process.exitCode=1;
