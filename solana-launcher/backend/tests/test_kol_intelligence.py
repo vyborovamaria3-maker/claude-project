@@ -13,8 +13,8 @@ from app.models.kol_intelligence import (
     KOLWalletEvidence,
     KOLWalletMetric,
 )
-from app.services.kol_metrics import refresh_kol_metrics
 from app.services.kol_intelligence import build_kol_token_intelligence
+from app.services.kol_metrics import refresh_kol_metrics
 from sqlalchemy import func, select
 from tests.conftest import TEST_BACKEND_API_KEY, TEST_KOL_INTERNAL_KEY
 
