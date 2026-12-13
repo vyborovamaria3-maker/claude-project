@@ -36,7 +36,7 @@ const infrastructureSignals = [
 const riskSignals = ["hacker", "scammer", "scam", "rugger", "exploiter", "malicious"];
 
 function cleanText(value, max=120) {
-  return typeof value === "string" ? value.replace(/[\\u0000-\\u001F\\u007F-\\u009F]/g," ").trim().slice(0, max) : "";
+  return typeof value === "string" ? value.replace(/[\u0000-\u001F\u007F-\u009F]/g," ").trim().slice(0, max) : "";
 }
 
 function cleanTags(value) {
