@@ -231,7 +231,7 @@ async function runCli() {
     const known=["launch_mint_mismatch","invalid_launch_file","choose_one_format","invalid_mint","invalid_limit",
       "invalid_wallet_label_limit","wallet_label_limit_requires_resolution","duplicate_option",
       "missing_trade_db_path","trade_schema_unavailable","wallet_evidence_limit","missing_helius_wallet_api_key",
-      "invalid_wallet_label_limit","invalid_wallet_label_clock","invalid_wallet_label_timeout"];
+      "invalid_wallet_label_clock","invalid_wallet_label_timeout"];
     console.error("wallet:report",known.includes(error.message)?error.message:"Проверьте аргументы, доступ и версию базы SQLite.");
     process.exitCode=1;
   }
