@@ -48,6 +48,7 @@ export interface AQSResult {
     coefficientOfVariation: number;
     spikeRatio: number;
     viewsSampleCount: number;
+    viewsCoverage: number;
   };
   flags: string[];
 }
@@ -228,17 +229,26 @@ export function computeAQS(
     100,
   );
 
-  const confidenceFactor = clamp(postCount / 20, 0.3, 1.0);
+  const viewsCoverage = recentPosts.length === 0 ? 0 : postCount / recentPosts.length;
+  const confidenceFactor = clamp(postCount / 20, 0, 1);
   const pointEstimate = followers * (aqs / 100);
   const spread =
     followers * (1 - confidenceFactor) * 0.25 +
-    followers * (1 - aqs / 100) * 0.15;
+    followers * (1 - aqs / 100) * 0.15 +
+    followers * (1 - viewsCoverage) * 0.25;
 
-  const organicLow = Math.max(0, Math.round(pointEstimate - spread));
-  const organicHigh = Math.min(followers, Math.round(pointEstimate + spread));
+  // With no observed reach data, do not present a fabricated organic-follower estimate.
+  const organicLow = postCount === 0
+    ? 0
+    : Math.max(0, Math.round(pointEstimate - spread));
+  const organicHigh = postCount === 0
+    ? followers
+    : Math.min(followers, Math.round(pointEstimate + spread));
 
   const flags: string[] = [];
 
+  if (postCount === 0) flags.push("no verified view-count evidence");
+  else if (viewsCoverage < 0.5) flags.push("low view-count coverage");
   if (s5 < 30) flags.push("low engagement per follower");
   if (s2 < 30) flags.push("views far below follower count");
   if (following > followers * 0.5) flags.push("follow-for-follow pattern");
@@ -263,6 +273,7 @@ export function computeAQS(
       coefficientOfVariation,
       spikeRatio,
       viewsSampleCount: postCount,
+      viewsCoverage,
     },
     flags,
   };
