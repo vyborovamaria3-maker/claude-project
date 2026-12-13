@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from math import isfinite
 from statistics import median
 from typing import Any
@@ -46,7 +46,6 @@ async def build_kol_wallet_scores(
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
                     KOLTradeEvent.occurred_at >= cutoff,
-                    *([KOLProfile.twitter_handle == handle.strip().lstrip('@').casefold()] if handle else []),
                 )
                 .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
             )
@@ -184,6 +183,14 @@ async def build_kol_wallet_scores(
         ),
         reverse=True,
     )
+    # Keep the full cohort in the calculation above; filtering in SQL would
+    # destroy the cross-wallet comparison required by Early Entry Score.
+    if handle:
+        normalized_handle = handle.strip().lstrip("@").casefold()
+        scores = [
+            item for item in scores
+            if str(item["handle"]).strip().lstrip("@").casefold() == normalized_handle
+        ]
     return {
         "status": "ok" if canonical_rows else "no_local_trade_history",
         "generatedAt": now.isoformat(),
