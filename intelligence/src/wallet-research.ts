@@ -133,7 +133,6 @@ function launchFundingEvidence(
   trackedWalletCount:number, trackedWalletsTruncated:boolean, limit:number,
 ) {
   const buyerByWallet=new Map(buyers.map(b=>[b.wallet,b]));
-  const tracked=new Set(buyerByWallet.keys());
   const buyerLinks=links.filter(link=>{
     const buyer=buyerByWallet.get(link.to);
     return link.asset==="SOL" && buyer!==undefined && link.at<buyer.first &&
