@@ -53,6 +53,7 @@ export function xAudience(posts, now) {
     reachSpikeRatio: result.metrics.spikeRatio, reachCv: result.metrics.coefficientOfVariation,
     medianForwardRate: null, medianReplyRate: null,
     confidence: blockers.length ? "Low" : result.confidence,
+    confidenceInterpretation: "sample_quality_not_calibrated_probability",
     blockers, flags, interpretation: "engagement_quality_proxy_not_verified_followers",
   };
 }
