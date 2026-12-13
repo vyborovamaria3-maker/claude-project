@@ -73,7 +73,19 @@ async def build_kol_token_intelligence(
         .tuples()
         .all()
     )
-    rows = canonical_kol_event_rows(raw_rows)
+    # Point-in-time identity guard: a wallet must not be attributed to a KOL
+    # before the attribution was first observed by this system. Without this,
+    # current labels can leak backwards into historical token-flow signals.
+    eligible_rows = [
+        row
+        for row in raw_rows
+        if (
+            (event_at := _as_utc(row[0].occurred_at)) is not None
+            and (first_seen := _as_utc(row[2].first_seen_at)) is not None
+            and event_at >= first_seen
+        )
+    ]
+    rows = canonical_kol_event_rows(eligible_rows)
     if not rows:
         return {
             "status": "no_local_trade_history",
@@ -93,6 +105,7 @@ async def build_kol_token_intelligence(
         cutoff = now - delta
         buyers: set[str] = set()
         sellers: set[str] = set()
+        handles_by_identity: dict[str, str] = {}
         buy_value = 0.0
         sell_value = 0.0
         valued_buys = 0
@@ -128,7 +141,7 @@ async def build_kol_token_intelligence(
             "gross_buy_value_usd": round(buy_value, 2) if valued_buys else None,
             "gross_sell_value_usd": round(sell_value, 2) if valued_sells else None,
             "net_flow_usd": round(net_flow, 2) if net_flow is not None else None,
-            "handles": sorted(buyers | sellers)[:50],
+            "handles": sorted(handles_by_identity[key] for key in (buyers | sellers))[:50],
             "valuation_coverage": {
                 "buy_events": valued_buys,
                 "sell_events": valued_sells,
@@ -137,10 +150,14 @@ async def build_kol_token_intelligence(
 
     actor_map: dict[str, dict[str, Any]] = {}
     for event, wallet, _attribution, profile in rows:
+        handle = profile.twitter_handle.strip().lstrip("@")
+        identity = handle.casefold()
+        if not identity:
+            continue
         actor = actor_map.setdefault(
-            profile.twitter_handle,
+            identity,
             {
-                "handle": profile.twitter_handle,
+                "handle": handle,
                 "display_name": profile.display_name,
                 "profile_confidence": profile.confidence,
                 "verified": profile.verified,
@@ -181,13 +198,15 @@ async def build_kol_token_intelligence(
     if (
         one_hour["buyers"] >= 3
         and one_hour["buyer_seller_ratio"] >= 2
-        and (net is None or net > 0)
+        and net is not None
+        and net > 0
     ):
         signal = "kol_accumulation"
     elif (
         one_hour["sellers"] >= 3
         and one_hour["sellers"] > one_hour["buyers"]
-        and (net is None or net < 0)
+        and net is not None
+        and net < 0
     ):
         signal = "kol_distribution"
     elif one_hour["buyers"] or one_hour["sellers"]:
@@ -201,9 +220,10 @@ async def build_kol_token_intelligence(
         "signal": signal,
         "ownership_claim": False,
         "attribution_note": (
-            "Each on-chain KOLTradeEvent is counted once using the strongest stored "
-            "identity attribution. Behavioral or related-wallet links are not treated "
-            "as proof of ownership."
+            "Each on-chain KOLTradeEvent is counted once using the strongest eligible "
+            "point-in-time identity attribution. Events before first_seen_at are excluded. "
+            "Handles are deduplicated case-insensitively. Behavioral or related-wallet "
+            "links are not treated as proof of ownership."
         ),
         "event_source": "kol_trade_events",
         "windows": windows,
