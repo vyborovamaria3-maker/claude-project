@@ -686,7 +686,7 @@ function crossDeveloperFunding(
     root.creators.some(row=>row.currentDeveloper && row.multiHopLaunchCount>0));
   const currentDeveloperSharedCreatorFunders=sharedCreatorFunders.filter(root=>
     root.creators.some(row=>row.currentDeveloper && row.creatorFundingLaunchCount>0));
-  const otherDeveloperCount=new Set(otherWithEvidence.map(p=>p.creator)).size;
+  const otherDeveloperCount=new Set(launches.filter(p=>p.cohortAvailable!==false).map(p=>p.creator)).size;
   const incompleteCoverage=priorFundingUnavailable>0 || launchesTruncated || truncatedLaunchCount>0 ||
     walletProjectionCoveragePct!==100 || !currentFunding.available;
   let status:string;
@@ -706,7 +706,8 @@ function crossDeveloperFunding(
     launchesFundingUnavailable:priorFundingUnavailable,launchesTruncated,
     launchesOverLimit:launches.filter(p=>p.cohortStatus==="over_limit").length,
     launchesIncompleteCohort:launches.filter(p=>p.cohortStatus==="incomplete_early_window").length,
-    fundingEvidenceCoveragePct,trackedWalletCount,currentWalletProjectionCount,walletProjectionCoveragePct,
+    fundingEvidenceCoveragePct,currentFundingAvailable:currentFunding.available,
+    trackedWalletCount,currentWalletProjectionCount,walletProjectionCoveragePct,
     truncatedLaunchCount,multiHopPathsTruncatedLaunchCount,
     distinctCreatorCount:new Set(snapshots.map(s=>s.creator)).size,otherDeveloperCount,
     sharedFundingSourceCount:sharedRoots.length,
