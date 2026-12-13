@@ -42,7 +42,7 @@ Isolated verification on this tranche: Git blob hashes of the three modules copi
 | 5 | Telegram | Read-only unique-token first-mention cohort report added; score integration, comparable market cohorts and DB acceptance pending |
 | 6 | KOL / audience | AQS v3 restores organic follower estimate per owner feedback; actual follower-level sampling, KOL matched outcomes, stable IDs and calibration pending |
 | 7 | Blockchain | Existing evidence and forensics preserved; capital flow/pool continuity enhancements pending |
-| 8 | Wallet / developer | Pending verified profiles and coverage analysis |
+| 8 | Wallet / developer | [Read-only wallet review](../../intelligence/WALLET_RESEARCH_RU.md) for stored creator claims, early fills, links and subsequent sales. Ownership and history completeness remain unknown |
 | 9 | Origin graph | Pending explicit repost/forward evidence families and point-in-time retractions |
 | 10 | Narratives | Pending representative corpus, clustering, lifecycle validation |
 | 11 | Campaigns / coordination | Macro-network false organic estimate removed; cross-token evidence graph and independent validation pending |
