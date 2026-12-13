@@ -168,10 +168,21 @@ function computeS5(avgLikes: number, followers: number, postCount: number): numb
   return clamp(epf / 0.02, 0, 1) * 100;
 }
 
-/** Confidence based on sample size and follower count. */
-function computeConfidence(postCount: number, followers: number): AQSConfidence {
-  if (postCount >= 20 && followers >= 10_000) return "High";
-  if (postCount >= 8 && followers >= 1_000) return "Medium";
+/**
+ * Confidence requires both a sufficiently large sample and adequate view coverage.
+ * A large sample with mostly missing reach data must not be labelled high-confidence.
+ */
+function computeConfidence(
+  postCount: number,
+  followers: number,
+  viewsCoverage: number,
+): AQSConfidence {
+  if (postCount >= 20 && followers >= 10_000 && viewsCoverage >= 0.8) {
+    return "High";
+  }
+  if (postCount >= 8 && followers >= 1_000 && viewsCoverage >= 0.5) {
+    return "Medium";
+  }
   return "Low";
 }
 
@@ -260,7 +271,7 @@ export function computeAQS(
   return {
     aqs,
     organicRange: { low: organicLow, high: organicHigh },
-    confidence: computeConfidence(postCount, followers),
+    confidence: computeConfidence(postCount, followers, viewsCoverage),
     signals: { s1, s2, s3, s4, s5 },
     metrics: {
       avgViews,
