@@ -326,3 +326,14 @@ def test_backtest_risk_summary_stays_finite_for_extreme_returns():
     assert summary["risk"]["profitFactor"] == 2.0
     assert summary["risk"]["volatilityStdDevPct"] is not None
     assert summary["risk"]["downsideDeviationPct"] is not None
+
+
+
+def test_backtest_risk_summary_handles_flat_zero_returns():
+    summary = _summary([0.0, 0.0, 0.0])
+    assert summary["samples"] == 3
+    assert summary["winRate"] == 0.0
+    assert summary["avgDirectionalReturnPct"] == 0.0
+    assert summary["risk"]["volatilityStdDevPct"] == 0.0
+    assert summary["risk"]["downsideDeviationPct"] == 0.0
+    assert summary["risk"]["returnToVolatility"] is None
