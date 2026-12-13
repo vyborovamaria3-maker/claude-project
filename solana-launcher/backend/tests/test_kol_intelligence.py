@@ -543,6 +543,22 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
                 )
             )
             buy_at = now - timedelta(minutes=minutes_ago)
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature=f"early-entry-tied-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address="TiedEntryMint1111111111111111111111111111111",
+                    amount=1,
+                    price_usd=1.0,
+                    value_usd=1.0,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=20),
+                )
+            )
             session.add_all(
                 [
                     KOLTradeEvent(
@@ -580,11 +596,11 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
 
     by_handle = {item["handle"]: item for item in result["items"]}
     assert result["status"] == "ok"
-    assert result["coverage"]["eligibleUniqueEvents"] == 6
-    assert by_handle["early_score_kol"]["earlyEntryScore"] == 100.0
+    assert result["coverage"]["eligibleUniqueEvents"] == 9
+    assert by_handle["early_score_kol"]["earlyEntryScore"] == 75.0
     assert by_handle["middle_score_kol"]["earlyEntryScore"] == 50.0
-    assert by_handle["late_score_kol"]["earlyEntryScore"] == 0.0
-    assert all(item["earlyEntrySampleMints"] == 1 for item in result["items"])
+    assert by_handle["late_score_kol"]["earlyEntryScore"] == 25.0
+    assert all(item["earlyEntrySampleMints"] == 2 for item in result["items"])
     assert all(item["consistencySampleTrades"] == 1 for item in result["items"])
     assert all(item["sampleConfidence"] == "low" for item in result["items"])
     assert by_handle["early_score_kol"]["consistencyScore"] == 10.0
