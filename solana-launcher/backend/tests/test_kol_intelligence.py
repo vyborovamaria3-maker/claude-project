@@ -593,6 +593,11 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
             )
         await session.commit()
         result = await build_kol_wallet_scores(session, lookback_days=90)
+        filtered = await build_kol_wallet_scores(
+            session,
+            lookback_days=90,
+            handle="early_score_kol",
+        )
 
     by_handle = {item["handle"]: item for item in result["items"]}
     assert result["status"] == "ok"
@@ -607,3 +612,5 @@ async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistenc
     assert by_handle["middle_score_kol"]["consistencyScore"] == 0.0
     assert by_handle["late_score_kol"]["consistencyScore"] == 0.0
     assert result["methodology"]["ownershipClaim"] is False
+    assert len(filtered["items"]) == 1
+    assert filtered["items"][0]["earlyEntryScore"] == 75.0
