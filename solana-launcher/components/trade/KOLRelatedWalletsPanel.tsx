@@ -31,6 +31,7 @@ type WalletScore = {
   medianLeadMinutesVsCohort: number | null;
   consistencyScore: number | null;
   consistencySampleTrades: number;
+  historyComplete: boolean;
   winRatePct: number | null;
   profitableDaysPct: number | null;
   sampleConfidence: "low" | "medium" | "high";
@@ -130,7 +131,9 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
                   {score.consistencyScore == null ? "—" : `${score.consistencyScore.toFixed(1)}/100`}
                 </div>
                 <div className="mt-1 text-[10px] text-content-faint">
-                  {score.consistencySampleTrades} fully priced FIFO closes · {score.sampleConfidence} sample
+                  {score.historyComplete
+                    ? `${score.consistencySampleTrades} fully priced FIFO closes · ${score.sampleConfidence} sample`
+                    : "full wallet backfill not complete · score withheld"}
                 </div>
               </div>
             </div>
