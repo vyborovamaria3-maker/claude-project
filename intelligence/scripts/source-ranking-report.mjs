@@ -1,3 +1,4 @@
+import {sourceTiming,timingPolicy} from "./source-timing.mjs";
 import { formatSourceId, parseTokenId } from "@claude-project/contracts";
 import { computeAQS } from "../../solana-launcher/lib/trade/audience-quality-score.ts";
 import { policy, telegramAudience, rankSources } from "../dist/source-ranking.js";
@@ -63,16 +64,23 @@ export function xAudience(posts, now) {
   };
 }
 
-async function addMarketData(tx, calls, cutoff) {
-  const eligible = calls.filter(r => !r.forwarded && r.published <= cutoff);
+async function addMarketData(tx, calls, now) {
+  const eligible = calls.filter(r => !r.forwarded && r.published <= now-timingPolicy.firstMatureMinutes*60000);
   for (let start=0; start<eligible.length; start+=batchSize) {
     const batch = eligible.slice(start,start+batchSize);
     const {rows} = await tx.query(marketPairs, [
-      batch.map(r=>r.mint),batch.map(r=>new Date(r.published).toISOString()),
+      batch.map(r=>r.mint),batch.map(r=>new Date(r.published).toISOString()),new Date(now),
     ]);
     if (rows.length !== batch.length) throw new Error("market_batch_incomplete");
+    const seen=new Set();
     for (const row of rows) {
+      if(!Number.isInteger(row.ord) || row.ord<1 || row.ord>batch.length || seen.has(row.ord))throw Error('market_batch_incomplete');
+      seen.add(row.ord);
       const target = batch[row.ord-1];
+      target.preHour = numeric(row.pre_hour);
+      target.justBefore = numeric(row.just_before);
+      target.after15 = numeric(row.after_15);
+      target.after60 = numeric(row.after_60);
       target.entry = numeric(row.entry);
       target.exit = numeric(row.exit);
       target.liquidity = numeric(row.liquidity);
@@ -99,7 +107,7 @@ async function readAudiences(tx, platform, ids, from, now) {
 }
 
 // Source and market readers are supplied by the caller. No cross-database writes.
-export async function sourceReport(platform, tx, market, now) {
+export async function sourceReport(platform, tx, market, now, sales=new Map()) {
   if (!["tg","x"].includes(platform) || !Number.isSafeInteger(now)) throw new TypeError("invalid_report_options");
   const from = new Date(now - policy.windowDays*86400000);
   const {rows} = await tx.query(firstMentions[platform],[from,new Date(now),limit+1]);
@@ -115,12 +123,13 @@ export async function sourceReport(platform, tx, market, now) {
       published:row.published.getTime(),received:row.received.getTime(),forwarded:row.forwarded,
       entry:null,exit:null,liquidity:null});
   }
-  await addMarketData(market,calls,now-policy.matureHours*3600000);
+  await addMarketData(market,calls,now);
   const audience = await readAudiences(tx,platform,[...ids],from,now);
+  const timing=sourceTiming(calls,now,sales);
   const sources = rankSources(platform,calls,audience,now)
-    .map(row=>({...row,label:labels.get(row.source)?.label ?? null}));
+    .map(row=>({...row,timing:timing.get(row.source),label:labels.get(row.source)?.label ?? null}));
   return {
-    platform, invalidMintPairs:rows.length-calls.length, total:sources.length,
+    platform,timingPolicy,timingRanked:sources.filter(s=>s.timing.rank!==null).length, invalidMintPairs:rows.length-calls.length, total:sources.length,
     ranked:sources.filter(s=>s.rank!==null).length,
     marketRanked:sources.filter(s=>s.marketRank!==null).length, sources,
   };

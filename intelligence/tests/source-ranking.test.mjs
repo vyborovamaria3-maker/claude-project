@@ -1,3 +1,4 @@
+import {sourceTiming,indexCreatorSales} from "../scripts/source-timing.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { rankSources, telegramAudience, policy } from "../dist/source-ranking.js";
@@ -152,4 +153,82 @@ test("oversized samples fail before ranking instead of silently excluding late I
 test("an incomplete Telegram observation cannot refresh a stale sample",()=>{
   const old=posts.map(p=>({...p,collectedAtMs:now-72*hour}));
   assert.equal(telegramAudience([...old,{...posts[0],forwards:null}],now).score,null);
+});
+
+test("independent horizons preserve zeros and exclude pending posts and forwards",()=>{
+  const rows=calls(a,5).map(r=>({...r,after15:0,after60:20,preHour:5,justBefore:10}));
+  rows[0].published=now-20*60000;
+  rows[1].published=now-19*60000;
+  rows[2].forwarded=true;
+  rows[3].after60=null;
+  rows[4].received=rows[4].published+11*60000;
+  const t=sourceTiming(rows,now).get(a);
+  assert.equal(t.after15m.matured,3);
+  assert.equal(t.after15m.meanReturnPct,-100);
+  assert.equal(t.after1h.matured,2);
+  assert.equal(t.after1h.evaluated,1);
+  assert.equal(t.after1h.winRate,1);
+  assert.equal(t.after24h.matured,2);
+  assert.equal(t.lateCollection,1);
+  assert.equal(t.priorSurges,1);
+  assert.equal(t.reversalRate,null);
+  assert.equal(t.rank,null);
+});
+
+test("timing rank separates post-surge calls, includes boundary moves and preserves ties",()=>{
+  const rows=[...calls(a),...calls(b),...calls("tg:source:-10030")].map(r=>({
+    ...r,preHour:10,justBefore:10,after60:12}));
+  rows[0].justBefore=15;
+  rows[0].after60=7;
+  rows[1].justBefore=15;
+  const ranks=sourceTiming(rows,now);
+  const t=ranks.get(a);
+  assert.equal(t.rank,3);
+  assert.equal(ranks.get(b).rank,1);
+  assert.equal(t.score,90);
+  assert.equal(t.after1h.winRate,0.95);
+  assert.equal(t.priorSurgeRate,0.1);
+  assert.equal(t.reversalRate,0.5);
+  assert.equal(t.examples[0].mint,"0");
+  assert.equal(sourceTiming(rows.slice().reverse(),now).get(a).score,t.score);
+  const sparse=calls(a,30).map((r,i)=>({...r,preHour:i<20?1:null,justBefore:1,after60:11}));
+  assert.deepEqual(sourceTiming(sparse,now).get(a).blockers,["low_timing_coverage"]);
+});
+
+test("creator sale evidence needs a valid stored claim and a strictly later transaction",()=>{
+  const mint="1".repeat(31)+"A",address="1".repeat(31)+"B";
+  const start=now/1000-48*3600,signature="1".repeat(63)+"C";
+  const report={tokenId:"solana:"+mint,generatedAt:new Date(now).toISOString(),
+    window:{start,anchor:"stored_creation",launchTimeConflict:false},policy:{version:"wallet-research-v1"},
+    creator:{address,status:"stored_claim",created:start,observedSales:{firstAt:start+3600,firstSignature:signature}}};
+  const row={...calls()[0],mint,preHour:10,justBefore:16,after60:4};
+  const read=()=>sourceTiming([row],now,indexCreatorSales([report],now)).get(a);
+  assert.equal(read().saleReversals,1);
+  assert.equal(read().examples[0].firstObservedCreatorSale.signature,signature);
+  assert.throws(()=>indexCreatorSales([report,report],now),/invalid_wallet_report/);
+  report.creator.observedSales.firstAt=start;
+  assert.equal(read().saleMatches,0);
+  report.creator.observedSales.firstAt=start+3601;
+  assert.equal(read().saleMatches,0);
+  report.creator.status="conflict";
+  assert.throws(read,/invalid_wallet_report/);
+});
+
+test("report fetches mature short horizons before the 24 hour rank and checks row ordinals",async()=>{
+  const mint="1".repeat(31)+"A";
+  const values=["A","B"].map((suffix,i)=>({account:"-10010",mint:mint.slice(0,-1)+suffix,
+    published:new Date(now-(i?65:20)*60000),received:new Date(now-(i?65:20)*60000),forwarded:false}));
+  const tx={query:async(_,params)=>({rows:params.length===3?values:[]})};
+  const market={query:async(_,params)=>{
+    assert.equal(params[2].getTime(),now);
+    return {rows:[2,1].map(ord=>({ord,entry:"10",after_15:"11",after_60:"12",
+      exit:"13",pre_hour:"5",just_before:"5"}))};
+  }};
+  const r=await sourceReport("tg",tx,market,now);
+  assert.equal(r.sources[0].evaluated,0);
+  assert.equal(r.sources[0].timing.after15m.evaluated,2);
+  assert.equal(r.sources[0].timing.after1h.evaluated,1);
+  assert.equal(r.sources[0].timing.after24h.evaluated,0);
+  await assert.rejects(sourceReport("tg",tx,{query:async()=>({rows:[{ord:1},{ord:1}]})},now),
+    /market_batch_incomplete/);
 });

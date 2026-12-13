@@ -29,8 +29,24 @@ export const firstMentions = {
 
 // Same provider, chain, base token and trading pair. No pre-publication entry,
 // interpolation, switch to another pool or search past an observed zero.
+// All offsets are fixed by this module. The final pre-post sample strictly precedes publication.
+function samePool(alias,from,to,before=false){
+  return `LEFT JOIN LATERAL (
+    SELECT s.price_usd FROM tg_token_market_snapshots s
+    WHERE s.chain_id='solana-mainnet' AND s.mint=r.mint AND s.provider='dexscreener'
+      AND s.data_quality IN ('observed','partial') AND s.price_usd IS NOT NULL
+      AND s.raw_payload->'baseToken'->>'address'=r.mint
+      AND s.raw_payload->>'pairAddress'=b.pair
+      AND s.observed_at >= r.published + interval '${from} minutes'
+      AND s.observed_at ${to===0?"<":"<="} r.published + interval '${to} minutes'
+      AND r.published + interval '${to} minutes' <= $3::timestamptz
+    ORDER BY s.observed_at ${before?"DESC":"ASC"} LIMIT 1
+  ) ${alias} ON true`;
+}
+
 export const marketPairs = `
-  SELECT r.ord::int AS ord, b.price_usd AS entry, b.liquidity_usd AS liquidity, e.price_usd AS exit
+  SELECT r.ord::int AS ord, b.price_usd AS entry, b.liquidity_usd AS liquidity, e.price_usd AS exit,
+    p.price_usd AS pre_hour, m.price_usd AS just_before, f.price_usd AS after_15, h.price_usd AS after_60
   FROM unnest($1::text[], $2::timestamptz[]) WITH ORDINALITY AS r(mint,published,ord)
   LEFT JOIN LATERAL (
     SELECT s.price_usd,s.liquidity_usd,s.raw_payload->>'pairAddress' AS pair
@@ -40,17 +56,13 @@ export const marketPairs = `
       AND s.raw_payload->'baseToken'->>'address'=r.mint
       AND length(btrim(s.raw_payload->>'pairAddress'))>0
       AND s.observed_at BETWEEN r.published AND r.published+interval '5 minutes'
-    ORDER BY s.observed_at LIMIT 1
+    ORDER BY s.observed_at,s.raw_payload->>'pairAddress' LIMIT 1
   ) b ON true
-  LEFT JOIN LATERAL (
-    SELECT s.price_usd FROM tg_token_market_snapshots s
-    WHERE s.chain_id='solana-mainnet' AND s.mint=r.mint AND s.provider='dexscreener'
-      AND s.data_quality IN ('observed','partial') AND s.price_usd IS NOT NULL
-      AND s.raw_payload->'baseToken'->>'address'=r.mint
-      AND s.raw_payload->>'pairAddress'=b.pair
-      AND s.observed_at BETWEEN r.published+interval '24 hours' AND r.published+interval '25 hours'
-    ORDER BY s.observed_at LIMIT 1
-  ) e ON true`;
+  ${samePool("p",-65,-60,true)}
+  ${samePool("m",-5,0,true)}
+  ${samePool("f",15,20)}
+  ${samePool("h",60,65)}
+  ${samePool("e",1440,1500)}`;
 
 export const audienceSamples = {
   tg: `SELECT a.account, p.views,p.forwards,p.replies,p.collected_at

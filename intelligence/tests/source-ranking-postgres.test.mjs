@@ -66,6 +66,16 @@ test("rank native X and TG samples with the same market snapshots in PostgreSQL"
            jsonb_build_object('baseToken',jsonb_build_object('address',mint),
              'pairAddress',CASE WHEN exit_sample AND n=22 THEN 'other' ELSE 'same' END)
         FROM fixture CROSS JOIN (VALUES (true),(false)) AS sample(exit_sample);
+      -- Pre-publication measurements must not use the entry snapshot or another pair.
+      INSERT INTO tg_token_market_snapshots
+        SELECT 'solana-mainnet',mint,t+delta*interval '1 minute',
+          CASE WHEN delta=-60 AND n=1 THEN 5 WHEN delta=-1 AND n=1 THEN 8
+            WHEN delta=15 THEN 11 WHEN delta=60 AND n=1 THEN 7 WHEN delta=60 THEN 12
+            WHEN delta=-2 THEN 100 ELSE 10 END,
+          100000,'dexscreener','observed',
+          jsonb_build_object('baseToken',jsonb_build_object('address',mint),
+            'pairAddress',CASE WHEN delta=-2 OR (n=22 AND delta=60) THEN 'other' ELSE 'same' END)
+        FROM fixture CROSS JOIN (VALUES (-60),(-2),(-1),(15),(60)) AS point(delta);
     `);
     const now=Date.parse("2026-11-04T00:00:00Z");
     for(const platform of ["tg","x"]){
@@ -81,6 +91,14 @@ test("rank native X and TG samples with the same market snapshots in PostgreSQL"
         assert.equal(source.medianLiquidityUsd,100000);
         assert.equal(source.comparableTokens,23);
         assert.equal(source.rank,1);
+        assert.equal(source.timing.rank,1);
+        assert.equal(source.timing.after15m.evaluated,22);
+        assert.equal(source.timing.after1h.evaluated,21);
+        assert.equal(source.timing.after24h.evaluated,source.evaluated);
+        assert.equal(source.timing.paired,21);
+        assert.equal(source.timing.score,95.24);
+        assert.equal(source.timing.reversals,1);
+        assert.ok(Math.abs(source.timing.examples[0].beforePct-60)<1e-8);
         assert.ok(source.audience.score>0 && source.audience.score<=100);
         assert.equal(source.audience.coverage,1);
         assert.ok(source.audience.observationAgeMinutes>=0 && source.audience.observationAgeMinutes<48*60);
