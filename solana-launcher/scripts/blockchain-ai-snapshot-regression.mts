@@ -44,7 +44,10 @@ const chain: any = {
     },
     bundleAnalyticsV2: { bundleCount: 2, currentSupplyPct: 4, bundlePnlPct: 0.25 },
     fundingTree: { verifiedEdges: null, coverage: null },
-    washTradingV2: { walletSharePct: null, circularPatterns: null },
+    washTradingV2: { walletSharePct: null, circularPatterns: null, suspiciousPairMatchedEvents: null,
+      observedTokenGrossVolume: null, flaggedWalletTokenGrossVolume: null, flaggedWalletTokenNetVolume: null,
+      flaggedWalletGrossVolumeSharePct: null, flaggedWalletNetExposurePct: null,
+      lowNetExposureWalletCount: null, lowNetExposureFlaggedVolumeSharePct: null },
     lifecycle: { stage: "acceleration", confidence: 0.7, rulesTriggered: [] },
     contradictions: [{ type: "flow_price_divergence", description: "flow up price down", evidence: [], severity: 0.6 }],
     compositeScores: {
