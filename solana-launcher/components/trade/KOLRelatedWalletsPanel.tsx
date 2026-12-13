@@ -9,6 +9,11 @@ type RelatedWallet = {
   address: string;
   similarity_score: number;
   shared_tokens_count: number;
+  co_activity_shared_tokens_30m?: number;
+  co_activity_ratio_30m?: number;
+  co_activity_min_gap_minutes?: number | null;
+  co_activity_score?: number;
+  co_activity_level?: string;
   first_interaction_date?: string | null;
   classification: string;
   ownership_claim: boolean;
@@ -94,7 +99,7 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
           <div>
             <h2 className="text-sm font-semibold text-content">Possible related wallets</h2>
             <p className="mt-1 text-[11px] leading-5 text-content-muted">
-              Эти адреса связаны только через существующий wallet similarity graph. Они не считаются кошельками @{handle} без отдельного identity evidence.
+              Поведенческое сходство и временная синхронность — только сигналы для проверки, а не доказательство общего владельца, инсайдерства или координации.
             </p>
           </div>
         </div>
@@ -145,8 +150,14 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
                   <span className="rounded-full border border-amber-400/20 bg-amber-400/10 px-2 py-1 text-[9px] font-semibold text-amber-300">possible</span>
                 </div>
                 <div className="mt-2 grid grid-cols-2 gap-2 text-[10px] text-content-muted">
-                  <div>Similarity <span className="font-mono text-content">{(wallet.similarity_score * 100).toFixed(1)}%</span></div>
+                  <div>Token overlap <span className="font-mono text-content">{(wallet.similarity_score * 100).toFixed(1)}%</span></div>
                   <div>Shared tokens <span className="font-mono text-content">{wallet.shared_tokens_count}</span></div>
+                  <div>Co-activity score <span className="font-mono text-content">{wallet.co_activity_score == null ? "—" : wallet.co_activity_score.toFixed(1)}</span></div>
+                  <div>Same-mint ≤30m <span className="font-mono text-content">{wallet.co_activity_shared_tokens_30m ?? 0}</span></div>
+                </div>
+                <div className="mt-2 text-[9px] leading-4 text-content-faint">
+                  {wallet.co_activity_level?.replaceAll("_", " ") || "no temporal classification"}
+                  {wallet.co_activity_min_gap_minutes == null ? "" : ` · nearest gap ${wallet.co_activity_min_gap_minutes.toFixed(1)} min`}
                 </div>
                 <div className="mt-2 truncate font-mono text-[9px] text-content-faint">via {shortAddress(wallet.sourceWallet)}</div>
               </div>
