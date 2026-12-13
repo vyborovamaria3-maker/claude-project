@@ -25,6 +25,9 @@ type PriorLaunch = {
   fundingTrackedWalletCount?:number; fundingCurrentWalletCount?:number; fundingTruncated?:boolean;
 };
 type Buyer = { wallet: string; first: number; firstSignature: string; tokens: number; fills: number };
+type MultiHopEdge = { from:string; to:string; transferCount:number; observedSol:number; firstAt:number; lastAt:number };
+type MultiHopPath = { root:string; wallets:string[]; recipient:string; hopCount:number;
+  intermediateWalletCount:number; sourceAt:number; lastAt:number; edges:MultiHopEdge[] };
 const validTime = (n: number, now: number) => Number.isSafeInteger(n) && n > 0 && n <= now;
 const positive = (n: number) => Number.isFinite(n) && n > 0;
 const byTime = (a: Trade, b: Trade) => a.at - b.at || a.signature.localeCompare(b.signature) || a.leg - b.leg;
@@ -251,9 +254,6 @@ function launchFundingEvidence(
 
   // Enumerate bounded, time-ordered routes with three to five intermediary buyers:
   // external root -> intermediary buyers -> final early buyer.
-  type MultiHopEdge={from:string;to:string;transferCount:number;observedSol:number;firstAt:number;lastAt:number};
-  type MultiHopPath={root:string;wallets:string[];recipient:string;hopCount:number;
-    intermediateWalletCount:number;sourceAt:number;lastAt:number;edges:MultiHopEdge[]};
   const multiHopPathLimit=walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit;
   let multiHopExpansions=0;
   let multiHopPathsTruncated=false;
