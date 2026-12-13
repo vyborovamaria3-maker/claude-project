@@ -123,6 +123,7 @@ test("summary reports Wilson uncertainty, quartiles and matched-only baseline",(
     };
   });
   const r=evaluate({launches,trades,sampleStarts:[created,created+3600]},reports);
+  assert.deepEqual(r.sampleStarts,[created,created+3600]);
   assert.equal(r.stats.sampleWindows,2);
   assert.equal(r.stats.paired,4);
   assert.equal(r.stats.matched,4);
