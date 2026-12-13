@@ -37,9 +37,10 @@ async def build_kol_wallet_scores(
 ) -> dict[str, Any]:
     """Calculate explainable early-entry and consistency scores from observed swap events.
 
-    Early entry is relative only to the eligible KOL-wallet cohort observed for each mint.
-    It is not a claim that the wallet bought before the wider market. Consistency is based
-    on fully matched, fully priced FIFO sell events in the trailing 30 days.
+    Early entry is based on each wallet's first observed buy and is relative only to the
+    eligible KOL-wallet cohort observed for each mint. It is not a claim that the wallet
+    bought before the wider market. Consistency requires complete backfill and fully
+    matched, fully priced FIFO sell events in the trailing 30 days.
     """
     lookback_days = max(7, min(int(lookback_days), 365))
     limit = max(1, min(int(limit), 500))
@@ -274,7 +275,7 @@ async def build_kol_wallet_scores(
         "generatedAt": now.isoformat(),
         "methodology": {
             "earlyEntry": (
-                "rank of each wallet's first observed trade per mint against eligible "
+                "rank of each wallet's first observed buy per mint against eligible "
                 "attributed KOL wallets in the same local event cohort; minimum 3 wallets "
                 "per mint; not a comparison against the full market"
             ),
