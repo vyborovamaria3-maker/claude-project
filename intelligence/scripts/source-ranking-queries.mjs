@@ -53,16 +53,16 @@ export const marketPairs = `
   ) e ON true`;
 
 export const audienceSamples = {
-  tg: `SELECT a.account, p.views,p.forwards
+  tg: `SELECT a.account, p.views,p.forwards,p.replies,p.collected_at
     FROM unnest($1::text[]) a(account)
     CROSS JOIN LATERAL (
-      SELECT m.views,m.forwards FROM tg_sources s JOIN tg_messages m ON m.source_id=s.id
+      SELECT m.views,m.forwards,m.replies,m.collected_at FROM tg_sources s JOIN tg_messages m ON m.source_id=s.id
       WHERE s.peer_id=a.account AND m.deleted_at IS NULL AND NOT ${tgForward}
         AND m.posted_at BETWEEN $2 AND $3 AND m.collected_at<=$4
       ORDER BY m.posted_at DESC,m.source_id,m.message_id DESC LIMIT 30
     ) p`,
   x: `SELECT a.account,u.profile->'public_metrics' AS profile,u.profile->>'created_at' AS created,
-      m.views,m.likes,m.reposts
+      m.views,m.likes,m.reposts,m.metrics_observed_at
     FROM unnest($1::text[]) a(account)
     LEFT JOIN archive_users u ON u.id=a.account AND u.received_at BETWEEN $2 AND $4
     CROSS JOIN LATERAL (
@@ -72,7 +72,7 @@ export const audienceSamples = {
       ORDER BY p.posted_at DESC,p.id DESC LIMIT 30
     ) p
     LEFT JOIN LATERAL (
-      SELECT views,likes,reposts FROM archive_metrics m
+      SELECT views,likes,reposts,metrics_observed_at FROM archive_metrics m
       WHERE m.post_id=p.id AND m.received_at<=$4
         AND m.metrics_observed_at BETWEEN p.posted_at AND $4
       ORDER BY m.metrics_observed_at DESC,m.received_at DESC,m.source_id,m.snapshot_key LIMIT 1
