@@ -119,6 +119,61 @@ function fundingGraph(g) {
   `;
 }
 
+function crossLaunchFunding(x) {
+  if (!x) return "";
+  const status={
+    history_unavailable:"История прошлых запусков недоступна для сопоставления.",
+    no_prior_launches:"В доступной базе не найдено подходящих прошлых запусков.",
+    current_funding_unavailable:"Текущая выборка переводов недоступна.",
+    prior_funding_unavailable:"Для прошлых запусков нет пригодной истории переводов.",
+    partial_recurrence_observed:"Повторяющиеся источники обнаружены, но покрытие истории или проекций неполное.",
+    partial_coverage:"Покрытие неполное. Отсутствие повторяющихся источников не подтверждено.",
+    recurrence_observed:"Повторяющиеся источники наблюдались в нескольких запусках.",
+    no_recurring_funding_sources:"В доступных полностью покрытых выборках повторяющиеся источники не выявлены.",
+  }[x.status]??"Статус покрытия неизвестен.";
+  const funders=x.recurrentFunders.map(f=>`<details><summary>${short(f.sender)} · ${fmt(f.launchCount)} запусков
+    <small>Получателей · ${fmt(f.uniqueRecipientCount)} · текущий запуск · ${f.presentInCurrentLaunch?"да":"нет"}
+    · доля покупок текущих получателей · ${pct(f.currentRecipientBuySharePct)}</small></summary>
+    <div class="body"><small>Адрес источника</small>${id(f.sender)}
+    <p>Роль отправителя · ${escape(f.senderRole)}<br>Пар получатель/запуск · ${fmt(f.recipientLaunchPairs)}
+    <br>Объём наблюдаемых переводов по всем запускам · ${fmt(f.observedSolAcrossLaunches)} SOL</p>
+    ${f.launches.map(l=>`<section><small>${l.current?"Текущий запуск":"Предыдущий запуск"} · ${utc(l.created)}</small>${id(l.mint)}
+      <p>Роль · ${escape(l.senderRole)} · получателей · ${fmt(l.recipientCount)}
+      <br>Объём переводов · ${fmt(l.observedSol)} SOL · доля покупок отслеживаемых получателей · ${pct(l.recipientBuySharePct)}</p>
+      ${l.recipients.map(id).join("")}</section>`).join("")}</div></details>`).join("");
+  const relays=x.recurrentRelayRoots.map(r=>`<details><summary>${short(r.root)} · ${fmt(r.launchCount)} запусков
+    <small>Цепочек · ${fmt(r.pathCount)} · промежуточных кошельков · ${fmt(r.viaWalletCount)}
+    · конечных покупателей · ${fmt(r.recipientWalletCount)}</small></summary>
+    <div class="body"><small>Внешний источник</small>${id(r.root)}
+    ${r.launches.map(l=>`<section><small>${l.current?"Текущий запуск":"Предыдущий запуск"} · ${utc(l.created)}</small>${id(l.mint)}
+      <p>Цепочек · ${fmt(l.pathCount)}</p>
+      ${l.examples.map(e=>`<p>${id(r.root)} → ${id(e.via)} → ${id(e.recipient)}
+        <small>Первый входящий перевод · ${utc(e.sourceAt)} · перевод-посредник · ${utc(e.relayAt)}</small></p>`).join("")}</section>`).join("")}
+    </div></details>`).join("");
+  const creators=x.recurrentCreatorFunders.map(f=>`<details><summary>${short(f.sender)} · ${fmt(f.launchCount)} запусков
+    <small>Наблюдаемые переводы создателю · ${fmt(f.observedSolAcrossLaunches)} SOL</small></summary>
+    <div class="body">${id(f.sender)}${f.launches.map(l=>`<p>${l.current?"Текущий":"Предыдущий"} запуск · ${utc(l.created)}
+      · переводов · ${fmt(l.transferCount)} · ${fmt(l.observedSol)} SOL</p>${id(l.mint)}`).join("")}</div></details>`).join("");
+  return `<h2>Повторяющиеся цепочки финансирования между запусками</h2>
+    <div class="grid">${metric("Запусков рассмотрено",fmt(x.launchesExamined))}
+      ${metric("Покрытие проверкой истории",pct(x.fundingEvidenceCoveragePct))}
+      ${metric("Покрытие проекциями кошельков",pct(x.walletProjectionCoveragePct))}
+      ${metric("Повторных источников",fmt(x.recurrentFundingSourceCount))}
+      ${metric("Повторных корней цепочек",fmt(x.recurrentRelayRootCount))}
+      ${metric("Повторных источников финансирования создателя",fmt(x.recurrentCreatorFunderCount))}</div>
+    <small>${status} Пригодная история переводов есть для ${fmt(x.launchesWithFundingEvidence)} запусков;
+    прошлых запусков без неё · ${fmt(x.priorLaunchesFundingUnavailable)}.
+    Актуальные проекции присутствуют в ${fmt(x.launchesWithCurrentWalletProjections)} запусках;
+    полное покрытие отслеживаемых кошельков · ${fmt(x.launchesWithFullWalletProjectionCoverage)}.
+    Усечённых графов · ${fmt(x.truncatedLaunchCount)}.</small>
+    ${funders?'<h3>Один источник — разные ранние покупатели</h3>'+funders:"<p>Повторные источники среди доступных выборок не выявлены.</p>"}
+    ${relays?'<h3>Повторяющиеся цепочки из двух переводов</h3>'+relays:""}
+    ${creators?'<h3>Повторное финансирование создателя до запуска</h3>'+creators:""}
+    <small>Повторение адреса-отправителя между запусками не доказывает общего владельца, координацию или манипуляцию.
+    Наблюдаемые суммы переводов не означают трассировку тех же монет или капитала.
+    Неполное покрытие не позволяет трактовать отсутствие совпадений как доказанное отсутствие связи.</small>`;
+}
+
 function patterns(p) {
   if (!p) return "";
   const {snipers:s,bundles:b,roundTrips:r,selling:x,history:h}=p;
@@ -196,6 +251,7 @@ ${sale(c.observedSales)}</section>
 ${concentration(r.concentration)}
 ${repeatHistory(r.repeatHistory,r.sources)}
 ${fundingGraph(r.fundingGraph)}
+${crossLaunchFunding(r.crossLaunchFunding)}
 ${patterns(r.patterns)}
 <h2>Ранние покупатели</h2>
 <small>Актуальные данные по кошелькам · ${fmt(coverage.buyerProjectionsCurrent)} из ${fmt(o.buyerProfiles)}.
