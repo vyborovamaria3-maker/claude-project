@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeAQS, type ProfileInput } from "./audience-quality-score";
+import { computeAQS, mean, median, std, type ProfileInput } from "./audience-quality-score";
 
 function post(views: number, likes: number, retweets: number) {
   return { views, likes, retweets, replies: 0, quotes: 0, bookmarks: 0 };
@@ -224,5 +224,38 @@ describe("computeAQS", () => {
 
     const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
     expect(result.flags).not.toContain("very young account");
+  });
+});
+
+
+
+describe("audience quality numeric stability", () => {
+  it("keeps mean, median and standard deviation finite for extreme metrics", () => {
+    expect(mean([1e308, 1e308])).toBe(1e308);
+    expect(median([1e308, 1e308])).toBe(1e308);
+    expect(std([1e308, 1e308])).toBe(0);
+    expect(Number.isFinite(std([0, 1e308]))).toBe(true);
+  });
+
+  it("does not produce NaN when profile counters contain non-finite values", () => {
+    const input: ProfileInput = {
+      followers: Number.POSITIVE_INFINITY,
+      following: Number.NaN,
+      postsCount: Number.MAX_VALUE,
+      createdAt: null,
+      verified: false,
+      blueVerified: false,
+      listedCount: Number.POSITIVE_INFINITY,
+      favouritesCount: 0,
+      mediaCount: 0,
+      recentPosts: [
+        post(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE),
+        post(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE),
+      ],
+    };
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+    expect(Number.isFinite(result.aqs)).toBe(true);
+    expect(Number.isFinite(result.metrics.avgViews)).toBe(true);
+    expect(Number.isFinite(result.metrics.coefficientOfVariation)).toBe(true);
   });
 });
