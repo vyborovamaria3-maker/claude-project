@@ -10,7 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analytics import Wallet
-from app.models.kol_intelligence import KOLProfile, KOLTradeEvent, KOLWalletAttribution
+from app.models.kol_intelligence import (
+    KOLProfile,
+    KOLTradeEvent,
+    KOLTradeSyncState,
+    KOLWalletAttribution,
+)
 from app.services.kol_intelligence import _as_utc, canonical_kol_event_rows
 from app.services.kol_metrics import _fifo_realized, utcnow
 
@@ -70,7 +75,6 @@ async def build_kol_wallet_scores(
     ]
     canonical_rows = canonical_kol_event_rows(eligible_rows)
 
-    events_by_attribution: dict[int, list[KOLTradeEvent]] = defaultdict(list)
     attribution_info: dict[int, dict[str, Any]] = {}
     first_by_mint_wallet: dict[str, dict[int, datetime]] = defaultdict(dict)
     for event, wallet, attribution, profile in canonical_rows:
@@ -78,8 +82,8 @@ async def build_kol_wallet_scores(
         occurred_at = _as_utc(event.occurred_at)
         if occurred_at is None:
             continue
-        events_by_attribution[attribution_id].append(event)
         attribution_info[attribution_id] = {
+            "analyticsWalletId": int(wallet.id),
             "handle": profile.twitter_handle,
             "wallet": wallet.wallet_address,
             "confidence": float(attribution.confidence or 0.0),
@@ -88,6 +92,55 @@ async def build_kol_wallet_scores(
         existing = first_by_mint_wallet[event.mint_address].get(attribution_id)
         if existing is None or occurred_at < existing:
             first_by_mint_wallet[event.mint_address][attribution_id] = occurred_at
+
+    analytics_wallet_ids = {
+        int(info["analyticsWalletId"]) for info in attribution_info.values()
+    }
+    sync_states = list(
+        (
+            await session.execute(
+                select(KOLTradeSyncState).where(
+                    KOLTradeSyncState.analytics_wallet_id.in_(analytics_wallet_ids)
+                )
+            )
+        ).scalars().all()
+    ) if analytics_wallet_ids else []
+    complete_wallet_ids = {
+        int(state.analytics_wallet_id) for state in sync_states if state.backfill_complete
+    }
+
+    history_events_by_attribution: dict[int, list[KOLTradeEvent]] = defaultdict(list)
+    if complete_wallet_ids:
+        history_rows = list(
+            (
+                await session.execute(
+                    select(KOLTradeEvent, Wallet, KOLWalletAttribution, KOLProfile)
+                    .join(Wallet, Wallet.id == KOLTradeEvent.analytics_wallet_id)
+                    .join(
+                        KOLWalletAttribution,
+                        KOLWalletAttribution.analytics_wallet_id == Wallet.id,
+                    )
+                    .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
+                    .where(
+                        KOLTradeEvent.analytics_wallet_id.in_(complete_wallet_ids),
+                        KOLWalletAttribution.chain == "solana",
+                        KOLWalletAttribution.confidence >= 50,
+                    )
+                    .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
+                )
+            ).tuples().all()
+        )
+        eligible_history = [
+            row
+            for row in history_rows
+            if (
+                (event_at := _as_utc(row[0].occurred_at)) is not None
+                and (first_seen := _as_utc(row[2].first_seen_at)) is not None
+                and event_at >= first_seen
+            )
+        ]
+        for event, _wallet, attribution, _profile in canonical_kol_event_rows(eligible_history):
+            history_events_by_attribution[int(attribution.id)].append(event)
 
     entry_scores: dict[int, list[float]] = defaultdict(list)
     lead_minutes: dict[int, list[float]] = defaultdict(list)
@@ -119,11 +172,12 @@ async def build_kol_wallet_scores(
     scores: list[dict[str, Any]] = []
     consistency_coverage = 0
     for attribution_id, info in attribution_info.items():
+        history_complete = int(info["analyticsWalletId"]) in complete_wallet_ids
         events = sorted(
-            events_by_attribution[attribution_id],
+            history_events_by_attribution.get(attribution_id, []),
             key=lambda event: (_as_utc(event.occurred_at) or now, event.id),
         )
-        realized = _fifo_realized(events)
+        realized = _fifo_realized(events) if history_complete else {}
         daily: dict[str, list[float]] = defaultdict(list)
         closed = wins = 0
         recent_cutoff = now - timedelta(days=30)
@@ -145,7 +199,7 @@ async def build_kol_wallet_scores(
             if scale > 0 and sum(value / scale for value in day_values) > 0:
                 profitable_days += 1
         observed_days = len(daily)
-        if closed:
+        if closed and history_complete:
             consistency_coverage += 1
             win_rate = wins / closed * 100
             profitable_day_rate = (
@@ -158,6 +212,7 @@ async def build_kol_wallet_scores(
             win_rate = None
             profitable_day_rate = None
             consistency_score = None
+            closed = 0
 
         entries = entry_scores.get(attribution_id, [])
         leads = lead_minutes.get(attribution_id, [])
@@ -173,6 +228,7 @@ async def build_kol_wallet_scores(
                     round(consistency_score, 2) if consistency_score is not None else None
                 ),
                 "consistencySampleTrades": closed,
+                "historyComplete": history_complete,
                 "winRatePct": round(win_rate, 2) if win_rate is not None else None,
                 "profitableDaysPct": (
                     round(profitable_day_rate, 2)
@@ -213,8 +269,9 @@ async def build_kol_wallet_scores(
                 "per mint; not a comparison against the full market"
             ),
             "consistency": (
-                "60% fully matched FIFO sell win rate plus 40% profitable-day rate, "
-                "multiplied by min(closed sell events / 10, 1); trailing 30 days"
+                "available only after provider backfill_complete; FIFO cost basis uses full "
+                "observed event history, then 60% fully matched sell win rate plus 40% "
+                "profitable-day rate, multiplied by min(closed sell events / 10, 1); trailing 30 days"
             ),
             "lookaheadGuard": (
                 "events before first_seen_at are excluded; cohort coverage and current "
@@ -228,6 +285,7 @@ async def build_kol_wallet_scores(
             "wallets": len(scores),
             "mintsWithThreeOrMoreWallets": eligible_mints,
             "walletsWithClosedSellSamples": consistency_coverage,
+            "walletsWithCompleteBackfill": len(complete_wallet_ids),
             "lookbackDays": lookback_days,
         },
         "items": scores[:limit],
