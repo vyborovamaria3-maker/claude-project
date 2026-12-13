@@ -3,7 +3,6 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
-from statistics import median
 from math import isfinite, sqrt
 from typing import Any
 
@@ -155,7 +154,7 @@ def _summary(values: list[float]) -> dict[str, Any]:
         "samples": len(clean),
         "winRate": round(len(wins) / len(clean) * 100, 2),
         "avgDirectionalReturnPct": _round(mean),
-        "medianDirectionalReturnPct": round(median(clean), 3),
+        "medianDirectionalReturnPct": _round(_percentile(clean, 0.5)),
         "p25DirectionalReturnPct": _round(_percentile(clean, 0.25)),
         "p75DirectionalReturnPct": _round(_percentile(clean, 0.75)),
         "bestDirectionalReturnPct": round(max(clean), 3),
