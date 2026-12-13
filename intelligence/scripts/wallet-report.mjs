@@ -107,7 +107,8 @@ function printReport(r) {
     "· повторные корни цепочек —",cross.recurrentRelayRootCount,
     "· источники финансирования создателя —",cross.recurrentCreatorFunderCount,
     "· усечённых запусков —",cross.truncatedLaunchCount,
-    "· ограниченных relay-выборок —",cross.relayPathsTruncatedLaunchCount);
+    "· ограниченных relay-выборок —",cross.relayPathsTruncatedLaunchCount,
+    "· ограниченных multi-hop выборок —",cross.multiHopPathsTruncatedLaunchCount);
   if(cross.recurrentFunders.length)console.table(cross.recurrentFunders.map(f=>({
     "Источник":f.sender,"Запусков":f.launchCount,"Разных получателей":f.uniqueRecipientCount,
     "Есть в текущем":f.presentInCurrentLaunch?"да":"нет",
@@ -117,6 +118,16 @@ function printReport(r) {
     "Корень":f.root,"Запусков":f.launchCount,"Цепочек":f.pathCount,
     "Промежуточных кошельков":f.viaWalletCount,"Покупателей":f.recipientWalletCount,
   })));
+  if(cross.recurrentMultiHopRoots.length)console.table(cross.recurrentMultiHopRoots.map(f=>({
+    "Корень":f.root,"Запусков":f.launchCount,"Маршрутов":f.pathCount,
+    "Максимум переводов":f.maxHopCount,"Промежуточных покупателей":f.intermediateWalletCount,
+    "Получателей":f.recipientWalletCount,
+  })));
+  if(cross.recurrentMultiHopRoots.length)console.table(cross.recurrentMultiHopRoots.flatMap(f=>
+    f.launches.flatMap(l=>l.examples.map(e=>({
+      "Корень":f.root,"Mint":l.mint,"Переводов":e.hopCount,
+      "Маршрут":e.wallets.join(" → "),
+    }))).slice(0,20)));
   if(cross.recurrentCreatorFunders.length)console.table(cross.recurrentCreatorFunders.map(f=>({
     "Источник":f.sender,"Запусков":f.launchCount,
     "Наблюдаемый объём SOL":f.observedSolAcrossLaunches.toFixed(4),

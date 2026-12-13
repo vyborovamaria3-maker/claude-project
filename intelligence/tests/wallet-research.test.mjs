@@ -623,6 +623,56 @@ test("cross-launch funding recognizes the same source and relay root with differ
   }finally{db.close();}
 });
 
+
+test("multi-hop funding finds four-edge time-ordered routes recurring across disjoint buyer cohorts",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const priorMint=key("H"),priorCreated=start-100000;
+    const priorBuyers=[key("K"),key("L"),key("M"),key("N")];
+    const currentBuyers=[buyer,other,key("F"),key("G")];
+    db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)").run(priorMint,dev,priorCreated);
+    const insert=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
+    for(const [i,wallet] of currentBuyers.slice(1).entries())
+      insert.run(mint,sig(String(i+3)),wallet,start+[40,60,80][i],"buy",10);
+    for(const [i,wallet] of priorBuyers.entries())
+      insert.run(priorMint,sig(String(i+6)),wallet,priorCreated+[15,40,60,80][i],"buy",10);
+
+    const edges=[
+      [sender,buyer,"A",start+5],
+      [buyer,other,"B",start+25],
+      [other,currentBuyers[2],"C",start+45],
+      [currentBuyers[2],currentBuyers[3],"D",start+65],
+      [sender,priorBuyers[0],"E",priorCreated+5],
+      [priorBuyers[0],priorBuyers[1],"F",priorCreated+25],
+      [priorBuyers[1],priorBuyers[2],"G",priorCreated+45],
+      [priorBuyers[2],priorBuyers[3],"H",priorCreated+65],
+    ];
+    for(const [from,to,signature,at] of edges){
+      const tx=transfer(from,to,signature,at);
+      observe(db,from,tx);observe(db,to,tx);
+    }
+
+    const r=readWalletEvidence(db,mint,options);
+    const multi=r.crossLaunchFunding.recurrentMultiHopRoots.find(row=>row.root===sender);
+    assert.ok(multi);
+    assert.equal(multi.launchCount,2);
+    assert.equal(multi.pathCount,2);
+    assert.equal(multi.maxHopCount,4);
+    assert.equal(multi.intermediateWalletCount,6);
+    assert.equal(multi.recipientWalletCount,2);
+    const current=r.fundingGraph.multiHopPaths.find(row=>row.root===sender && row.hopCount===4);
+    assert.ok(current);
+    assert.deepEqual(current.wallets,[sender,buyer,other,currentBuyers[2],currentBuyers[3]]);
+    assert.equal(current.edges.length,4);
+    assert.deepEqual(current.edges.map(edge=>edge.firstAt),[start+5,start+25,start+45,start+65]);
+    assert.equal(current.sourceAt,start+5);
+    assert.equal(current.lastAt,start+65);
+    assert.equal(r.fundingGraph.multiHopPathsTruncated,false);
+    assert.ok(walletHtml(r).includes("Многошаговые маршруты"));
+  }finally{db.close();}
+});
+
 test("cross-launch funding reports zero projection coverage as incomplete, not as no recurrence",()=>{
   const db=new Database(":memory:");
   try{
