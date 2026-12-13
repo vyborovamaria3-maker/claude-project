@@ -15,6 +15,14 @@ from app.services.kol_intelligence import _as_utc, canonical_kol_event_rows
 from app.services.kol_metrics import _fifo_realized, utcnow
 
 
+def _median_datetime(values: list[datetime]) -> datetime:
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return ordered[middle - 1] + (ordered[middle] - ordered[middle - 1]) / 2
+
+
 async def build_kol_wallet_scores(
     session: AsyncSession,
     *,
@@ -91,7 +99,7 @@ async def build_kol_wallet_scores(
         eligible_mints += 1
         ordered = sorted(firsts.items(), key=lambda item: (item[1], item[0]))
         cohort_times = [timestamp for _wallet_id, timestamp in ordered]
-        median_timestamp = median(cohort_times)
+        median_timestamp = _median_datetime(cohort_times)
         denominator = max(1, len(ordered) - 1)
         rank = 0
         while rank < len(ordered):
