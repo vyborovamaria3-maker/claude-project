@@ -155,6 +155,8 @@ describe("AQS evidence semantics", () => {
     expect(result.usablePostCount).toBe(20);
     expect(result.metricCoverage).toBe(1);
     expect(result.interpretation).toBe("engagement_quality_proxy_not_verified_followers");
+    expect(result.confidenceInterpretation).toBe("sample_quality_not_calibrated_probability");
+    expect("organicFollowersEstimate" in result).toBe(false);
     const weaker=computeAQS({...profile,recentPosts:Array.from({length:20},()=>post(10,0,0))});
     expect(weaker.aqs!).toBeLessThan(result.aqs!);
   });
