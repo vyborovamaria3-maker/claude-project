@@ -69,7 +69,7 @@ function forensicTrades(db,mint,now) {
 function transferSample(db,mint,cohort,enabled) {
   const ids = new Set(cohort.buyers.keys());
   if (cohort.creator.address) ids.add(cohort.creator.address);
-  if (!enabled || !ids.size || cohort.start===null) return {current:[],links:[]};
+  if (!enabled || !ids.size || cohort.start===null) return {current:[],links:[],available:false};
   const input = JSON.stringify([...ids]);
   const current = db.prepare(`SELECT wallet FROM chain_forensic_wallet_sync
     WHERE wallet IN (SELECT value FROM json_each(?)) AND revision=?
@@ -82,7 +82,7 @@ function transferSample(db,mint,cohort,enabled) {
         OR (a.mint=? AND a.kind IN ('transfer_in','transfer_out'))) LIMIT ?`),
     REVISION,DECODER_VERSION,input,cohort.start-walletPolicy.fundingLookbackSeconds,
     cohort.start+walletPolicy.earlySeconds,mint);
-  return {current,links};
+  return {current,links,available:true};
 }
 
 function previousLaunches(db,tables,read,mint,cohort,now) {
@@ -162,10 +162,10 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
     if (trades.length) tradeSource = "current_forensic_activities";
   }
   const cohort = collectCohort(claims,trades,now);
-  const {links,current} = transferSample(db,mint,cohort,forensicReady);
+  const {links,current,available:transferEvidenceAvailable} = transferSample(db,mint,cohort,forensicReady);
   const prior = previousLaunches(db,tables,read,mint,cohort,now);
   return {
-    ...summarizeWallets(mint,now,cohort,links,current,prior,limit,launch),
+    ...summarizeWallets(mint,now,cohort,links,current,prior,limit,launch,transferEvidenceAvailable),
     sources:{launchEvidenceSupplied:chainFull!==undefined,tradeSource,tradeRows:trades.length,forensicSchemaPresent:forensicReady,
       creatorTables:["dev_tokens","dev_forensics_analyses"].filter(t=>tables.has(t)),
       priorLaunchesQueryable:Boolean(read && cohort.creator.address && cohort.creator.created!==null && !cohort.launchTimeConflict),
