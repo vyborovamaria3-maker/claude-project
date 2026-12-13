@@ -142,3 +142,24 @@ def test_fifo_realized_refuses_partial_or_unpriced_cost_basis():
 
     unpriced = _fifo_realized([_event(3, "buy", 3, None), _event(4, "sell", 3, 2.0)])
     assert unpriced[4] is None
+
+
+
+def test_fifo_realized_rejects_non_finite_cost_basis_and_prices():
+    import math
+
+    infinite_cost = _fifo_realized(
+        [
+            _event(10, "buy", 1, math.inf),
+            _event(11, "sell", 1, 2.0),
+        ]
+    )
+    infinite_amount = _fifo_realized(
+        [
+            _event(12, "buy", math.inf, 1.0),
+            _event(13, "sell", 1, 2.0),
+        ]
+    )
+
+    assert infinite_cost[11] is None
+    assert infinite_amount[13] is None
