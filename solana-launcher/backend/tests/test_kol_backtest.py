@@ -337,3 +337,11 @@ def test_backtest_risk_summary_handles_flat_zero_returns():
     assert summary["risk"]["volatilityStdDevPct"] == 0.0
     assert summary["risk"]["downsideDeviationPct"] == 0.0
     assert summary["risk"]["returnToVolatility"] is None
+
+
+
+def test_backtest_summary_even_median_does_not_overflow():
+    summary = _summary([1e308, 1e308])
+    assert summary["medianDirectionalReturnPct"] == 1e308
+    assert summary["avgDirectionalReturnPct"] == 1e308
+    assert summary["risk"]["volatilityStdDevPct"] == 0.0
