@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -27,8 +28,21 @@ def _as_utc(value: datetime | None) -> datetime | None:
 def _positive(value: float | None) -> float | None:
     if value is None:
         return None
-    parsed = float(value)
-    return parsed if parsed > 0 else None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if isfinite(parsed) and parsed > 0 else None
+
+
+def _non_negative_finite(value: float | None) -> float | None:
+    if value is None:
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return parsed if isfinite(parsed) and parsed >= 0 else None
 
 
 async def _get_or_create_internal_metric(
@@ -208,9 +222,8 @@ async def refresh_kol_metrics(session: AsyncSession) -> dict[str, int]:
                 occurred_at = _as_utc(event.occurred_at)
                 if occurred_at and (last_trade_at is None or occurred_at > last_trade_at):
                     last_trade_at = occurred_at
-                value = event.value_usd
-                if value is not None and float(value) >= 0:
-                    parsed_value = float(value)
+                parsed_value = _non_negative_finite(event.value_usd)
+                if parsed_value is not None:
                     previous = transaction_values.get(event.tx_signature)
                     transaction_values[event.tx_signature] = (
                         parsed_value if previous is None else max(previous, parsed_value)
