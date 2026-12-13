@@ -98,6 +98,23 @@ function printReport(r) {
     "Цикл":c.wallets.join(" → "),"Секунд":c.spanSeconds,
     "Объём по рёбрам, SOL":c.observedSolOnEdges.toFixed(4),
   })));
+  const cross=r.crossLaunchFunding;
+  console.log("Финансирование между запусками —",cross.status,
+    "· покрытие истории —",percent(cross.fundingEvidenceCoveragePct),
+    "· покрытие проекциями кошельков —",percent(cross.walletProjectionCoveragePct));
+  console.log("Повторные источники —",cross.recurrentFundingSourceCount,
+    "· повторные корни цепочек —",cross.recurrentRelayRootCount,
+    "· источники финансирования создателя —",cross.recurrentCreatorFunderCount);
+  if(cross.recurrentFunders.length)console.table(cross.recurrentFunders.map(f=>({
+    "Источник":f.sender,"Запусков":f.launchCount,"Разных получателей":f.uniqueRecipientCount,
+    "Есть в текущем":f.presentInCurrentLaunch?"да":"нет",
+    "Объём переводов SOL":f.observedSolAcrossLaunches.toFixed(4),
+  })));
+  if(cross.recurrentRelayRoots.length)console.table(cross.recurrentRelayRoots.map(f=>({
+    "Корень":f.root,"Запусков":f.launchCount,"Цепочек":f.pathCount,
+    "Промежуточных кошельков":f.viaWalletCount,"Покупателей":f.recipientWalletCount,
+  })));
+
 
 
 
