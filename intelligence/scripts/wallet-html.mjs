@@ -6,6 +6,63 @@ const fmt = n => n == null ? "—" : new Intl.NumberFormat("ru-RU",{maximumSigni
 const pct = n => n == null ? "—" : fmt(n)+"%";
 const utc = t => t == null ? "—" : new Date(t*1000).toISOString().replace("T"," ").slice(0,19)+" UTC";
 const id = a => a ? "<code>"+escape(a)+"</code>" : "—";
+const labelBadge = (address, labels) => {
+  const row=labels?.addresses?.find(item=>item.address===address && item.status==="labeled");
+  const label=row?.labels?.[0];
+  if(!label)return "";
+  const kind={
+    centralized_exchange:"централизованная биржа",
+    protocol_infrastructure:"протокол / инфраструктура",
+    risk_tagged:"адрес с риск-меткой",
+    named_entity:"именованная сущность",
+  }[row.classification]??"внешняя метка";
+  const name=label.name || label.category || label.type || "Без названия";
+  const detail=[label.category,label.tags?.slice(0,3).join(", ")].filter(Boolean).join(" · ");
+  return `<small class="wallet-label"><em>${escape(name)}</em> · ${escape(kind)}${detail?" · "+escape(detail):""}</small>`;
+};
+function walletLabelSection(labels) {
+  if(!labels)return "";
+  const status={
+    not_requested:"Внешняя идентификация не запрашивалась.",
+    no_targets:"В отчёте нет адресов-источников для маркировки.",
+    no_provider_lookup_needed:"Все выбранные адреса уже покрыты локальным официальным реестром программ.",
+    complete:"Пакетный запрос Helius выполнен для выбранных адресов.",
+    partial:"Провайдер вернул не все запрошенные адреса.",
+    provider_error:"Внешний провайдер не вернул пригодные метки.",
+  }[labels.status]??"Статус маркировки неизвестен.";
+  const rows=labels.addresses.filter(row=>row.status==="labeled").map(row=>{
+    const label=row.labels[0]??{};
+    const kind={
+      centralized_exchange:"централизованная биржа",
+      protocol_infrastructure:"протокол / инфраструктура",
+      risk_tagged:"адрес с риск-меткой",
+      named_entity:"именованная сущность",
+    }[row.classification]??"внешняя метка";
+    return `<details><summary>${escape(label.name||label.category||label.type||"Известная сущность")}
+      <small>${escape(kind)} · ${escape(label.category||label.type||"")}</small></summary>
+      <div class="body">${id(row.address)}
+      <p>${escape((label.tags??[]).join(" · ")||"Теги не предоставлены")}</p>
+      <small>Источник · ${escape(label.source)} · получено · ${escape(label.retrievedAt??"локальный реестр")}</small></div></details>`;
+  }).join("");
+  return `<h2>Происхождение адресов-источников</h2>
+    <div class="grid">${metric("Адресов-источников",fmt(labels.targetAddressCount))}
+      ${metric("С доступными метками",fmt(labels.labeledAddressCount))}
+      ${metric("Биржевых адресов",fmt(labels.centralizedExchangeAddressCount))}
+      ${metric("Протоколов / инфраструктуры",fmt(labels.protocolInfrastructureAddressCount))}
+      ${metric("Адресов с риск-метками",fmt(labels.riskTaggedAddressCount))}
+      ${metric("Не охвачено лимитом",fmt(labels.addressesNotQueriedDueToLimit))}
+      ${labels.crossDeveloperAssessment?`<div><small>Общих корней всего</small><strong>${fmt(labels.crossDeveloperAssessment.totalSharedRootCount)}</strong></div>
+      <div><small>С меткой биржи / инфраструктуры среди показанных</small><strong>${fmt(labels.crossDeveloperAssessment.serviceOrInfrastructureLabelCount)}</strong></div>
+      <div><small>Без классификации среди показанных</small><strong>${fmt(labels.crossDeveloperAssessment.unclassifiedRootCount)}</strong></div>`:""}</div>
+    <small>${status}
+    ${labels.provider?"Провайдер · "+escape(labels.provider)+".":""}
+    ${labels.requestsMade?"Запросов · "+fmt(labels.requestsMade)+" · расчётная стоимость · "+fmt(labels.estimatedCredits)+" кредитов · снимок · "+escape(labels.retrievedAt)+".":""}
+    ${labels.providerErrorCode?"Код ошибки · "+escape(labels.providerErrorCode)+".":""}
+    Метки провайдера — внешняя атрибуция, а не доказательство владельца или факта контроля. Биржевой или инфраструктурный адрес может обслуживать множество независимых пользователей.
+    Отсутствие метки не означает, что адрес неизвестен, безопасен или не связан с сервисом.</small>
+    ${rows||"<p>Для выбранных адресов нет доступных именных меток.</p>"}
+  `;
+}
 const metric = (label,value) => "<div><small>"+label+"</small><strong>"+value+"</strong></div>";
 const transfer = t => `<li>${utc(t.at)} · ${t.asset==="SOL"?"SOL":"токен"}
   <small>Отправитель</small>${id(t.from)}<small>Получатель</small>${id(t.to)}
@@ -84,7 +141,7 @@ function repeatHistory(h,sources={}) {
   `;
 }
 
-function fundingGraph(g) {
+function fundingGraph(g, walletLabels) {
   if (!g) return "";
   const status=!g.available
     ? "Проверенная история переводов недоступна."
@@ -104,7 +161,7 @@ function fundingGraph(g) {
     </details>`).join("");
   const multiHops=g.multiHopPaths.slice(0,100).map(p=>`<details><summary>${short(p.root)} → ${short(p.recipient)}
     <small>${fmt(p.hopCount)} переводов · ${fmt(p.intermediateWalletCount)} промежуточных покупателей</small></summary>
-    <div class="body"><p>${p.wallets.map(id).join(" → ")}</p>
+    <div class="body">${labelBadge(p.root,walletLabels)}<p>${p.wallets.map(id).join(" → ")}</p>
     ${p.edges.map(e=>`<p>${id(e.from)} → ${id(e.to)}
       <small>Переводов · ${fmt(e.transferCount)} · наблюдаемый объём · ${fmt(e.observedSol)} SOL
       · первое наблюдение · ${utc(e.firstAt)} · последнее · ${utc(e.lastAt)}</small></p>`).join("")}
@@ -133,7 +190,7 @@ function fundingGraph(g) {
   `;
 }
 
-function crossLaunchFunding(x) {
+function crossLaunchFunding(x, walletLabels) {
   if (!x) return "";
   const status={
     history_unavailable:"История прошлых запусков недоступна для сопоставления.",
@@ -148,7 +205,7 @@ function crossLaunchFunding(x) {
   const funders=x.recurrentFunders.map(f=>`<details><summary>${short(f.sender)} · ${fmt(f.launchCount)} запусков
     <small>Получателей · ${fmt(f.uniqueRecipientCount)} · текущий запуск · ${f.presentInCurrentLaunch?"да":"нет"}
     · доля покупок текущих получателей · ${pct(f.currentRecipientBuySharePct)}</small></summary>
-    <div class="body"><small>Адрес источника</small>${id(f.sender)}
+    <div class="body"><small>Адрес источника</small>${id(f.sender)}${labelBadge(f.sender,walletLabels)}
     <p>Роль отправителя · ${escape(f.senderRole)}<br>Пар получатель/запуск · ${fmt(f.recipientLaunchPairs)}
     <br>Объём наблюдаемых переводов по всем запускам · ${fmt(f.observedSolAcrossLaunches)} SOL</p>
     ${f.launches.map(l=>`<section><small>${l.current?"Текущий запуск":"Предыдущий запуск"} · ${utc(l.created)}</small>${id(l.mint)}
@@ -158,7 +215,7 @@ function crossLaunchFunding(x) {
   const relays=x.recurrentRelayRoots.map(r=>`<details><summary>${short(r.root)} · ${fmt(r.launchCount)} запусков
     <small>Цепочек · ${fmt(r.pathCount)} · промежуточных кошельков · ${fmt(r.viaWalletCount)}
     · конечных покупателей · ${fmt(r.recipientWalletCount)}</small></summary>
-    <div class="body"><small>Внешний источник</small>${id(r.root)}
+    <div class="body"><small>Внешний источник</small>${id(r.root)}${labelBadge(r.root,walletLabels)}
     ${r.launches.map(l=>`<section><small>${l.current?"Текущий запуск":"Предыдущий запуск"} · ${utc(l.created)}</small>${id(l.mint)}
       <p>Цепочек · ${fmt(l.pathCount)}</p>
       ${l.examples.map(e=>`<p>${id(r.root)} → ${id(e.via)} → ${id(e.recipient)}
@@ -167,7 +224,7 @@ function crossLaunchFunding(x) {
   const multiHops=x.recurrentMultiHopRoots.map(r=>`<details><summary>${short(r.root)} · ${fmt(r.launchCount)} запусков
     <small>Маршрутов · ${fmt(r.pathCount)} · максимум переводов · ${fmt(r.maxHopCount)}
     · промежуточных покупателей · ${fmt(r.intermediateWalletCount)}</small></summary>
-    <div class="body"><small>Внешний источник</small>${id(r.root)}
+    <div class="body"><small>Внешний источник</small>${id(r.root)}${labelBadge(r.root,walletLabels)}
     ${r.launches.map(l=>`<section><small>${l.current?"Текущий запуск":"Предыдущий запуск"} · ${utc(l.created)}</small>${id(l.mint)}
       <p>Маршрутов · ${fmt(l.pathCount)} · максимум переводов · ${fmt(l.maxHopCount)}</p>
       ${l.examples.map(e=>`<p>${e.wallets.map(id).join(" → ")}
@@ -175,7 +232,7 @@ function crossLaunchFunding(x) {
     </section>`).join("")}</div></details>`).join("");
   const creators=x.recurrentCreatorFunders.map(f=>`<details><summary>${short(f.sender)} · ${fmt(f.launchCount)} запусков
     <small>Наблюдаемые переводы создателю · ${fmt(f.observedSolAcrossLaunches)} SOL</small></summary>
-    <div class="body">${id(f.sender)}${f.launches.map(l=>`<p>${l.current?"Текущий":"Предыдущий"} запуск · ${utc(l.created)}
+    <div class="body">${id(f.sender)}${labelBadge(f.sender,walletLabels)}${f.launches.map(l=>`<p>${l.current?"Текущий":"Предыдущий"} запуск · ${utc(l.created)}
       · переводов · ${fmt(l.transferCount)} · ${fmt(l.observedSol)} SOL</p>${id(l.mint)}`).join("")}</div></details>`).join("");
   return `<h2>Повторяющиеся цепочки финансирования между запусками</h2>
     <div class="grid">${metric("Запусков рассмотрено",fmt(x.launchesExamined))}
@@ -201,7 +258,7 @@ function crossLaunchFunding(x) {
     Неполное покрытие не позволяет трактовать отсутствие совпадений как доказанное отсутствие связи.</small>`;
 }
 
-function crossDeveloperFunding(x) {
+function crossDeveloperFunding(x, walletLabels) {
   if(!x)return "";
   const status={
     history_unavailable:"История запусков других разработчиков недоступна.",
@@ -223,7 +280,7 @@ function crossDeveloperFunding(x) {
   const renderRoot=r=>`<details><summary>${short(r.root)} · ${fmt(r.creatorCount)} разработчиков
     <small>Запусков · ${fmt(r.launchCount)} · текущий разработчик · ${r.currentDeveloperIncluded?"да":"нет"}
     · типы наблюдений · ${r.evidenceTypes.map(t=>typeName[t]??t).join(", ")}</small></summary>
-    <div class="body"><small>Общий адрес-источник</small>${id(r.root)}
+    <div class="body"><small>Общий адрес-источник</small>${id(r.root)}${labelBadge(r.root,walletLabels)}
     ${r.creators.map(c=>`<section><small>${c.currentDeveloper?"Текущий разработчик":"Другой разработчик"} · запусков · ${fmt(c.launchCount)}</small>
       ${id(c.creator)}
       <p>${c.evidenceTypes.map(t=>typeName[t]??t).join(" · ")}</p>
@@ -325,7 +382,7 @@ section,details,.grid>div{background:#192634;border:1px solid #304155;border-rad
 section,summary,.body,.grid>div{padding:14px}strong{display:block;overflow-wrap:anywhere;font-size:23px;font-variant-numeric:tabular-nums}
 summary{cursor:pointer}summary small{margin:8px 0}b{float:right;color:#7ae6c3}em{color:#ffcd82;font-style:normal;font-weight:650}
 meter{display:block;width:100%;height:10px;accent-color:#7ae6c3}ol{padding-left:20px}li{margin-bottom:16px}
-footer{margin-top:24px}.body{border-top:1px solid #304155}.who{font-family:monospace}
+footer{margin-top:24px}.body{border-top:1px solid #304155}.who{font-family:monospace}.wallet-label{color:#ffcd82;margin-top:4px}
 </style></head><body><main>
 <header>POTAPoff · SOLANA</header><h1>Кошельки на старте</h1>${id(r.tokenId)}
 <p>${anchor[w.anchor]} · ${utc(w.start)}</p>
@@ -342,9 +399,10 @@ ${c.status==="conflict"?"<em>Источники расходятся. Привя
 ${sale(c.observedSales)}</section>
 ${concentration(r.concentration)}
 ${repeatHistory(r.repeatHistory,r.sources)}
-${fundingGraph(r.fundingGraph)}
-${crossLaunchFunding(r.crossLaunchFunding)}
-${crossDeveloperFunding(r.crossDeveloperFunding)}
+${fundingGraph(r.fundingGraph,r.walletLabels)}
+${crossLaunchFunding(r.crossLaunchFunding,r.walletLabels)}
+${crossDeveloperFunding(r.crossDeveloperFunding,r.walletLabels)}
+${walletLabelSection(r.walletLabels)}
 ${patterns(r.patterns)}
 <h2>Ранние покупатели</h2>
 <small>Актуальные данные по кошелькам · ${fmt(coverage.buyerProjectionsCurrent)} из ${fmt(o.buyerProfiles)}.
