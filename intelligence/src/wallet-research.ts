@@ -7,6 +7,7 @@ export const walletPolicy = {
   earlySeconds: 300, followSeconds: 86400, fundingLookbackSeconds: 86400,
   minimumSolTransfer: 0.0001, priorLaunchLimit: 20,
   commonSenderThreshold: 5, fundingGraphWalletLimit: 100,
+  multiHopMinEdges: 4, multiHopMaxEdges: 6, multiHopExpansionLimit: 100_000,
 } as const;
 
 type Claim = { creator: string; created: number | null; origin: string };
@@ -144,7 +145,7 @@ function launchFundingEvidence(
     link.at>=created-walletPolicy.fundingLookbackSeconds);
   type Pair={from:string;to:string;transferCount:number;observedSol:number;
     firstAt:number;lastAt:number;postSenderTransferCount:number;
-    postSenderObservedSol:number;postSenderLastAt:number};
+    postSenderObservedSol:number;postSenderFirstAt:number;postSenderLastAt:number};
   const pairs=new Map<string,Pair>();
   const key=(from:string,to:string)=>from+"\\0"+to;
   for(const link of buyerLinks){
@@ -155,6 +156,7 @@ function launchFundingEvidence(
       observedSol:link.quantity,firstAt:link.at,lastAt:link.at,
       postSenderTransferCount:postSender?1:0,
       postSenderObservedSol:postSender?link.quantity:0,
+      postSenderFirstAt:postSender?link.at:0,
       postSenderLastAt:postSender?link.at:0});
     else{
       row.transferCount++;
@@ -164,6 +166,7 @@ function launchFundingEvidence(
       if(postSender){
         row.postSenderTransferCount++;
         row.postSenderObservedSol+=link.quantity;
+        row.postSenderFirstAt=row.postSenderFirstAt===0?link.at:Math.min(row.postSenderFirstAt,link.at);
         row.postSenderLastAt=Math.max(row.postSenderLastAt,link.at);
       }
     }
@@ -245,6 +248,67 @@ function launchFundingEvidence(
   }
   const relayPaths=[...relayMap.values()].sort((a,b)=>a.root.localeCompare(b.root) ||
     a.via.localeCompare(b.via) || a.recipient.localeCompare(b.recipient));
+
+  // Enumerate bounded, time-ordered routes with three to five intermediary buyers:
+  // external root -> intermediary buyers -> final early buyer.
+  type MultiHopEdge={from:string;to:string;transferCount:number;observedSol:number;firstAt:number;lastAt:number};
+  type MultiHopPath={root:string;wallets:string[];recipient:string;hopCount:number;
+    intermediateWalletCount:number;sourceAt:number;lastAt:number;edges:MultiHopEdge[]};
+  const multiHopPathLimit=walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit;
+  let multiHopExpansions=0;
+  let multiHopPathsTruncated=false;
+  const multiHopMap=new Map<string,MultiHopPath>();
+  const buyerOutgoing=new Map<string,Pair[]>();
+  for(const edge of pairs.values()){
+    if(!buyerByWallet.has(edge.from) || !buyerByWallet.has(edge.to) ||
+        edge.postSenderTransferCount===0)continue;
+    if(!buyerOutgoing.has(edge.from))buyerOutgoing.set(edge.from,[]);
+    buyerOutgoing.get(edge.from)!.push(edge);
+  }
+  function walkMultiHop(root:string,wallets:string[],edges:MultiHopEdge[]){
+    if(multiHopPathsTruncated)return;
+    const current=wallets[wallets.length-1]!;
+    for(const outgoing of buyerOutgoing.get(current)??[]){
+      multiHopExpansions++;
+      if(multiHopExpansions>walletPolicy.multiHopExpansionLimit){
+        multiHopPathsTruncated=true;
+        return;
+      }
+      if(wallets.includes(outgoing.to))continue;
+      const nextWallets=[...wallets,outgoing.to];
+      const nextEdges=[...edges,{from:outgoing.from,to:outgoing.to,
+        transferCount:outgoing.postSenderTransferCount,
+        observedSol:outgoing.postSenderObservedSol,
+        firstAt:outgoing.postSenderFirstAt,lastAt:outgoing.postSenderLastAt}];
+      if(nextEdges.length>=walletPolicy.multiHopMinEdges){
+        const routeKey=nextWallets.join("\\0");
+        if(!multiHopMap.has(routeKey) && multiHopMap.size>=multiHopPathLimit){
+          multiHopPathsTruncated=true;
+          return;
+        }
+        multiHopMap.set(routeKey,{root,wallets:nextWallets,recipient:outgoing.to,
+          hopCount:nextEdges.length,intermediateWalletCount:nextWallets.length-2,
+          sourceAt:nextEdges[0]!.firstAt,lastAt:nextEdges[nextEdges.length-1]!.lastAt,
+          edges:nextEdges});
+      }
+      if(nextEdges.length<walletPolicy.multiHopMaxEdges)walkMultiHop(root,nextWallets,nextEdges);
+      if(multiHopPathsTruncated)return;
+    }
+  }
+  for(const firstBuyer of buyers){
+    for(const source of incoming.get(firstBuyer.wallet)??[]){
+      if(cohortWallets.has(source.from) || source.from===creator || source.firstAt>=firstBuyer.first)continue;
+      const firstEdge:MultiHopEdge={from:source.from,to:firstBuyer.wallet,
+        transferCount:source.transferCount,observedSol:source.observedSol,
+        firstAt:source.firstAt,lastAt:source.lastAt};
+      walkMultiHop(source.from,[source.from,firstBuyer.wallet],[firstEdge]);
+      if(multiHopPathsTruncated)break;
+    }
+    if(multiHopPathsTruncated)break;
+  }
+  const multiHopPaths=[...multiHopMap.values()].sort((a,b)=>a.root.localeCompare(b.root) ||
+    a.hopCount-b.hopCount || a.wallets.join("\\0").localeCompare(b.wallets.join("\\0")));
+
   const external=funders.filter(f=>f.senderRole==="external");
   const currentWalletProjectionPct=trackedWalletCount>0
     ?100*currentWalletProjectionCount/trackedWalletCount:null;
@@ -265,6 +329,8 @@ function launchFundingEvidence(
     creatorObservedSol:creatorLinks.reduce((sum,l)=>sum+l.quantity,0),
     creatorFunders,creatorFundersTruncated,
     relayPathCount:relayMap.size,relayPaths,relayPathsTruncated,
+    multiHopPathCount:multiHopPaths.length,multiHopPaths,multiHopPathsTruncated,
+    multiHopExpansions,
   };
 }
 
@@ -343,6 +409,37 @@ function crossLaunchFunding(
         pathCount:l.pathCount,viaWallets:[...l.via].slice(0,limit),
         recipients:[...l.recipients].slice(0,limit),examples:l.examples}))}))
     .sort((a,b)=>b.launchCount-a.launchCount || b.pathCount-a.pathCount || a.root.localeCompare(b.root));
+  const multiHopByRoot=new Map<string,{root:string;launches:Map<string,{mint:string;created:number|null;
+    current:boolean;pathCount:number;maxHopCount:number;intermediaries:Set<string>;recipients:Set<string>;
+    examples:Array<{wallets:string[];hopCount:number;edges:MultiHopEdge[]}>>}>();
+  for(const snapshot of usable){
+    for(const path of snapshot.funding.multiHopPaths){
+      const row=multiHopByRoot.get(path.root)??{root:path.root,launches:new Map()};
+      const launch=row.launches.get(snapshot.mint)??{mint:snapshot.mint,created:snapshot.created,
+        current:snapshot.current,pathCount:0,maxHopCount:0,intermediaries:new Set<string>(),
+        recipients:new Set<string>(),examples:[]};
+      launch.pathCount++;
+      launch.maxHopCount=Math.max(launch.maxHopCount,path.hopCount);
+      for(const wallet of path.wallets.slice(1,-1))launch.intermediaries.add(wallet);
+      launch.recipients.add(path.recipient);
+      if(launch.examples.length<limit)launch.examples.push({wallets:path.wallets,
+        hopCount:path.hopCount,edges:path.edges});
+      row.launches.set(snapshot.mint,launch);
+      multiHopByRoot.set(path.root,row);
+    }
+  }
+  const recurrentMultiHopRoots=[...multiHopByRoot.values()].filter(row=>row.launches.size>=2)
+    .map(row=>({root:row.root,launchCount:row.launches.size,
+      pathCount:[...row.launches.values()].reduce((sum,l)=>sum+l.pathCount,0),
+      intermediateWalletCount:new Set([...row.launches.values()].flatMap(l=>[...l.intermediaries])).size,
+      recipientWalletCount:new Set([...row.launches.values()].flatMap(l=>[...l.recipients])).size,
+      maxHopCount:Math.max(...[...row.launches.values()].map(l=>l.maxHopCount)),
+      launches:[...row.launches.values()].map(l=>({mint:l.mint,created:l.created,current:l.current,
+        pathCount:l.pathCount,maxHopCount:l.maxHopCount,
+        intermediateWallets:[...l.intermediaries].slice(0,limit),
+        recipients:[...l.recipients].slice(0,limit),examples:l.examples}))}))
+    .sort((a,b)=>b.launchCount-a.launchCount || b.pathCount-a.pathCount ||
+      b.maxHopCount-a.maxHopCount || a.root.localeCompare(b.root));
   const creatorBySender=new Map<string,Array<{mint:string;created:number|null;current:boolean;
     transferCount:number;observedSol:number}>>();
   for(const snapshot of usable){
@@ -370,7 +467,8 @@ function crossLaunchFunding(
   const truncatedLaunches=new Set<string>();
   for(const snapshot of usable){
     if(snapshot.funding.trackedWalletsTruncated || snapshot.funding.creatorFundersTruncated ||
-        snapshot.funding.relayPathsTruncated)truncatedLaunches.add(snapshot.mint);
+        snapshot.funding.relayPathsTruncated || snapshot.funding.multiHopPathsTruncated)
+      truncatedLaunches.add(snapshot.mint);
   }
   for(const p of prior)if(p.fundingTruncated===true)truncatedLaunches.add(p.mint);
   const truncatedLaunchCount=truncatedLaunches.size;
@@ -382,8 +480,9 @@ function crossLaunchFunding(
     currentFunding.currentWalletProjectionCount>=currentFunding.trackedWalletCount)+
     prior.filter(p=>(p.fundingTrackedWalletCount??0)>0 &&
       (p.fundingCurrentWalletCount??0)>=(p.fundingTrackedWalletCount??0)).length;
+  const multiHopPathsTruncatedLaunchCount=usable.filter(s=>s.funding.multiHopPathsTruncated).length;
   const recurrence=recurrentFunders.length>0 || recurrentRelayRoots.length>0 ||
-    recurrentCreatorFunders.length>0;
+    recurrentMultiHopRoots.length>0 || recurrentCreatorFunders.length>0;
   const incompleteCoverage=priorFundingUnavailable>0 || truncatedLaunchCount>0 ||
     walletProjectionCoveragePct!==100;
   let status:string;
@@ -396,7 +495,7 @@ function crossLaunchFunding(
   else if(incompleteCoverage)status="partial_coverage";
   else status="no_recurring_funding_sources";
   return {
-    policy:"cross-launch-funding-recurrence-v1",status,
+    policy:"cross-launch-funding-recurrence-v2",status,
     launchesExamined:prior.length+1,launchesWithFundingEvidence:evidenceLaunchCount,
     priorLaunchesWithFundingEvidence:priorWithEvidence.length,
     priorLaunchesFundingUnavailable:priorFundingUnavailable,
@@ -404,10 +503,13 @@ function crossLaunchFunding(
     trackedWalletCount,currentWalletProjectionCount,walletProjectionCoveragePct,
     launchesWithCurrentWalletProjections,launchesWithFullWalletProjectionCoverage,
     truncatedLaunchCount,relayPathsTruncatedLaunchCount,creatorFundingSourcesTruncatedLaunchCount,
+    multiHopPathsTruncatedLaunchCount,
     uniqueFundingSourceCount:bySender.size,recurrentFundingSourceCount:recurrentFunders.length,
     recurrentFunders:recurrentFunders.slice(0,limit),
     recurrentRelayRootCount:recurrentRelayRoots.length,
     recurrentRelayRoots:recurrentRelayRoots.slice(0,limit),
+    recurrentMultiHopRootCount:recurrentMultiHopRoots.length,
+    recurrentMultiHopRoots:recurrentMultiHopRoots.slice(0,limit),
     recurrentCreatorFunderCount:recurrentCreatorFunders.length,
     recurrentCreatorFunders:recurrentCreatorFunders.slice(0,limit),
   };
