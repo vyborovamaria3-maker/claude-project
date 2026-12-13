@@ -92,7 +92,7 @@ function fundingGraph(g) {
       ? "Нет актуальных проекций отслеживаемых кошельков; отсутствие переводов не подтверждено."
       : g.status==="no_observed_links"
         ? "В доступной выборке связи не обнаружены; полнота истории не подтверждена."
-        : "Показаны наблюдаемые переводы перед первыми покупками.";
+        : "Показаны переводы до первых покупок и между ранними покупателями.";
   const cycles=g.cycles.map(c=>`<details><summary>${c.length}-адресный цикл · ${fmt(c.spanSeconds)} с
     <small>Объём наблюдаемых переводов по рёбрам · ${fmt(c.observedSolOnEdges)} SOL</small></summary>
     <div class="body">${c.edges.map(e=>`<p>${id(e.from)} → ${id(e.to)}
@@ -117,7 +117,8 @@ function fundingGraph(g) {
       ${metric("Объём внешнего финансирования",fmt(g.externalObservedSol)+" SOL")}
       ${metric("Покрытие проекциями кошельков",pct(g.currentWalletProjectionPct))}
       ${metric("Двухадресных циклов",fmt(g.cycle2Count))}
-      ${metric("Трёхадресных циклов",fmt(g.cycle3Count))}</div>
+      ${metric("Трёхадресных циклов",fmt(g.cycle3Count))}
+      ${metric("Многошаговых маршрутов",fmt(g.multiHopPathCount))}</div>
     <small>${status} Отслеживается ${fmt(g.trackedBuyerCount)} из ${fmt(g.candidateBuyerCount)} покупателей.
     ${g.trackedWalletsTruncated?"Граф ограничен первыми 100 покупателями по объёму; часть связей не включена.":""}
     ${g.relayPathsTruncated?"Вывод двухшаговых маршрутов достиг лимита; список цепочек усечён.":""}
