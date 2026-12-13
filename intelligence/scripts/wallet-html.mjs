@@ -46,7 +46,7 @@ function walletLabelSection(labels) {
   }).join("");
   return `<h2>Происхождение адресов-источников</h2>
     <div class="grid">${metric("Адресов-источников",fmt(labels.targetAddressCount))}
-      ${metric("С подтверждёнными метками",fmt(labels.labeledAddressCount))}
+      ${metric("С доступными метками",fmt(labels.labeledAddressCount))}
       ${metric("Биржевых адресов",fmt(labels.centralizedExchangeAddressCount))}
       ${metric("Протоколов / инфраструктуры",fmt(labels.protocolInfrastructureAddressCount))}
       ${metric("Адресов с риск-метками",fmt(labels.riskTaggedAddressCount))}
