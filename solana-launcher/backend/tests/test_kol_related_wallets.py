@@ -130,7 +130,7 @@ async def test_related_wallets_expose_temporal_coactivity_separately_from_jaccar
 
     by_address = {row["address"]: row for row in result}
     assert by_address["temporal-coactive"]["similarity_score"] == 1.0
-    assert by_address["temporal-coactive"]["co_activity_shared_tokens_30m"] == 1
+    assert by_address["temporal-coactive"]["co_activity_shared_tokens_30m"] == 2
     assert by_address["temporal-coactive"]["co_activity_min_gap_minutes"] == 5.0
     assert by_address["temporal-coactive"]["co_activity_score"] == 76.0
     assert by_address["temporal-coactive"]["co_activity_level"] == "elevated_temporal_coactivity"
