@@ -105,7 +105,9 @@ function printReport(r) {
     "· покрытие проекциями кошельков —",percent(cross.walletProjectionCoveragePct));
   console.log("Повторные источники —",cross.recurrentFundingSourceCount,
     "· повторные корни цепочек —",cross.recurrentRelayRootCount,
-    "· источники финансирования создателя —",cross.recurrentCreatorFunderCount);
+    "· источники финансирования создателя —",cross.recurrentCreatorFunderCount,
+    "· усечённых запусков —",cross.truncatedLaunchCount,
+    "· ограниченных relay-выборок —",cross.relayPathsTruncatedLaunchCount);
   if(cross.recurrentFunders.length)console.table(cross.recurrentFunders.map(f=>({
     "Источник":f.sender,"Запусков":f.launchCount,"Разных получателей":f.uniqueRecipientCount,
     "Есть в текущем":f.presentInCurrentLaunch?"да":"нет",
