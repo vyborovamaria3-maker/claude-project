@@ -1,3 +1,4 @@
+import {manipulationRisk,riskPolicy} from "./manipulation-risk.mjs";
 import {tokenSide} from "./developer-ranking.mjs";
 import {isWalletCreator} from "../dist/wallet-research.js";
 
@@ -12,7 +13,7 @@ function integer(x){
 // For a signer, match only adjacent, non-overlapping purchases and sales.
 function analyze(row){
   const wallets=new Map(),positions=new Set(),slots=new Map();
-  let gross=0n,matched=0n,cycles=0;
+  let buyerCount=0,gross=0n,matched=0n,cycles=0;
   const examples=[];
   if(row.earlyInvalid)return null;
   for(const {t,at,tokens,lamports} of row.reviewTrades){
@@ -31,6 +32,7 @@ function analyze(row){
     events.sort((a,b)=>a.slot-b.slot || a.index-b.index);
     const first=events.find(e=>e.side==="buy");
     if(first && wallet!==row.creator){
+      buyerCount++;
       if(!slots.has(first.slot))slots.set(first.slot,[]);
       slots.get(first.slot).push({wallet,signature:first.signature});
     }
@@ -58,6 +60,8 @@ function analyze(row){
   const grouped=new Set(groups.flatMap(g=>g.buyers.map(b=>b.wallet)));
   const overlap=examples.filter(e=>grouped.has(e.wallet));
   return {groups,summary:{mint:row.mint,creator:row.creator,swaps:row.reviewTrades.length,
+    created:row.created,buyerCount,groupedBuyers:grouped.size,
+    groupedCycleLamports:String(overlap.reduce((sum,e)=>sum+BigInt(e.lamports),0n)),
     grossLamports:String(gross),cycleLamports:String(matched),
     cycleVolumePct:100*(Number(matched)/Number(gross)),cycles,cycleSigners:examples.length,
     groupedCycleSigners:overlap.length,groupedCycleExamples:overlap.slice(0,policy.maxExamples),
@@ -70,26 +74,40 @@ export function launchReview(rows,audit){
   const identities=new Map(audit.map(a=>[a.mint,a]));
   const excluded={unverified:0,missing:0,invalid:0};
   const launches=[],pairs=new Map();
-  let comparisons=0,truncated=false;
+  let comparisons=0,truncated=false,closed=0;
+  const unavailable=[];
+  function skip(row,reason){
+    excluded[reason]++;
+    unavailable.push({mint:row.mint,score:null,reason});
+  }
   for(const row of [...rows].sort((a,b)=>a.created-b.created || a.mint.localeCompare(b.mint))){
     const a=identities.get(row.mint);
     if(a?.status!=="verified_instruction" || a.creatorSigned!==true || !isWalletCreator(row.creator) ||
        a.creator!==row.creator || a.signature!==row.signature || a.created!==row.created ||
-       a.slot!==Number(row.slot)){excluded.unverified++;continue;}
-    if(!row.earlyInvalid && !row.reviewTrades.length){excluded.missing++;continue;}
+       a.slot!==Number(row.slot)){skip(row,'unverified');continue;}
+    if(!row.earlyInvalid && !row.reviewTrades.length){skip(row,'missing');continue;}
     const result=analyze(row);
-    if(!result){excluded.invalid++;continue;}
-    launches.push(result.summary);
-    if(truncated)continue;
+    if(!result){skip(row,'invalid');continue;}
+    while(closed<launches.length && launches[closed].created+policy.seconds<=row.created)closed++;
+    const history={wallets:new Set(),count:0,examples:[],closed};
     groups: for(const {slot,buyers} of result.groups){
       for(let i=0;i<buyers.length;i++)for(let j=i+1;j<buyers.length;j++){
         if(comparisons===policy.maxPairs){truncated=true;break groups;}
         comparisons++;
         const left=buyers[i],right=buyers[j],key=left.wallet+":"+right.wallet;
-        const occurrence={mint:row.mint,creator:row.creator,slot,
+        const occurrence={mint:row.mint,creator:row.creator,slot,created:row.created,
           signatures:[left.signature,right.signature]};
         const previous=pairs.get(key);
         if(!previous){pairs.set(key,occurrence);continue;}
+        // The first occurrence is always the earliest, even after the examples cap.
+        const first=previous.examples?.[0]??previous;
+        if(first.created+policy.seconds<=row.created){
+          history.wallets.add(left.wallet);
+          history.wallets.add(right.wallet);
+          history.count++;
+          if(history.examples.length<policy.maxExamples)
+            history.examples.push({wallets:[left.wallet,right.wallet],prior:first,current:occurrence});
+        }
         if(!previous.examples){
           pairs.set(key,{wallets:[left.wallet,right.wallet],launchCount:2,
             examples:[previous,occurrence]});
@@ -99,10 +117,17 @@ export function launchReview(rows,audit){
         }
       }
     }
+    const risk=manipulationRisk(result.summary,{...history,truncated});
+    launches.push({...result.summary,manipulationRisk:risk});
   }
   const recurring=[...pairs.values()].filter(p=>p.examples)
     .sort((a,b)=>b.launchCount-a.launchCount || a.wallets.join(":").localeCompare(b.wallets.join(":")));
+  const ranked=launches.filter(l=>l.manipulationRisk.score!==null)
+    .map(l=>({mint:l.mint,score:l.manipulationRisk.score}))
+    .sort((a,b)=>b.score-a.score || a.mint.localeCompare(b.mint));
   return {policy,excluded,evaluated:launches.length,
+    riskSummary:{policy:riskPolicy,scored:ranked.length,unscored:unavailable.length+launches.length-ranked.length,
+      ranked,excludedLaunches:unavailable},
     launchesWithCycles:launches.filter(l=>l.cycles>0).length,
     launchesWithGroupedCycles:launches.filter(l=>l.groupedCycleSigners>0).length,
     launchesWithGroups:launches.filter(l=>l.groupCount>0).length,
