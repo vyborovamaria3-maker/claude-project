@@ -87,6 +87,7 @@ async def build_kol_wallet_scores(
             "analyticsWalletId": int(wallet.id),
             "handle": profile.twitter_handle,
             "wallet": wallet.wallet_address,
+            "firstSeenAt": _as_utc(attribution.first_seen_at),
             "confidence": float(attribution.confidence or 0.0),
             "verified": bool(attribution.verified),
         }
@@ -121,38 +122,19 @@ async def build_kol_wallet_scores(
         int(state.analytics_wallet_id) for state in sync_states if state.backfill_complete
     }
 
-    history_events_by_attribution: dict[int, list[KOLTradeEvent]] = defaultdict(list)
+    history_events_by_wallet: dict[int, list[KOLTradeEvent]] = defaultdict(list)
     if complete_wallet_ids:
-        history_rows = list(
+        history_events = list(
             (
                 await session.execute(
-                    select(KOLTradeEvent, Wallet, KOLWalletAttribution, KOLProfile)
-                    .join(Wallet, Wallet.id == KOLTradeEvent.analytics_wallet_id)
-                    .join(
-                        KOLWalletAttribution,
-                        KOLWalletAttribution.analytics_wallet_id == Wallet.id,
-                    )
-                    .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
-                    .where(
-                        KOLTradeEvent.analytics_wallet_id.in_(complete_wallet_ids),
-                        KOLWalletAttribution.chain == "solana",
-                        KOLWalletAttribution.confidence >= 50,
-                    )
+                    select(KOLTradeEvent)
+                    .where(KOLTradeEvent.analytics_wallet_id.in_(complete_wallet_ids))
                     .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
                 )
-            ).tuples().all()
+            ).scalars().all()
         )
-        eligible_history = [
-            row
-            for row in history_rows
-            if (
-                (event_at := _as_utc(row[0].occurred_at)) is not None
-                and (first_seen := _as_utc(row[2].first_seen_at)) is not None
-                and event_at >= first_seen
-            )
-        ]
-        for event, _wallet, attribution, _profile in canonical_kol_event_rows(eligible_history):
-            history_events_by_attribution[int(attribution.id)].append(event)
+        for event in history_events:
+            history_events_by_wallet[int(event.analytics_wallet_id)].append(event)
 
     entry_scores: dict[int, list[float]] = defaultdict(list)
     lead_minutes: dict[int, list[float]] = defaultdict(list)
@@ -185,8 +167,10 @@ async def build_kol_wallet_scores(
     consistency_coverage = 0
     for attribution_id, info in attribution_info.items():
         history_complete = int(info["analyticsWalletId"]) in complete_wallet_ids
+        analytics_wallet_id = int(info["analyticsWalletId"])
+        first_seen_at = info["firstSeenAt"]
         events = sorted(
-            history_events_by_attribution.get(attribution_id, []),
+            history_events_by_wallet.get(analytics_wallet_id, []),
             key=lambda event: (_as_utc(event.occurred_at) or now, event.id),
         )
         realized = _fifo_realized(events) if history_complete else {}
@@ -195,7 +179,12 @@ async def build_kol_wallet_scores(
         recent_cutoff = now - timedelta(days=30)
         for event in events:
             occurred_at = _as_utc(event.occurred_at)
-            if occurred_at is None or occurred_at < recent_cutoff or event.side != "sell":
+            if (
+                occurred_at is None
+                or occurred_at < recent_cutoff
+                or (first_seen_at is not None and occurred_at < first_seen_at)
+                or event.side != "sell"
+            ):
                 continue
             profit = realized.get(event.id)
             if profit is None or not isfinite(profit):
@@ -281,7 +270,8 @@ async def build_kol_wallet_scores(
             ),
             "consistency": (
                 "available only after provider backfill_complete; FIFO cost basis uses full "
-                "observed event history, then 60% fully matched sell win rate plus 40% "
+                "wallet event history while only post-attribution sells are scored, then "
+                "60% fully matched sell win rate plus 40% "
                 "profitable-day rate, multiplied by min(closed sell events / 10, 1); trailing 30 days"
             ),
             "lookaheadGuard": (
