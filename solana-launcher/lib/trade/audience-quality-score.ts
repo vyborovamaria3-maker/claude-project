@@ -118,7 +118,8 @@ function computeS1(input: ProfileInput, ageYears: number | null): number {
   const scoreAge = ageYears == null ? 0 : clamp(ageYears / 5, 0, 1) * 100;
   const scorePosts = clamp(postsCount / 5000, 0, 1) * 100;
   const scoreListed = clamp(listedCount / 500, 0, 1) * 100;
-  const bonusVerified = input.verified || input.blueVerified ? 10 : 0;
+  // X Blue is a paid subscription badge, not proof of identity or audience authenticity.
+  const bonusVerified = input.verified ? 10 : 0;
 
   return clamp(
     0.30 * scoreRatio +
