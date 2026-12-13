@@ -119,4 +119,90 @@ describe("computeAQS", () => {
     const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
     expect(result.flags).not.toContain("very young account");
   });
+
+  it("does not convert missing view counts into zero-view posts", () => {
+    const input: ProfileInput = {
+      followers: 84_200,
+      following: 1_200,
+      postsCount: 8_400,
+      createdAt: "2015-03-12",
+      verified: false,
+      blueVerified: true,
+      listedCount: 340,
+      favouritesCount: 22_000,
+      mediaCount: 1_800,
+      recentPosts: [
+        ...Array.from({ length: 10 }, () => ({
+          ...post(40_000, 1_500, 120),
+          viewsKnown: true,
+        })),
+        ...Array.from({ length: 10 }, () => ({
+          ...post(0, 1_500, 120),
+          viewsKnown: false,
+        })),
+      ],
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+
+    expect(result.metrics.avgViews).toBe(40_000);
+    expect(result.metrics.knownViewsPosts).toBe(10);
+    expect(result.metrics.viewCoverage).toBe(0.5);
+    expect(result.confidence).toBe("Medium");
+    expect(result.flags).not.toContain("insufficient view-count coverage");
+  });
+
+  it("marks reach evidence unavailable when every post lacks view counts", () => {
+    const input: ProfileInput = {
+      followers: 10_000,
+      following: 500,
+      postsCount: 2_000,
+      createdAt: "2018-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 20,
+      favouritesCount: 2_000,
+      mediaCount: 100,
+      recentPosts: Array.from({ length: 20 }, () => ({
+        ...post(0, 70, 10),
+        viewsKnown: false,
+      })),
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+
+    expect(result.metrics.avgViews).toBe(0);
+    expect(result.metrics.knownViewsPosts).toBe(0);
+    expect(result.metrics.viewCoverage).toBe(0);
+    expect(result.confidence).toBe("Low");
+    expect(result.flags).toContain("insufficient view-count coverage");
+    expect(Number.isFinite(result.organicRange.low)).toBe(true);
+    expect(Number.isFinite(result.organicRange.high)).toBe(true);
+  });
+
+  it("keeps an observed zero view count as valid evidence", () => {
+    const input: ProfileInput = {
+      followers: 1_000,
+      following: 100,
+      postsCount: 100,
+      createdAt: "2020-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 5,
+      favouritesCount: 100,
+      mediaCount: 10,
+      recentPosts: Array.from({ length: 8 }, () => ({
+        ...post(0, 0, 0),
+        viewsKnown: true,
+      })),
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+
+    expect(result.metrics.knownViewsPosts).toBe(8);
+    expect(result.metrics.viewCoverage).toBe(1);
+    expect(result.confidence).toBe("Medium");
+    expect(result.flags).not.toContain("insufficient view-count coverage");
+  });
+
 });
