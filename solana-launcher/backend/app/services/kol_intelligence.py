@@ -416,16 +416,25 @@ async def related_wallet_candidates(
 
         coactive_tokens = sum(1 for gap in temporal_gaps_minutes if gap <= 30)
         coactivity_ratio = coactive_tokens / len(shared_tokens)
-        # This is a triage score for synchronized behavior, never an insider or
-        # common-ownership verdict. Require multiple co-active mints for the
-        # strongest classification to avoid overreacting to one popular token.
-        coactivity_score = min(100.0, coactivity_ratio * 60.0 + min(coactive_tokens, 5) * 8.0)
-        if coactive_tokens >= 2 and coactivity_score >= 70:
-            coactivity_level = "elevated_temporal_coactivity"
-        elif coactivity_score >= 35:
-            coactivity_level = "moderate_temporal_coactivity"
+        # A truncated event sample is not sufficient for a reliable negative or
+        # positive classification. Preserve observed counts but withhold the score.
+        if temporal_sample_truncated:
+            coactivity_score = None
+            coactivity_level = "insufficient_temporal_coverage"
         else:
-            coactivity_level = "low_temporal_coactivity"
+            # This is a triage score for synchronized behavior, never an insider or
+            # common-ownership verdict. Require multiple co-active mints for the
+            # strongest classification to avoid overreacting to one popular token.
+            coactivity_score = min(
+                100.0,
+                coactivity_ratio * 60.0 + min(coactive_tokens, 5) * 8.0,
+            )
+            if coactive_tokens >= 2 and coactivity_score >= 70:
+                coactivity_level = "elevated_temporal_coactivity"
+            elif coactivity_score >= 35:
+                coactivity_level = "moderate_temporal_coactivity"
+            else:
+                coactivity_level = "low_temporal_coactivity"
         min_temporal_gap = min(temporal_gaps_minutes) if temporal_gaps_minutes else None
         legacy_link = legacy_by_other.get(other_id)
         result.append(
@@ -433,8 +442,12 @@ async def related_wallet_candidates(
                 "address": other.wallet_address,
                 "similarity_score": round(max(0.0, min(1.0, similarity)), 6),
                 "co_activity_shared_tokens_30m": coactive_tokens,
-                "co_activity_ratio_30m": round(coactivity_ratio, 6),
-                "co_activity_score": round(coactivity_score, 2),
+                "co_activity_ratio_30m": (
+                    None if temporal_sample_truncated else round(coactivity_ratio, 6)
+                ),
+                "co_activity_score": (
+                    round(coactivity_score, 2) if coactivity_score is not None else None
+                ),
                 "co_activity_level": coactivity_level,
                 "co_activity_min_gap_minutes": (
                     round(min_temporal_gap, 2) if min_temporal_gap is not None else None
@@ -468,7 +481,7 @@ async def related_wallet_candidates(
 
     result.sort(
         key=lambda item: (
-            item["co_activity_score"],
+            item["co_activity_score"] if item["co_activity_score"] is not None else -1,
             item["similarity_score"],
             item["shared_tokens_count"],
             item["address"],
