@@ -5,7 +5,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from app.models.analytics import Token, Wallet, WalletLink, WalletTrade
 from app.models.kol_intelligence import KOLTradeEvent
-from app.services.kol_intelligence import related_wallet_candidates
+from app.services.kol_intelligence import (
+    _temporal_coactivity_assessment,
+    related_wallet_candidates,
+)
 
 
 @pytest.mark.asyncio
@@ -137,3 +140,40 @@ async def test_related_wallets_expose_temporal_coactivity_separately_from_jaccar
     assert by_address["temporal-unrelated"]["co_activity_shared_tokens_30m"] == 0
     assert by_address["temporal-unrelated"]["co_activity_min_gap_minutes"] == 230.0
     assert by_address["temporal-unrelated"]["co_activity_level"] == "low_temporal_coactivity"
+
+
+
+def test_temporal_coactivity_score_requires_repeated_mints_for_elevated_label():
+    count, ratio, score, level = _temporal_coactivity_assessment(
+        2,
+        [5.0, 8.0],
+        sample_truncated=False,
+    )
+    assert count == 2
+    assert ratio == 1.0
+    assert score == 76.0
+    assert level == "elevated_temporal_coactivity"
+
+
+def test_temporal_coactivity_score_is_withheld_when_event_sample_is_truncated():
+    count, ratio, score, level = _temporal_coactivity_assessment(
+        3,
+        [5.0, 8.0, 240.0],
+        sample_truncated=True,
+    )
+    assert count == 2
+    assert ratio is None
+    assert score is None
+    assert level == "insufficient_temporal_coverage"
+
+
+def test_temporal_coactivity_ignores_invalid_time_gaps():
+    count, ratio, score, level = _temporal_coactivity_assessment(
+        2,
+        [float("nan"), float("inf"), -1.0, 30.0],
+        sample_truncated=False,
+    )
+    assert count == 1
+    assert ratio == 0.5
+    assert score == 38.0
+    assert level == "moderate_temporal_coactivity"
