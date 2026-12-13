@@ -146,6 +146,7 @@ export function summarizeWallets(
   }
   const repeat = new Map<string,Set<string>>();
   for (const launch of prior) {
+    if (launch.cohortAvailable===false) continue;
     for (const wallet of launch.buyers) {
       if (!repeat.has(wallet)) repeat.set(wallet,new Set());
       repeat.get(wallet)!.add(launch.mint);
