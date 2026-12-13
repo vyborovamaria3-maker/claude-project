@@ -468,18 +468,19 @@ test("repeat cohorts compare current early buyers against prior launches without
     {mint:priorA,created:start-1000,buyers:[dev,buyer,other,third],exit:"no_observed_burst"},
     {mint:priorB,created:start-2000,buyers:[buyer,third],exit:"sparse"},
     {mint:priorC,created:start-3000,buyers:[other],exit:"sparse"},
-    {mint:over,created:start-4000,buyers:[],exit:"over_limit"},
+    {mint:over,created:start-4000,buyers:[],exit:"over_limit",cohortAvailable:false},
+    {mint:key("K"),created:start-5000,buyers:[buyer],exit:"over_limit",cohortAvailable:true},
   ];
   const report=limit=>summarizeWallets(mint,now,collectCohort(claims,rows,now),[],[],prior,limit);
   const r=report(1),h=r.repeatHistory;
-  assert.equal(h.priorLaunchesExamined,4);
-  assert.equal(h.priorLaunchesWithObservedBuyers,3);
+  assert.equal(h.priorLaunchesExamined,5);
+  assert.equal(h.priorLaunchesWithObservedBuyers,4);
   assert.equal(h.priorLaunchesOverLimit,1);
   assert.equal(h.repeatBuyerCount,3);
   assert.equal(h.repeatBuyerCurrentBuySharePct,100);
   assert.equal(h.multiLaunchBuyerCount,3);
   assert.equal(h.multiLaunchBuyerCurrentBuySharePct,100);
-  assert.equal(h.cohorts.length,3);
+  assert.equal(h.cohorts.length,4);
   assert.equal(h.cohorts[0].mint,priorA);
   assert.equal(h.cohorts[0].repeatBuyerCount,3);
   assert.equal(h.cohorts[0].priorBuyerCount,3);
@@ -487,6 +488,8 @@ test("repeat cohorts compare current early buyers against prior launches without
   assert.equal(h.cohorts[0].currentBuySharePct,100);
   assert.equal(h.cohorts[0].members.length,1);
   assert.equal(h.cohorts[0].members[0].wallet,buyer);
+  assert.equal(h.cohorts.find(g=>g.mint===key("K")).repeatBuyerCount,1,
+    "an over-limit 24h exit tail must not erase a successfully read early cohort");
   const full=report(100).repeatHistory;
   assert.equal(full.repeatBuyerCurrentBuySharePct,h.repeatBuyerCurrentBuySharePct);
   assert.equal(full.multiLaunchBuyerCurrentBuySharePct,h.multiLaunchBuyerCurrentBuySharePct);
