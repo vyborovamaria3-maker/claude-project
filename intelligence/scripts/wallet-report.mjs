@@ -179,6 +179,11 @@ function printReport(r) {
       "· без ответа —",labels.providerAddressesNotReturned,
       "· не вошло в лимит —",labels.addressesNotQueriedDueToLimit);
     if(labels.providerErrorCode)console.log("Метки Helius не получены —",labels.providerErrorCode);
+    const cross=labels.crossDeveloperAssessment;
+    if(cross?.sharedRootCount)console.log("Общие корни между разработчиками —",cross.sharedRootCount,
+      "· с меткой биржи/инфраструктуры —",cross.serviceOrInfrastructureLabelCount,
+      "· без классификации —",cross.unclassifiedRootCount,
+      "· с риск-меткой —",cross.riskTaggedLabelCount);
     const labelled=labels.addresses.filter(row=>row.status==="labeled");
     if(labelled.length)console.table(labelled.map(row=>({
       "Адрес":row.address,"Название":row.labels[0]?.name??"—",
