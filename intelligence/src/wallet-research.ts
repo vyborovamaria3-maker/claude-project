@@ -9,6 +9,7 @@ export const walletPolicy = {
   commonSenderThreshold: 5, fundingGraphWalletLimit: 100,
   multiHopMinEdges: 4, multiHopMaxEdges: 6, multiHopExpansionLimit: 100_000,
   crossDeveloperLookbackSeconds: 30*86400, crossDeveloperLaunchLimit: 50,
+  crossDeveloperLaunchesPerCreatorLimit: 3,
 } as const;
 
 type Claim = { creator: string; created: number | null; origin: string };
