@@ -404,8 +404,11 @@ function V34View({ snapshot }: { snapshot: BlockchainAiSnapshot }) {
         <InfoBlock title="Wash Trading V2" icon={<RefreshCw />} rows={[
           ["available", yesNo(wash.available)], ["wallets", display(wash.walletCount)], ["wallet share", pct100(wash.walletSharePct)],
           ["circular patterns", display(wash.circularPatterns)], ["suspicious pairs", display(wash.suspiciousPairs)], ["matched events", display(wash.matchedPairEvents)],
-          ["flagged gross volume", pct100(wash.flaggedWalletGrossVolumeSharePct)],
-          ["low-net flagged volume", pct100(wash.lowNetExposureFlaggedVolumeSharePct)],
+          ["observed gross token volume", display(wash.observedTokenGrossVolume)],
+          ["flagged gross token volume", display(wash.flaggedWalletTokenGrossVolume)],
+          ["flagged net token volume", display(wash.flaggedWalletTokenNetVolume)],
+          ["flagged gross volume share", pct100(wash.flaggedWalletGrossVolumeSharePct)],
+          ["low-net flagged volume share", pct100(wash.lowNetExposureFlaggedVolumeSharePct)],
           ["flagged net exposure", pct100(wash.flaggedWalletNetExposurePct)],
           ["low-net wallets", display(wash.lowNetExposureWalletCount)],
           ["matched events in suspicious pairs", display(wash.suspiciousPairMatchedEvents)],
