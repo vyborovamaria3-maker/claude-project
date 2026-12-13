@@ -317,3 +317,12 @@ def test_backtest_summary_ignores_non_finite_returns():
     assert summary["samples"] == 2
     assert summary["winRate"] == 50.0
     assert summary["avgDirectionalReturnPct"] == 2.5
+
+
+
+def test_backtest_risk_summary_stays_finite_for_extreme_returns():
+    summary = _summary([1e308, 1e308, -1e308])
+    assert summary["samples"] == 3
+    assert summary["risk"]["profitFactor"] == 2.0
+    assert summary["risk"]["volatilityStdDevPct"] is not None
+    assert summary["risk"]["downsideDeviationPct"] is not None
