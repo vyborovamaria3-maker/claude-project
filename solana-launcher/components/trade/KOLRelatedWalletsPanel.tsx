@@ -59,15 +59,22 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
         if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
         if (!cancelled) setData(payload.items ?? []);
 
-        const scoreResponse = await fetch(
-          `/api/kols/wallet-scores?handle=${encodeURIComponent(handle)}&lookbackDays=90`,
-          { cache: "no-store" },
-        );
-        const scorePayload = (await scoreResponse.json()) as WalletScoreResponse;
-        if (!scoreResponse.ok) throw new Error(scorePayload.error || `Score HTTP ${scoreResponse.status}`);
-        if (!cancelled) {
-          setScore(scorePayload.items?.[0] ?? null);
-          setScoreNote(scorePayload.methodology?.lookaheadGuard ?? null);
+        try {
+          const scoreResponse = await fetch(
+            `/api/kols/wallet-scores?handle=${encodeURIComponent(handle)}&lookbackDays=90`,
+            { cache: "no-store" },
+          );
+          const scorePayload = (await scoreResponse.json()) as WalletScoreResponse;
+          if (!scoreResponse.ok) throw new Error(scorePayload.error || `Score HTTP ${scoreResponse.status}`);
+          if (!cancelled) {
+            setScore(scorePayload.items?.[0] ?? null);
+            setScoreNote(scorePayload.methodology?.lookaheadGuard ?? null);
+          }
+        } catch (scoreError) {
+          if (!cancelled) {
+            setScore(null);
+            setScoreNote(scoreError instanceof Error ? scoreError.message : "Wallet scores unavailable");
+          }
         }
       } catch (loadError) {
         if (!cancelled) setError(loadError instanceof Error ? loadError.message : "Related wallets unavailable");
