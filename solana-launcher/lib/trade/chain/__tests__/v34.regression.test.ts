@@ -292,6 +292,10 @@ describe("Blockchain Analytics V3.4 regressions", () => {
     expect(out.demandMomentumScore.value).toBeNull();
     expect(out.narrativeMomentumScore.value).toBeNull();
     expect(out.narrativeMomentumScore.confidence.value >= 0 && out.narrativeMomentumScore.confidence.value <= 1).toBe(true);
+    const unavailableWash = computeWashTradingV2([], new Set(), 0, false, null);
+    expect(unavailableWash.flaggedWalletGrossVolumeSharePct).toBeNull();
+    expect(unavailableWash.lowNetExposureFlaggedVolumeSharePct).toBeNull();
+    expect(unavailableWash.flaggedWalletNetExposurePct).toBeNull();
     const lifecycle = detectLifecycleStage({ ageSlots: null, uniqueBuyersZ: null, holderGrowth1h: null, ofi15m: null, concentrationVelocity1h: null, bundlePnlPct: null, liquidityUsd: null, volumeGrowth1h: null });
     expect(lifecycle.stage).toBe("uncertain");
   });
