@@ -16,6 +16,7 @@ const MAX_CYCLES = 50;
 const MAX_FUNDING_COHORTS = 50;
 const LAMPORTS_PER_SOL = 1000000000n;
 const MIN_CYCLE_LAMPORTS = 10000000n; // 0.01 SOL; explicit dust filter, not a risk threshold.
+const MIN_FUNDING_LAMPORTS = 10000000n;
 
 function integer(value) {
   if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : null;
@@ -292,7 +293,7 @@ function buildWalletFlowGraph(db, input = {}) {
 
   const fundingBySender = new Map();
   for (const transfer of transfers) {
-    if (!tracked.has(transfer.to)) continue;
+    if (!tracked.has(transfer.to) || transfer.lamports < MIN_FUNDING_LAMPORTS) continue;
     let sender = fundingBySender.get(transfer.from);
     if (!sender) {
       sender = { recipients: new Map(), transferCount: 0, totalLamports: 0n, firstBlockTime: transfer.blockTime, lastBlockTime: transfer.blockTime, signatures: new Set() };
@@ -411,6 +412,7 @@ function buildWalletFlowGraph(db, input = {}) {
       maxWallets: options.maxWallets, maxEventsPerWallet: options.maxEventsPerWallet,
       maxBytes: options.maxBytes, cycleWindowSec: options.cycleWindowSec,
       minimumCycleTransferLamports: MIN_CYCLE_LAMPORTS.toString(),
+      minimumFundingTransferLamports: MIN_FUNDING_LAMPORTS.toString(),
       minimumSharedFundingRecipients: 3,
       maxCycleHops: 4,
     },
