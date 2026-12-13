@@ -7,6 +7,25 @@ const sol="So11111111111111111111111111111111111111112";
 const lines=s=>s.split(/\r?\n/).filter(l=>l.trim()).map(l=>JSON.parse(l));
 const positive=n=>Number.isSafeInteger(n) && n>0;
 const UINT64_MAX=(1n<<64n)-1n;
+const MAX_SAMPLE_WINDOWS=6;
+
+export function parseSampleStarts(value){
+  const raw=String(value??"");
+  const parts=raw.split(",");
+  if(!raw || parts.length>MAX_SAMPLE_WINDOWS)throw Error(parts.length>MAX_SAMPLE_WINDOWS?"too_many_sample_windows":"invalid_sample_starts");
+  const starts=parts.map(part=>{
+    const item=part.trim();
+    if(!/^\d+$/.test(item))throw Error("invalid_sample_start");
+    const n=Number(item);
+    if(!positive(n))throw Error("invalid_sample_start");
+    return n;
+  });
+  for(let i=1;i<starts.length;i++){
+    if(starts[i]<=starts[i-1])throw Error("sample_starts_must_be_ascending");
+    if(starts[i]<starts[i-1]+3600)throw Error("overlapping_sample_windows");
+  }
+  return starts;
+}
 
 function unixSeconds(value){
   const n=typeof value==="string" && /^\d+$/.test(value)?Number(value):value;
@@ -47,34 +66,51 @@ export async function fetchSample(start,key,request=fetch){
   const end=Math.max(...launches.map(l=>l.created))+3660;
   const mints=launches.map(l=>"'"+l.mint+"'").join(",");
 
-  const pumpfunQuery=`SELECT base_coin AS mint,toUnixTimestamp(block_time) AS at,
-    base_coin_amount AS tokens,quote_coin_amount AS lamports,signature,slot,tx_idx
-    FROM pumpfun_all_swaps WHERE ${window}${end}) AND failed=0
-    AND quote_coin='${sol}' AND base_coin IN (${mints})
-    ORDER BY slot,tx_idx LIMIT 49001`;
+  const pumpfunQuery="SELECT base_coin AS mint,toUnixTimestamp(block_time) AS at,"+
+    " base_coin_amount AS tokens,quote_coin_amount AS lamports,signature,slot,tx_idx"+
+    " FROM pumpfun_all_swaps WHERE "+window+end+") AND failed=0"+
+    " AND quote_coin='"+sol+"' AND base_coin IN ("+mints+")"+
+    " ORDER BY slot,tx_idx LIMIT 49001";
 
   // PumpSwap stores the traded pair in either orientation. Normalize both:
   // WSOL as base => quote side is the token; WSOL as quote => base is the token.
-  const pumpswapQuery=`SELECT
-    if(base_token = '${sol}', quote_token, base_token) AS mint,
-    toUnixTimestamp(block_time) AS at,
-    if(base_token = '${sol}', quote_token_amount, base_token_amount) AS tokens,
-    if(base_token = '${sol}', base_token_amount, quote_token_amount) AS lamports,
-    signature,slot,tx_idx
-    FROM pumpswap_all_swaps
-    WHERE ${window}${end}) AND (
-      (base_token = '${sol}' AND quote_token IN (${mints}))
-      OR (quote_token = '${sol}' AND base_token IN (${mints}))
-    )
-    ORDER BY slot,tx_idx LIMIT 49001`;
+  const pumpswapQuery="SELECT "+
+    "if(base_token = '"+sol+"', quote_token, base_token) AS mint,"+
+    "toUnixTimestamp(block_time) AS at,"+
+    "if(base_token = '"+sol+"', quote_token_amount, base_token_amount) AS tokens,"+
+    "if(base_token = '"+sol+"', base_token_amount, quote_token_amount) AS lamports,"+
+    "signature,slot,tx_idx "+
+    "FROM pumpswap_all_swaps "+
+    "WHERE "+window+end+") AND ("+
+    "(base_token = '"+sol+"' AND quote_token IN ("+mints+")) "+
+    "OR (quote_token = '"+sol+"' AND base_token IN ("+mints+"))"+
+    ") ORDER BY slot,tx_idx LIMIT 49001";
 
   const trades=await Promise.all([sql(pumpfunQuery,key,request),sql(pumpswapQuery,key,request)]);
   return {launches,trades:trades.flat()};
 }
 
+// Sequential windows keep provider request bursts bounded. Each window is one
+// hour of launches; overlapping or duplicate launch cohorts are rejected.
+export async function fetchSamples(starts,key,request=fetch){
+  if(!Array.isArray(starts) || !starts.length)throw Error("invalid_sample_starts");
+  const parsed=parseSampleStarts(starts.join(","));
+  const launches=[],trades=[],seenMints=new Set();
+  for(const start of parsed){
+    const sample=await fetchSample(start,key,request);
+    for(const launch of sample.launches){
+      if(seenMints.has(launch.mint))throw Error("duplicate_launch_across_windows");
+      seenMints.add(launch.mint);
+      launches.push(launch);
+    }
+    trades.push(...sample.trades);
+  }
+  return {launches,trades,sampleStarts:parsed};
+}
+
 // Snapshots must already exist when the entry window opens. Never regenerate
 // old scores using current wallet projections or a retrospective trade database.
-export function evaluate({launches,trades},reports=[]){
+export function evaluate({launches,trades,sampleStarts=[]},reports=[]){
   const byMint=new Map();
   for(const l of launches){
     if(byMint.has(l.mint))throw Error("ambiguous_launch");
@@ -113,7 +149,7 @@ export function evaluate({launches,trades},reports=[]){
     if(age>=300 && age<360 && Number.isFinite(score) && score>=0 && score<=100)
       row.snapshots.push({age,score});
   }
-  const stats={launches:launches.length,rawTrades:trades.length,rejectedTrades:rejected,
+  const stats={sampleWindows:sampleStarts.length||1,launches:launches.length,rawTrades:trades.length,rejectedTrades:rejected,
     invalidCreators:0,withEntry:0,withExit:0,paired:0,withSignal:0,matched:0};
   const sample=[];
   function price(rows){
@@ -133,21 +169,57 @@ export function evaluate({launches,trades},reports=[]){
     if(!row.entry.length || !row.exit.length)continue;
     stats.paired++;
     const changePct=100*(price(row.exit)/price(row.entry)-1);
+    if(!Number.isFinite(changePct))throw Error("invalid_price_change");
     sample.push({mint:row.mint,changePct,score:usable?first.score:null});
     if(usable)stats.matched++;
   }
-  const group=rows=>({n:rows.length,
-    positiveRate:rows.length?rows.filter(r=>r.changePct>0).length/rows.length:null,
-    meanChangePct:rows.length?rows.reduce((a,r)=>a+r.changePct,0)/rows.length:null});
+  stats.pairedWithoutSignal=stats.paired-stats.matched;
+  stats.signalCoveragePct=stats.launches?100*stats.withSignal/stats.launches:null;
+  stats.matchedCoveragePct=stats.paired?100*stats.matched/stats.paired:null;
+
+  function quantile(values,p){
+    if(!values.length)return null;
+    const index=(values.length-1)*p;
+    const lower=Math.floor(index),upper=Math.ceil(index);
+    if(lower===upper)return values[lower];
+    return values[lower]+(values[upper]-values[lower])*(index-lower);
+  }
+  function wilsonInterval(successes,n){
+    if(!n)return null;
+    const z=1.959963984540054,p=successes/n,z2=z*z;
+    const denominator=1+z2/n;
+    const center=(p+z2/(2*n))/denominator;
+    const margin=z*Math.sqrt((p*(1-p)+z2/(4*n))/n)/denominator;
+    return {low:Math.max(0,center-margin),high:Math.min(1,center+margin)};
+  }
+  const group=rows=>{
+    const changes=rows.map(r=>r.changePct).sort((a,b)=>a-b);
+    const n=changes.length,positiveCount=rows.filter(r=>r.changePct>0).length;
+    return {
+      n,positiveCount,
+      positiveRate:n?positiveCount/n:null,
+      positiveRate95CI:wilsonInterval(positiveCount,n),
+      meanChangePct:n?changes.reduce((sum,value)=>sum+value,0)/n:null,
+      medianChangePct:quantile(changes,0.5),
+      q25ChangePct:quantile(changes,0.25),
+      q75ChangePct:quantile(changes,0.75)
+    };
+  };
+  const signalSample=sample.filter(r=>r.score!==null);
   const bands=[[0,0],[0,10],[10,25],[25,100]].map(([lo,hi])=>({lo,hi,
-    ...group(sample.filter(r=>r.score!==null && (hi===0?r.score===0:r.score>lo && r.score<=hi)))}));
-  return {stats,pairedBaseline:group(sample),bands,calibration:"research_only",sample};
+    ...group(signalSample.filter(r=>hi===0?r.score===0:r.score>lo && r.score<=hi))}));
+  return {
+    stats,pairedBaseline:group(sample),signalMatchedBaseline:group(signalSample),bands,
+    uncertainty:"Wilson 95% intervals describe the observed positive-return proportion only; they do not correct selection bias or establish predictive significance.",
+    calibration:"research_only",sample
+  };
 }
 
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   try{
+    const starts=parseSampleStarts(process.argv[2]);
     const reports=process.argv[3]?lines(readFileSync(process.argv[3],"utf8")):[];
-    const data=await fetchSample(Number(process.argv[2]),process.env.EXTRACT_API_KEY);
+    const data=await fetchSamples(starts,process.env.EXTRACT_API_KEY);
     console.log(JSON.stringify(evaluate(data,reports),null,2));
   }catch(e){
     console.error(/^extract_http_\d+$/.test(e.message)?e.message:"extract_backtest_failed");
