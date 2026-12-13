@@ -399,3 +399,58 @@ test("oversized prior early cohort is omitted without losing the current token r
     assert.equal(r.sources.priorLaunchesWithObservedBuys,0);
   } finally { db.close(); }
 });
+
+test("observed purchase concentration counts overlapping funding evidence only once before display limits",()=>{
+  const third=key("F"), funder=key("G");
+  const rows=[
+    {...buy(dev,1,"2"),tokens:40},{...buy(buyer,2,"3"),tokens:30},
+    {...buy(other,3,"4"),tokens:20},{...buy(third,4,"5"),tokens:10},
+  ];
+  const links=[payment(buyer,dev,-10,"6"),payment(buyer,sender,-9,"7"),
+    payment(other,sender,-8,"8"),payment(other,funder,-7,"9"),payment(third,funder,-6,"A")];
+  const report=limit=>summarizeWallets(mint,now,collectCohort(claims,rows,now),links,[],[],limit);
+  const r=report(1), k=r.concentration;
+  assert.equal(k.topOneBuySharePct,40);
+  assert.equal(k.topTenBuySharePct,100);
+  assert.ok(Math.abs(k.buyHhi-0.3)<1e-12);
+  assert.ok(Math.abs(k.effectiveBuyingAddresses-10/3)<1e-12);
+  assert.equal(k.creatorBuySharePct,40);
+  assert.equal(k.directCreatorRecipients,1);
+  assert.equal(k.directCreatorRecipientBuySharePct,30);
+  assert.equal(k.narrowSenderRecipients,3);
+  assert.equal(k.narrowSenderRecipientBuySharePct,60);
+  assert.equal(k.directAndNarrowOverlap,1);
+  assert.equal(k.linkedRecipientCount,3);
+  assert.equal(k.linkedRecipientBuySharePct,60);
+  assert.equal(k.holderConcentrationPct,null);
+  assert.equal(k.capitalConcentrationPct,null);
+  assert.deepEqual(report(100).concentration,k);
+  assert.deepEqual(report(100).fundingGroups.map(g=>g.observedBuySharePct),[50,30]);
+  assert.equal(r.fundingGroups[0].members.length,1);
+  assert.ok(walletHtml(r).includes("Концентрация наблюдаемых покупок"));
+});
+
+test("broad common senders do not inflate narrow group shares; unknown creator is not zero",()=>{
+  const wallets=[buyer,other,key("F"),key("G"),key("H")];
+  const rows=wallets.map((w,i)=>buy(w,1,String(i+2)));
+  const links=wallets.map((w,i)=>payment(w,sender,-10,"ABCDE"[i]));
+  const r=summarizeWallets(mint,now,collectCohort([],rows,now),links,[],[],20);
+  const k=r.concentration;
+  assert.equal(k.broadSenderRecipients,5);
+  assert.equal(k.narrowSenderRecipients,0);
+  assert.equal(k.narrowSenderRecipientBuySharePct,null);
+  assert.equal(k.directCreatorRecipients,null);
+  assert.equal(k.directAndNarrowOverlap,null);
+  assert.equal(k.linkedRecipientBuySharePct,null);
+  assert.equal(r.fundingGroups[0].broad,true);
+  assert.equal(r.fundingGroups[0].observedBuySharePct,100);
+  assert.ok(Math.abs(k.effectiveBuyingAddresses-5)<1e-12);
+});
+
+test("no valid observed purchases leaves concentration unavailable",()=>{
+  const r=summarizeWallets(mint,now,collectCohort(claims,[],now),[],[],[],20);
+  for (const name of ["topOneBuySharePct","topTenBuySharePct","buyHhi","effectiveBuyingAddresses",
+    "creatorBuySharePct","directCreatorRecipientBuySharePct","linkedRecipientBuySharePct"])
+    assert.equal(r.concentration[name],null,name);
+  assert.equal(r.concentration.linkedRecipientCount,0);
+});
