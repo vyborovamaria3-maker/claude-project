@@ -51,9 +51,9 @@ function walletLabelSection(labels) {
       ${metric("Протоколов / инфраструктуры",fmt(labels.protocolInfrastructureAddressCount))}
       ${metric("Адресов с риск-метками",fmt(labels.riskTaggedAddressCount))}
       ${metric("Не охвачено лимитом",fmt(labels.addressesNotQueriedDueToLimit))}
-      ${labels.crossDeveloperAssessment?`<div><small>Общих корней между разработчиками</small><strong>${fmt(labels.crossDeveloperAssessment.sharedRootCount)}</strong></div>
-      <div><small>С меткой биржи / инфраструктуры</small><strong>${fmt(labels.crossDeveloperAssessment.serviceOrInfrastructureLabelCount)}</strong></div>
-      <div><small>Без классификации</small><strong>${fmt(labels.crossDeveloperAssessment.unclassifiedRootCount)}</strong></div>`:""}</div>
+      ${labels.crossDeveloperAssessment?`<div><small>Общих корней всего</small><strong>${fmt(labels.crossDeveloperAssessment.totalSharedRootCount)}</strong></div>
+      <div><small>С меткой биржи / инфраструктуры среди показанных</small><strong>${fmt(labels.crossDeveloperAssessment.serviceOrInfrastructureLabelCount)}</strong></div>
+      <div><small>Без классификации среди показанных</small><strong>${fmt(labels.crossDeveloperAssessment.unclassifiedRootCount)}</strong></div>`:""}</div>
     <small>${status}
     ${labels.provider?"Провайдер · "+escape(labels.provider)+".":""}
     ${labels.requestsMade?"Запросов · "+fmt(labels.requestsMade)+" · расчётная стоимость · "+fmt(labels.estimatedCredits)+" кредитов · снимок · "+escape(labels.retrievedAt)+".":""}
