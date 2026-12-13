@@ -7,7 +7,7 @@ export type LaunchAnchor = {slot:number; fetchedAt:number};
 export type HistoricalExit = "burst"|"no_observed_burst"|"immature"|"sparse"|"over_limit";
 
 export const patternPolicy = {
-  version:"launch-patterns-v1", fastSeconds:5, cycleSeconds:60, quantityTolerance:0.05,
+  version:"launch-patterns-v2", fastSeconds:5, cycleSeconds:60, quantityTolerance:0.05,
   minimumCycles:3, sellSeconds:30, minimumSellers:3, minimumSellPct:20, minimumHistory:5,
 } as const;
 
@@ -49,10 +49,23 @@ function transactions(rows:PatternTrade[]) {
 function entries(txs:Tx[],start:number,earlySeconds:number,creator:string|null) {
   const early = new Map<string,Entry>();
   for (const t of txs) {
-    if (t.side!=="buy" || t.wallet===creator || t.at>=start+earlySeconds) continue;
+    if (t.side!=="buy" || t.wallet===creator || t.at<start || t.at>=start+earlySeconds) continue;
     const existing=early.get(t.wallet);
-    if (existing) existing.bought+=t.tokens;
-    else early.set(t.wallet,{...t,bought:t.tokens});
+    if (existing) {
+      existing.bought+=t.tokens;
+      // A missing slot in the first observed second may precede the known
+      // entry. Signature sorting is not transaction ordering.
+      if (t.at===existing.at && t.slot===null) {
+        existing.slot=null;
+        existing.tipKnown=false;
+        existing.tipped=false;
+      } else if (t.at===existing.at && t.slot===existing.slot) {
+        // Without an instruction/transaction index the first tip is unknown.
+        // Retain it only when both observations agree.
+        existing.tipKnown=existing.tipKnown && t.tipKnown && existing.tipped===t.tipped;
+        existing.tipped=existing.tipKnown && existing.tipped;
+      }
+    } else early.set(t.wallet,{...t,bought:t.tokens});
   }
   return early;
 }
