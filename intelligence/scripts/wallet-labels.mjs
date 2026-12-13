@@ -181,7 +181,8 @@ export async function attachWalletLabels(report, {
     .filter(address=>!staticRows.has(address));
   let providerRows=new Map(),providerErrorCode=null,rejectedRows=0,providerReturnedCount=0;
   let requestsMade=0,retrievedAt=null,providerStatus=resolve?"complete":"not_requested";
-  if (resolve && !apiKey?.trim()) throw new Error("missing_helius_wallet_api_key");
+  if (resolve && selectedDynamic.length && !apiKey?.trim())
+    throw new Error("missing_helius_wallet_api_key");
   if (resolve && selectedDynamic.length) {
     requestsMade=1;
     retrievedAt=new Date(now).toISOString();
