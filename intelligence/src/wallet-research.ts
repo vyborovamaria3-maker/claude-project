@@ -732,6 +732,9 @@ export function summarizeWallets(
   launch: LaunchAnchor | null = null,
   transferEvidenceAvailable = true,
   priorLaunchesQueryable = true,
+  crossDeveloperLaunches:CrossDeveloperLaunch[] = [],
+  crossDeveloperLaunchesQueryable = false,
+  crossDeveloperLaunchesTruncated = false,
 ) {
   const {creator,buyers,sellRows,start} = cohort;
   const {links,discarded,conflicts} = transferLinks(transfers,mint,now);
@@ -909,6 +912,9 @@ export function summarizeWallets(
     graphCandidates.length>graphBuyers.length,limit);
   const crossLaunchFundingReport=crossLaunchFunding(mint,creator.created,
     graphCreatorIncluded?dev:null,now,currentFunding,prior,priorLaunchesQueryable,limit);
+  const crossDeveloperFundingReport=crossDeveloperFunding(mint,creator.created,
+    graphCreatorIncluded?dev:null,now,currentFunding,crossDeveloperLaunches,
+    crossDeveloperLaunchesQueryable,crossDeveloperLaunchesTruncated,limit);
   const fundingGraph={
     policy:"observed-sol-transfer-graph-v1",
     available:transferEvidenceAvailable,
@@ -1014,6 +1020,7 @@ export function summarizeWallets(
     repeatHistory,
     fundingGraph,
     crossLaunchFunding:crossLaunchFundingReport,
+    crossDeveloperFunding:crossDeveloperFundingReport,
     policy:walletPolicy, tokenId:"solana:"+mint, generatedAt:new Date(now*1000).toISOString(),
     creator:{...creator, priorLaunchesExamined:prior.length,
       earlyBuyTokens:devBuy?.tokens ?? null,
