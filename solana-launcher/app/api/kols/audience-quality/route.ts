@@ -8,6 +8,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 function json(payload: Record<string, unknown>, status = 200) {
   return NextResponse.json(payload, {
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
   if (!handle) return json({ error: "invalid X handle" }, 400);
 
   const rateLimit = checkRateLimit(
-    `kol-audience-quality:${getClientIp(request as unknown as Request)}`,
+    `kol-audience-quality:${getClientIp(request)}`,
     10,
     60,
   );
