@@ -15,6 +15,8 @@ export interface RecentPostInput {
   replies: number;
   quotes: number;
   bookmarks: number;
+  /** False when the provider did not return a view count; zero is a valid observed value. */
+  viewsKnown?: boolean;
 }
 
 export interface ProfileInput {
@@ -47,6 +49,9 @@ export interface AQSResult {
     retweetRate: number;
     coefficientOfVariation: number;
     spikeRatio: number;
+    knownViewsPosts: number;
+    viewCoverage: number;
+    engagementPerView: number;
   };
   flags: string[];
 }
@@ -167,9 +172,14 @@ function computeS5(avgLikes: number, followers: number, postCount: number): numb
 }
 
 /** Confidence based on sample size and follower count. */
-function computeConfidence(postCount: number, followers: number): AQSConfidence {
-  if (postCount >= 20 && followers >= 10_000) return "High";
-  if (postCount >= 8 && followers >= 1_000) return "Medium";
+function computeConfidence(
+  postCount: number,
+  knownViewsPosts: number,
+  followers: number,
+): AQSConfidence {
+  const coverage = postCount > 0 ? knownViewsPosts / postCount : 0;
+  if (postCount >= 20 && knownViewsPosts >= 16 && coverage >= 0.8 && followers >= 10_000) return "High";
+  if (postCount >= 8 && knownViewsPosts >= 4 && coverage >= 0.5 && followers >= 1_000) return "Medium";
   return "Low";
 }
 
@@ -182,15 +192,25 @@ export function computeAQS(
   const following = nonNegative(input.following);
   const recentPosts = Array.isArray(input.recentPosts) ? input.recentPosts : [];
 
-  const views = recentPosts.map((post) => nonNegative(post.views));
-  const likes = recentPosts.map((post) => nonNegative(post.likes));
-  const retweets = recentPosts.map((post) => nonNegative(post.retweets));
+  // Missing view counts are not zero-view posts. Exclude them from reach and
+  // view-normalized engagement calculations, but retain their reactions for
+  // the follower-normalized engagement signal.
+  const knownViewPosts = recentPosts.filter((post) => post.viewsKnown !== false);
+  const views = knownViewPosts.map((post) => nonNegative(post.views));
+  const likes = knownViewPosts.map((post) => nonNegative(post.likes));
+  const retweets = knownViewPosts.map((post) => nonNegative(post.retweets));
 
   const postCount = recentPosts.length;
+  const knownViewsPosts = knownViewPosts.length;
+  const viewCoverage = postCount > 0 ? knownViewsPosts / postCount : 0;
   const avgViews = mean(views);
   const medianViews = median(views);
   const avgLikes = mean(likes);
   const avgRetweets = mean(retweets);
+  const avgEngagement = mean(recentPosts.map((post) =>
+    nonNegative(post.likes) + nonNegative(post.retweets) + nonNegative(post.replies) +
+    nonNegative(post.quotes) + nonNegative(post.bookmarks),
+  ));
   const stdViews = std(views);
 
   const coefficientOfVariation =
@@ -201,7 +221,13 @@ export function computeAQS(
     postCount === 0 ? 0 : maxViews / Math.max(medianViews, 1);
 
   const viewsPerFollower = avgViews / Math.max(followers, 1);
-  const engagementPerFollower = avgLikes / Math.max(followers, 1);
+  const engagementPerFollower = avgEngagement / Math.max(followers, 1);
+  const engagementPerView =
+    knownViewsPosts === 0 ? 0 :
+      mean(knownViewPosts.map((post) =>
+        nonNegative(post.likes) + nonNegative(post.retweets) + nonNegative(post.replies) +
+        nonNegative(post.quotes) + nonNegative(post.bookmarks),
+      )) / Math.max(avgViews, 1);
   const likeRate = avgLikes / Math.max(avgViews, 1);
   const retweetRate = avgRetweets / Math.max(avgViews, 1);
 
@@ -223,7 +249,7 @@ export function computeAQS(
     100,
   );
 
-  const confidenceFactor = clamp(postCount / 20, 0.3, 1.0);
+  const confidenceFactor = clamp((knownViewsPosts / 20) * viewCoverage, 0.15, 1.0);
   const pointEstimate = followers * (aqs / 100);
   const spread =
     followers * (1 - confidenceFactor) * 0.25 +
@@ -238,6 +264,7 @@ export function computeAQS(
   if (s2 < 30) flags.push("views far below follower count");
   if (following > followers * 0.5) flags.push("follow-for-follow pattern");
   if (ageYears != null && ageYears < 1) flags.push("very young account");
+  if (postCount > 0 && viewCoverage < 0.5) flags.push("insufficient view-count coverage");
   if (postCount > 0 && spikeRatio > 5) flags.push("viral spike distortion");
   if (postCount > 0 && coefficientOfVariation > 1.2) flags.push("unstable reach");
   if (postCount > 0 && likeRate < 0.005) flags.push("suspicious like ratio");
@@ -245,7 +272,7 @@ export function computeAQS(
   return {
     aqs,
     organicRange: { low: organicLow, high: organicHigh },
-    confidence: computeConfidence(postCount, followers),
+    confidence: computeConfidence(postCount, knownViewsPosts, followers),
     signals: { s1, s2, s3, s4, s5 },
     metrics: {
       avgViews,
@@ -257,6 +284,9 @@ export function computeAQS(
       retweetRate,
       coefficientOfVariation,
       spikeRatio,
+      knownViewsPosts,
+      viewCoverage,
+      engagementPerView,
     },
     flags,
   };
