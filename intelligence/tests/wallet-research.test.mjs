@@ -626,6 +626,33 @@ test("cross-launch funding recognizes the same source and relay root with differ
 });
 
 
+test("cross-developer launch sampling caps each creator so one prolific creator cannot crowd out others",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const creatorA=key("I"),creatorB=key("J");
+    const mints=[key("K"),key("L"),key("M"),key("N"),key("O")];
+    const created=[start-300000,start-400000,start-500000,start-600000,start-700000];
+    const buyers=[key("P"),key("Q"),key("R"),key("S"),key("T")];
+    const insertToken=db.prepare("INSERT INTO dev_tokens VALUES(?,?,?)");
+    const insertTrade=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
+    for(let i=0;i<4;i++){
+      insertToken.run(mints[i],creatorA,created[i]);
+      insertTrade.run(mints[i],sig(String(i+3)),buyers[i],created[i]+15,"buy",10);
+    }
+    insertToken.run(mints[4],creatorB,created[4]);
+    insertTrade.run(mints[4],sig("8"),buyers[4],created[4]+15,"buy",10);
+
+    const r=readWalletEvidence(db,mint,options);
+    assert.equal(r.sources.crossDeveloperLaunchesQueryable,true);
+    assert.equal(r.sources.crossDeveloperLaunchesExamined,4);
+    assert.equal(r.sources.crossDeveloperLaunchesTruncated,false);
+    assert.equal(r.crossDeveloperFunding.otherDeveloperCount,2);
+    assert.equal(r.crossDeveloperFunding.launchesExamined,4);
+    assert.equal(r.crossDeveloperFunding.launchesFundingUnavailable,0);
+  }finally{db.close();}
+});
+
 test("cross-developer funding links distinct creators through a shared source without treating same-creator launches as cross-developer",()=>{
   const db=new Database(":memory:");
   try{
