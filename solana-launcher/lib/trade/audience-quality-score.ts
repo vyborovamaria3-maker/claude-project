@@ -206,6 +206,7 @@ export function computeAQS(
   const avgViews = mean(views);
   const medianViews = median(views);
   const avgLikes = mean(likes);
+  const avgLikesAllPosts = mean(recentPosts.map((post) => nonNegative(post.likes)));
   const avgRetweets = mean(retweets);
   const avgEngagement = mean(recentPosts.map((post) =>
     nonNegative(post.likes) + nonNegative(post.retweets) + nonNegative(post.replies) +
@@ -237,7 +238,7 @@ export function computeAQS(
   const s2 = computeS2(avgViews, followers, postCount);
   const s3 = computeS3(avgLikes, avgRetweets, avgViews, postCount);
   const s4 = computeS4(coefficientOfVariation, spikeRatio, postCount);
-  const s5 = computeS5(avgLikes, followers, postCount);
+  const s5 = computeS5(avgLikesAllPosts, followers, postCount);
 
   const aqs = clamp(
     0.15 * s1 +
