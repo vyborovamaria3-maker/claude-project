@@ -59,11 +59,16 @@ const verifiedActivity = `
     AND NOT EXISTS (SELECT 1 FROM chain_forensic_activities u WHERE u.wallet=a.wallet
       AND u.signature=a.signature AND u.kind='unpriced')`;
 
-function forensicTrades(db,mint,now) {
+function forensicTrades(db,mint,from,to) {
   return bounded(db.prepare(`SELECT a.signature,a.leg_index AS leg,a.wallet,a.kind AS side,
     a.block_time AS at,a.amount_tokens AS tokens,a.slot ${verifiedActivity}
-    WHERE a.mint=? AND a.kind IN ('buy','sell') AND a.block_time<=? LIMIT ?`),
-    REVISION,DECODER_VERSION,mint,now);
+    WHERE a.mint=? AND a.kind IN ('buy','sell') AND a.block_time BETWEEN ? AND ? LIMIT ?`),
+    REVISION,DECODER_VERSION,mint,from,to);
+}
+
+function readTradeWindow(db,read,forensicReady,mint,from,to) {
+  const rows=read?read(mint,from,to):[];
+  return rows.length || !forensicReady ? rows : forensicTrades(db,mint,from,to);
 }
 
 function transferSample(db,mint,cohort,enabled) {
@@ -117,7 +122,7 @@ function priorFundingSample(db,created,buyerRows,creator,enabled) {
 
 function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
   const dev = cohort.creator.address;
-  if (!read || !dev || cohort.creator.created===null || cohort.launchTimeConflict) return [];
+  if ((!read && !forensicReady) || !dev || cohort.creator.created===null || cohort.launchTimeConflict) return [];
   const rows = db.prepare(`SELECT d.mint,d.created_at AS created FROM dev_tokens d
     WHERE d.creator=? AND d.mint<>? AND d.created_at>0 AND d.created_at<?
       AND NOT EXISTS (SELECT 1 FROM dev_tokens t WHERE t.mint=d.mint AND t.creator<>d.creator)
@@ -134,7 +139,7 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
     const end=completeEarlyEnd;
     let early;
     try {
-      early = read(r.mint,r.created,end-1).filter(t=>validTrade(t,now));
+      early = readTradeWindow(db,read,forensicReady,r.mint,r.created,end-1).filter(t=>validTrade(t,now));
     } catch (error) {
       if (error.message!=="wallet_evidence_limit") throw error;
       // The prior launch is omitted entirely rather than letting a partial
@@ -165,7 +170,7 @@ function previousLaunches(db,tables,read,mint,cohort,now,forensicReady) {
       exit = "sparse";
       if (buyers.filter(wallet=>wallet!==dev).length>=patternPolicy.minimumSellers) {
         try {
-          const tail = read(r.mint,end,horizon-1).filter(t=>validTrade(t,now));
+          const tail = readTradeWindow(db,read,forensicReady,r.mint,end,horizon-1).filter(t=>validTrade(t,now));
           exit = early.length+tail.length>maxRows ? "over_limit" :
             historicalExit([...early,...tail],r.created,dev,walletPolicy.earlySeconds,walletPolicy.followSeconds);
         } catch (error) {
@@ -215,7 +220,7 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
   // years of unrelated turnover after the end of the follow-up window.
   const created = resolveCreator(claims,now).created;
   const cutoff = created === null ? now : Math.min(now,created+walletPolicy.followSeconds-1);
-  let trades = read ? read(mint,1,cutoff) : [];
+  let trades = readTradeWindow(db,read,forensicReady,mint,1,cutoff);
   let tradeSource = trades.length ? "token_trade_tables" : "none";
   if (!trades.length && forensicReady) {
     trades = forensicTrades(db,mint,cutoff);
@@ -223,7 +228,7 @@ export function readWalletEvidence(db,mint,{now=Math.floor(Date.now()/1000),limi
   }
   const cohort = collectCohort(claims,trades,now);
   const {links,current,available:transferEvidenceAvailable} = transferSample(db,mint,cohort,forensicReady);
-  const priorLaunchesQueryable=Boolean(read && cohort.creator.address &&
+  const priorLaunchesQueryable=Boolean((read || forensicReady) && cohort.creator.address &&
     cohort.creator.created!==null && !cohort.launchTimeConflict);
   const prior = previousLaunches(db,tables,read,mint,cohort,now,forensicReady);
   return {
