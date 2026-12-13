@@ -665,6 +665,16 @@ test("multi-hop funding finds four-edge time-ordered routes recurring across dis
     assert.ok(current);
     assert.deepEqual(current.wallets,[sender,buyer,other,currentBuyers[2],currentBuyers[3]]);
     assert.equal(current.edges.length,4);
+    assert.deepEqual(current.edges.map(e=>e.firstSignature),["A","B","C","D"].map(sig));
+    assert.equal(r.fundingGraph.threeHopPathCount,1);
+    const three=r.crossLaunchFunding.recurrentThreeHopRoots[0];
+    assert.equal(three.root,sender);
+    assert.equal(three.launchCount,2);
+    assert.equal(three.maxHopCount,3);
+    assert.equal(three.presentInCurrentLaunch,true);
+    assert.equal(three.recipientWalletCount,2);
+    assert.equal(r.fundingGraph.threeHopPathsTruncated,false);
+    assert.ok(walletHtml(r).includes("Повторяющиеся цепочки из трёх переводов"));
     assert.deepEqual(current.edges.map(edge=>edge.firstAt),[start+5,start+25,start+45,start+65]);
     assert.equal(current.sourceAt,start+5);
     assert.equal(current.lastAt,start+65);
@@ -748,4 +758,29 @@ test("recurrent wallet history keeps unavailable percentages null when no prior 
   assert.equal(r.repeatHistory.repeatBuyerCurrentBuySharePct,null);
   assert.equal(r.repeatHistory.multiLaunchBuyerCurrentBuySharePct,null);
   assert.deepEqual(r.repeatHistory.cohorts,[]);
+});
+
+test("three transfers are visible without a longer route and only post-buy relays count",()=>{
+  const db=new Database(":memory:");
+  try{
+    tables(db);rawTables(db);
+    const third=key("F");
+    const insert=db.prepare("INSERT INTO token_trades VALUES(?,?,?,?,?,?)");
+    insert.run(mint,sig("3"),other,start+40,"buy",10);
+    insert.run(mint,sig("4"),third,start+60,"buy",10);
+    const add=(from,to,c,delta)=>observe(db,to,transfer(from,to,c,start+delta));
+    add(sender,buyer,"A",5);
+    add(buyer,other,"B",15);
+    add(other,third,"C",45);
+    const read=()=>readWalletEvidence(db,mint,{...options,limit:1}).fundingGraph;
+    assert.equal(read().threeHopPathCount,0);
+    add(buyer,other,"D",25);
+    add(buyer,other,"E",29);
+    const g=read();
+    assert.equal(g.threeHopPathCount,1);
+    assert.equal(g.multiHopPathCount,0);
+    assert.deepEqual(g.threeHopPaths[0].edges.map(e=>e.firstSignature),["A","D","C"].map(sig));
+    assert.equal(g.threeHopPaths[0].edges[1].transferCount,2);
+    assert.ok(walletHtml(readWalletEvidence(db,mint,options)).includes(sig("D")));
+  } finally { db.close(); }
 });

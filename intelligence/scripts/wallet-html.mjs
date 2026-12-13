@@ -102,13 +102,14 @@ function fundingGraph(g) {
     <small>${fmt(e.transferCount)} переводов · ${fmt(e.observedSol)} SOL</small></summary>
     <div class="body">${id(e.from)}${id(e.to)}<small>Первый перевод · ${utc(e.firstAt)} · последний · ${utc(e.lastAt)}</small></div>
     </details>`).join("");
-  const multiHops=g.multiHopPaths.slice(0,100).map(p=>`<details><summary>${short(p.root)} → ${short(p.recipient)}
+  const pathsHtml=paths=>paths.slice(0,100).map(p=>`<details><summary>${short(p.root)} → ${short(p.recipient)}
     <small>${fmt(p.hopCount)} переводов · ${fmt(p.intermediateWalletCount)} промежуточных покупателей</small></summary>
     <div class="body"><p>${p.wallets.map(id).join(" → ")}</p>
     ${p.edges.map(e=>`<p>${id(e.from)} → ${id(e.to)}
       <small>Переводов · ${fmt(e.transferCount)} · наблюдаемый объём · ${fmt(e.observedSol)} SOL
-      · первое наблюдение · ${utc(e.firstAt)} · последнее · ${utc(e.lastAt)}</small></p>`).join("")}
+      · первое наблюдение · ${utc(e.firstAt)} · последнее · ${utc(e.lastAt)}</small></p><small>Первая подходящая транзакция</small>${id(e.firstSignature)}`).join("")}
     </div></details>`).join("");
+  const threeHops=pathsHtml(g.threeHopPaths),multiHops=pathsHtml(g.multiHopPaths);
   return `<h2>Граф переводов SOL</h2>
     <div class="grid">${metric("Переводов в выборке",fmt(g.observedInboundTransferCount))}
       ${metric("Внутренних переводов",fmt(g.internalTransferCount))}
@@ -118,7 +119,8 @@ function fundingGraph(g) {
       ${metric("Покрытие проекциями кошельков",pct(g.currentWalletProjectionPct))}
       ${metric("Двухадресных циклов",fmt(g.cycle2Count))}
       ${metric("Трёхадресных циклов",fmt(g.cycle3Count))}
-      ${metric("Многошаговых маршрутов",fmt(g.multiHopPathCount))}</div>
+      ${metric("Маршрутов из трёх переводов",fmt(g.threeHopPathCount))}
+      ${metric("Маршрутов из 4–6 переводов",fmt(g.multiHopPathCount))}</div>
     <small>${status} Отслеживается ${fmt(g.trackedBuyerCount)} из ${fmt(g.candidateBuyerCount)} покупателей.
     ${g.trackedWalletsTruncated?"Граф ограничен первыми 100 покупателями по объёму; часть связей не включена.":""}
     ${g.relayPathsTruncated?"Вывод двухшаговых маршрутов достиг лимита; список цепочек усечён.":""}
@@ -127,6 +129,8 @@ function fundingGraph(g) {
     Сумма по рёбрам не является трассировкой капитала.</small>
     ${cycles?'<h3>Найденные циклы</h3>'+cycles:""}
     ${edges?'<h3>Внутренние направленные связи</h3>'+edges:""}
+    ${threeHops?'<h3>Цепочки из трёх переводов</h3>'+threeHops:""}
+    ${g.threeHopPathsTruncated?"<small>Поиск трёхшаговых цепочек ограничен. Итог неполный.</small>":""}
     ${multiHops?'<h3>Многошаговые маршруты (4–6 переводов)</h3>'+multiHops:""}
     ${g.multiHopPathCount>g.multiHopPaths.length?"<small>Показаны первые "+fmt(g.multiHopPaths.length)+" маршрутов из "+fmt(g.multiHopPathCount)+".</small>":""}
     ${g.multiHopPathsTruncated?"<small>Поиск многошаговых маршрутов достиг лимита расширений или результатов; покрытие неполное.</small>":""}
@@ -164,14 +168,14 @@ function crossLaunchFunding(x) {
       ${l.examples.map(e=>`<p>${id(r.root)} → ${id(e.via)} → ${id(e.recipient)}
         <small>Первый входящий перевод · ${utc(e.sourceAt)} · перевод-посредник · ${utc(e.relayAt)}</small></p>`).join("")}</section>`).join("")}
     </div></details>`).join("");
-  const multiHops=x.recurrentMultiHopRoots.map(r=>`<details><summary>${short(r.root)} · ${fmt(r.launchCount)} запусков
+  const rootsHtml=roots=>roots.map(r=>`<details><summary>${short(r.root)} · ${fmt(r.launchCount)} запусков
     <small>Маршрутов · ${fmt(r.pathCount)} · максимум переводов · ${fmt(r.maxHopCount)}
     · промежуточных покупателей · ${fmt(r.intermediateWalletCount)}</small></summary>
     <div class="body"><small>Внешний источник</small>${id(r.root)}
     ${r.launches.map(l=>`<section><small>${l.current?"Текущий запуск":"Предыдущий запуск"} · ${utc(l.created)}</small>${id(l.mint)}
       <p>Маршрутов · ${fmt(l.pathCount)} · максимум переводов · ${fmt(l.maxHopCount)}</p>
       ${l.examples.map(e=>`<p>${e.wallets.map(id).join(" → ")}
-        <small>Переводов · ${fmt(e.hopCount)} · временной диапазон · ${utc(e.edges[0]?.firstAt)} — ${utc(e.edges[e.edges.length-1]?.lastAt)}</small></p>`).join("")}
+        <small>Переводов · ${fmt(e.hopCount)} · временной диапазон · ${utc(e.edges[0]?.firstAt)} — ${utc(e.edges[e.edges.length-1]?.lastAt)}</small></p><small>Первые подписи по шагам</small>${e.edges.map(edge=>id(edge.firstSignature)).join("")}`).join("")}
     </section>`).join("")}</div></details>`).join("");
   const creators=x.recurrentCreatorFunders.map(f=>`<details><summary>${short(f.sender)} · ${fmt(f.launchCount)} запусков
     <small>Наблюдаемые переводы создателю · ${fmt(f.observedSolAcrossLaunches)} SOL</small></summary>
@@ -183,6 +187,7 @@ function crossLaunchFunding(x) {
       ${metric("Покрытие проекциями кошельков",pct(x.walletProjectionCoveragePct))}
       ${metric("Повторных источников",fmt(x.recurrentFundingSourceCount))}
       ${metric("Повторных корней цепочек",fmt(x.recurrentRelayRootCount))}
+      ${metric("Повторных источников цепочек из трёх переводов",fmt(x.recurrentThreeHopRootCount))}
       ${metric("Повторных корней многошаговых маршрутов",fmt(x.recurrentMultiHopRootCount))}
       ${metric("Повторных источников финансирования создателя",fmt(x.recurrentCreatorFunderCount))}</div>
     <small>${status} Пригодная история переводов есть для ${fmt(x.launchesWithFundingEvidence)} запусков;
@@ -194,7 +199,8 @@ function crossLaunchFunding(x) {
     запусков с ограниченным поиском многошаговых маршрутов · ${fmt(x.multiHopPathsTruncatedLaunchCount)}.</small>
     ${funders?'<h3>Один источник — разные ранние покупатели</h3>'+funders:"<p>Повторные источники среди доступных выборок не выявлены.</p>"}
     ${relays?'<h3>Повторяющиеся цепочки из двух переводов</h3>'+relays:""}
-    ${multiHops?'<h3>Повторяющиеся многошаговые маршруты (4–6 переводов)</h3>'+multiHops:""}
+    ${x.recurrentThreeHopRoots.length?'<h3>Повторяющиеся цепочки из трёх переводов</h3>'+rootsHtml(x.recurrentThreeHopRoots):""}
+    ${x.recurrentMultiHopRoots.length?'<h3>Повторяющиеся многошаговые маршруты (4–6 переводов)</h3>'+rootsHtml(x.recurrentMultiHopRoots):""}
     ${creators?'<h3>Повторное финансирование создателя до запуска</h3>'+creators:""}
     <small>Повторение адреса-отправителя между запусками не доказывает общего владельца, координацию или манипуляцию.
     Наблюдаемые суммы переводов не означают трассировку тех же монет или капитала.
