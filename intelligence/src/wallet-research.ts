@@ -179,7 +179,8 @@ function launchFundingEvidence(
     return {sender:row.sender,senderRole:row.senderRole,recipientCount:recipients.length,
       transferCount:row.transferCount,observedSol:row.observedSol,recipientBuyTokens,
       recipientBuySharePct:trackedBuyTokens>0?100*recipientBuyTokens/trackedBuyTokens:null,
-      recipients:recipients.slice(0,limit).map(b=>b.wallet)};
+      recipients:recipients.slice(0,limit).map(b=>b.wallet),
+      recipientWallets:recipients.map(b=>b.wallet)};
   }).sort((a,b)=>b.recipientCount-a.recipientCount || b.observedSol-a.observedSol ||
     a.sender.localeCompare(b.sender));
   const creatorBySender=new Map<string,{sender:string;transferCount:number;observedSol:number;
@@ -228,7 +229,8 @@ function launchFundingEvidence(
     }
   }
   const relayPaths=[...relayMap.values()].sort((a,b)=>a.root.localeCompare(b.root) ||
-    a.via.localeCompare(b.via) || a.recipient.localeCompare(b.recipient)).slice(0,limit);
+    a.via.localeCompare(b.via) || a.recipient.localeCompare(b.recipient))
+    .slice(0,walletPolicy.fundingGraphWalletLimit*walletPolicy.fundingGraphWalletLimit);
   const external=funders.filter(f=>f.senderRole==="external");
   const currentWalletProjectionPct=trackedWalletCount>0
     ?100*currentWalletProjectionCount/trackedWalletCount:null;
@@ -253,7 +255,7 @@ function launchFundingEvidence(
 }
 
 function crossLaunchFunding(
-  mint:string,created:number|null,currentFunding:ReturnType<typeof launchFundingEvidence>,
+  mint:string,created:number|null,creator:string|null,now:number,currentFunding:ReturnType<typeof launchFundingEvidence>,
   prior:PriorLaunch[],priorLaunchesQueryable:boolean,limit:number,
 ){
   const priorEligible=prior.filter(p=>p.cohortAvailable!==false);
@@ -261,9 +263,9 @@ function crossLaunchFunding(
   const snapshots=[
     {mint,created,current:true,funding:currentFunding},
     ...priorWithEvidence.map(p=>{
-      const normalized=transferLinks(p.fundingTransfers??[],p.mint,Number.MAX_SAFE_INTEGER);
+      const normalized=transferLinks(p.fundingTransfers??[],p.mint,now);
       return {mint:p.mint,created:p.created??null,current:false,
-        funding:launchFundingEvidence(normalized.links,undefinedCreator(p),p.created??null,
+        funding:launchFundingEvidence(normalized.links,creator,p.created??null,
           p.fundingBuyers??[],true,p.fundingCandidateBuyerCount??p.buyers.length,
           p.fundingCurrentWalletCount??0,p.fundingTrackedWalletCount??0,
           p.fundingTruncated??false,limit)};
@@ -282,7 +284,7 @@ function crossLaunchFunding(
         senderRole:funder.senderRole,recipientCount:funder.recipientCount,observedSol:funder.observedSol,
         recipientBuyTokens:funder.recipientBuyTokens,recipientBuySharePct:funder.recipientBuySharePct,
         recipients:funder.recipients});
-      for(const wallet of funder.recipients)row.recipients.add(wallet);
+      for(const wallet of funder.recipientWallets??funder.recipients)row.recipients.add(wallet);
       row.roles.add(funder.senderRole);
       row.observedSol+=funder.observedSol;
       row.recipientLaunchPairs+=funder.recipientCount;
@@ -369,16 +371,12 @@ function crossLaunchFunding(
   };
 }
 
-// A creator can be null in an incomplete historical record; never infer one.
-function undefinedCreator(prior:PriorLaunch):string|null {
-  return null;
-}
-
 export function summarizeWallets(
   mint: string, now: number, cohort: ReturnType<typeof collectCohort>,
   transfers: Transfer[], currentWallets: string[], prior: PriorLaunch[], limit: number,
   launch: LaunchAnchor | null = null,
   transferEvidenceAvailable = true,
+  priorLaunchesQueryable = true,
 ) {
   const {creator,buyers,sellRows,start} = cohort;
   const {links,discarded,conflicts} = transferLinks(transfers,mint,now);
@@ -549,6 +547,13 @@ export function summarizeWallets(
   const graphCurrent=graphBuyers.filter(b=>current.has(b.wallet)).length+
     (graphCreatorIncluded && current.has(dev!)?1:0);
   const graphCoveragePct=graphNodes.size?100*graphCurrent/graphNodes.size:null;
+  const currentFunding=launchFundingEvidence(
+    links,graphCreatorIncluded?dev:null,graphCreatorIncluded?creator.created:null,
+    graphBuyers.map(b=>({wallet:b.wallet,first:b.first,firstSignature:b.firstSignature,tokens:b.tokens})),
+    transferEvidenceAvailable,candidates.length,graphCurrent,graphNodes.size,
+    graphCandidates.length>graphBuyers.length,limit);
+  const crossLaunchFundingReport=crossLaunchFunding(mint,creator.created,
+    graphCreatorIncluded?dev:null,now,currentFunding,prior,priorLaunchesQueryable,limit);
   const fundingGraph={
     policy:"observed-sol-transfer-graph-v1",
     available:transferEvidenceAvailable,
@@ -570,6 +575,10 @@ export function summarizeWallets(
     cycle2Count:cycles.filter(c=>c.length===2).length,
     cycle3Count:cycles.filter(c=>c.length===3).length,
     cycles:cycles.slice(0,limit),
+    externalFunders:currentFunding.funders.filter(f=>f.senderRole==="external").slice(0,limit),
+    creatorFunders:currentFunding.creatorFunders,
+    relayPathCount:currentFunding.relayPathCount,
+    relayPaths:currentFunding.relayPaths.slice(0,limit),
     edges:[...pairs.values()].sort((a,b)=>b.observedSol-a.observedSol ||
       b.transferCount-a.transferCount || a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
       .slice(0,limit),
@@ -642,6 +651,7 @@ export function summarizeWallets(
     concentration,
     repeatHistory,
     fundingGraph,
+    crossLaunchFunding:crossLaunchFundingReport,
     policy:walletPolicy, tokenId:"solana:"+mint, generatedAt:new Date(now*1000).toISOString(),
     creator:{...creator, priorLaunchesExamined:prior.length,
       earlyBuyTokens:devBuy?.tokens ?? null,
