@@ -34,6 +34,23 @@ function buyer(b) {
     </div></details>`;
 }
 
+function concentration(c) {
+  if (!c) return "";
+  return `<h2>Концентрация наблюдаемых покупок</h2>
+    <div class="grid">${metric("Доля крупнейшего адреса",pct(c.topOneBuySharePct))}
+      ${metric("Доля десяти крупнейших",pct(c.topTenBuySharePct))}
+      ${metric("Эффективное число адресов",fmt(c.effectiveBuyingAddresses))}
+      ${metric("Доля покупок создателя",pct(c.creatorBuySharePct))}
+      ${metric("Прямые получатели от создателя",pct(c.directCreatorRecipientBuySharePct))}
+      ${metric("Получатели от узких общих отправителей",pct(c.narrowSenderRecipientBuySharePct))}
+      ${metric("Объединённая доля без повторов",pct(c.linkedRecipientBuySharePct))}
+      ${metric("Адресов в объединении",fmt(c.linkedRecipientCount))}</div>
+    <small>HHI (0–1) · ${fmt(c.buyHhi)}. Пересечение двух категорий · ${fmt(c.directAndNarrowOverlap)}.
+    Получателей от отправителей с 5+ адресами в выборке · ${fmt(c.broadSenderRecipients)}.
+    Доли не измеряют балансы, эмиссию, вложенный капитал или общее владение.
+    Прочерк означает отсутствие расчёта, а не доказанное отсутствие связей.</small>`;
+}
+
 function patterns(p) {
   if (!p) return "";
   const {snipers:s,bundles:b,roundTrips:r,selling:x,history:h}=p;
@@ -108,6 +125,7 @@ ${w.followElapsed===false?"<em>24 часа с начала окна ещё не 
 ${c.status==="conflict"?"<em>Источники расходятся. Привязка отключена.</em>":id(c.address)}
 <p>Куплено за первые 5 минут · ${fmt(c.earlyBuyTokens)}<br>Прежних запусков в сравнении · ${fmt(c.priorLaunchesExamined)}</p>
 ${sale(c.observedSales)}</section>
+${concentration(r.concentration)}
 ${patterns(r.patterns)}
 <h2>Ранние покупатели</h2>
 <small>Актуальные данные по кошелькам · ${fmt(coverage.buyerProjectionsCurrent)} из ${fmt(o.buyerProfiles)}.
@@ -115,7 +133,7 @@ ${patterns(r.patterns)}
 ${r.buyers.map(buyer).join("")||"<p>Доступных профилей нет.</p>"}
 ${r.buyersTruncated?"<small>Показана часть списка. Итоги охватывают всю выборку.</small>":""}
 ${r.fundingGroups.length ? "<h2>Общие отправители SOL</h2>"+r.fundingGroups.map(g=>
-  `<details><summary>${short(g.sender)} · получателей ${fmt(g.recipientCount)}</summary>
+  `<details><summary>${short(g.sender)} · получателей ${fmt(g.recipientCount)}<small>Доля наблюдаемых покупок · ${pct(g.observedBuySharePct)}${g.broad?" · широкий охват":""}</small></summary>
     <div class="body"><small>Отправитель</small>${id(g.sender)}<small>Получатели в списке</small>${g.members.map(id).join("")}</div></details>`).join("") : ""}
 <footer>Срез · ${escape(r.generatedAt)}. Продажи учитываются в пределах первых 24 часов. В карточке показаны до пяти примеров каждого типа переводов. Совпадение отправителя или времени покупки не доказывает общее владение или инсайдерство.</footer>
 </main></body></html>`;
