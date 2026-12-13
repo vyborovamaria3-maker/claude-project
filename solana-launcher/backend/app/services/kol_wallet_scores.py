@@ -78,7 +78,9 @@ async def build_kol_wallet_scores(
     canonical_rows = canonical_kol_event_rows(eligible_rows)
 
     attribution_info: dict[int, dict[str, Any]] = {}
-    first_by_mint_wallet: dict[str, dict[int, datetime]] = defaultdict(dict)
+    # Key by on-chain wallet ID, not attribution row: one wallet can have
+    # multiple historical identity links and must never count as multiple peers.
+    first_by_mint_wallet: dict[str, dict[int, tuple[datetime, int]]] = defaultdict(dict)
     for event, wallet, attribution, profile in canonical_rows:
         attribution_id = int(attribution.id)
         occurred_at = _as_utc(event.occurred_at)
@@ -95,9 +97,13 @@ async def build_kol_wallet_scores(
         # Entry timing is based on first buys, not sells or arbitrary swap legs.
         if event.side != "buy":
             continue
-        existing = first_by_mint_wallet[event.mint_address].get(attribution_id)
-        if existing is None or occurred_at < existing:
-            first_by_mint_wallet[event.mint_address][attribution_id] = occurred_at
+        wallet_id = int(wallet.id)
+        existing = first_by_mint_wallet[event.mint_address].get(wallet_id)
+        if existing is None or occurred_at < existing[0]:
+            first_by_mint_wallet[event.mint_address][wallet_id] = (
+                occurred_at,
+                attribution_id,
+            )
 
     normalized_handle = handle.strip().lstrip("@").casefold() if handle else None
     selected_attribution_ids = {
@@ -148,19 +154,19 @@ async def build_kol_wallet_scores(
         if len(firsts) < 3:
             continue
         eligible_mints += 1
-        ordered = sorted(firsts.items(), key=lambda item: (item[1], item[0]))
-        cohort_times = [timestamp for _wallet_id, timestamp in ordered]
+        ordered = sorted(firsts.items(), key=lambda item: (item[1][0], item[0]))
+        cohort_times = [entry[0] for _wallet_id, entry in ordered]
         median_timestamp = _median_datetime(cohort_times)
         denominator = max(1, len(ordered) - 1)
         rank = 0
         while rank < len(ordered):
             end = rank + 1
-            while end < len(ordered) and ordered[end][1] == ordered[rank][1]:
+            while end < len(ordered) and ordered[end][1][0] == ordered[rank][1][0]:
                 end += 1
             average_rank = (rank + end - 1) / 2
-            timestamp = ordered[rank][1]
+            timestamp = ordered[rank][1][0]
             score = 100.0 * (1.0 - average_rank / denominator)
-            for attribution_id, _same_timestamp in ordered[rank:end]:
+            for _wallet_id, (_same_timestamp, attribution_id) in ordered[rank:end]:
                 entry_scores[attribution_id].append(score)
                 lead_minutes[attribution_id].append(
                     (median_timestamp - timestamp).total_seconds() / 60.0
