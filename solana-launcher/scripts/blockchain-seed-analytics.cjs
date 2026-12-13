@@ -209,11 +209,11 @@ function buildReport(db, input = {}) {
       categoryCoverage: Object.entries(SOURCE_BITS).map(([category, bit]) => ({ category,
         ...db.prepare("SELECT COUNT(*) AS targets, COALESCE(SUM(CASE WHEN last_success_at IS NULL THEN 1 ELSE 0 END),0) AS neverCollected, COALESCE(SUM(CASE WHEN backfill_complete=0 THEN 1 ELSE 0 END),0) AS backfillPending, COALESCE(SUM(CASE WHEN possible_gap<>0 OR forward_cursor IS NOT NULL THEN 1 ELSE 0 END),0) AS catchupGaps, COALESCE(SUM(CASE WHEN last_error IS NOT NULL THEN 1 ELSE 0 END),0) AS collectorErrors FROM chain_seed_targets " + where + " AND (source_mask & ?)<>0").get(...params, bit) })),
       targets: targets.map(target => aggregateTarget(db, target, options)),
-      walletFlowGraph: options.includeWalletGraph ? buildWalletFlowGraph(db, {
+      ...(options.includeWalletGraph ? { walletFlowGraph: buildWalletFlowGraph(db, {
         since: options.since, until: options.until, maxWallets: options.graphWalletLimit,
         maxEventsPerWallet: options.graphMaxEvents, maxBytes: options.graphMaxBytes,
         now: options.now, staleMs: options.staleMs,
-      }) : null };
+      }) } : {}) };
     report.payloadBudget = { maxBytes: options.maxBytes, consumedBytes: options.maxBytes - options.remainingBytes };
     return JSON.parse(JSON.stringify(report, (_, value) => typeof value === "bigint" ? value.toString() : value));
   })();
