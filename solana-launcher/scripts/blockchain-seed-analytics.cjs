@@ -196,7 +196,7 @@ function buildReport(db, input = {}) {
     const params = [options.includeInactive ? 1 : 0, options.kind, options.kind, options.address, options.address];
     const totalTargets = db.prepare("SELECT COUNT(*) AS n FROM chain_seed_targets " + where).get(...params).n;
     const targets = db.prepare("SELECT * FROM chain_seed_targets " + where + " ORDER BY kind,address LIMIT ? OFFSET ?").all(...params, options.limit, options.offset);
-    const report = { version: 1, generatedAtMs: options.now, evidence: "Helius parsed provider data; not independent RPC reconciliation",
+    const report = { version: 1, generatedAtMs: options.now, evidence: "Stored parsed provider observations; not independent RPC reconciliation",
       window: { sinceInclusiveSeconds: options.since, untilExclusiveSeconds: options.until },
       pagination: { totalTargets, offset: options.offset, returned: targets.length,
         nextOffset: options.offset + targets.length < totalTargets ? options.offset + targets.length : null },
