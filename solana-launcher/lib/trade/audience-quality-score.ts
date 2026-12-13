@@ -214,7 +214,7 @@ export function computeAQS(input: ProfileInput, nowMs: number = Date.now()): AQS
   // evidence gates pass. It is a scenario estimate, never a measured count.
   const pointEstimate = aqs == null ? null : followers * (aqs / 100);
   const sampleFactor = aqs == null ? 0 : clamp(knownViewsPosts / 20, 0, 1) * viewCoverage;
-  const spread = pointEstimate == null
+  const spread = aqs == null || pointEstimate == null
     ? null
     : followers * (1 - sampleFactor) * 0.25 + followers * (1 - aqs / 100) * 0.15;
   const organicFollowersEstimate = pointEstimate == null ? null : Math.round(pointEstimate);
