@@ -58,6 +58,7 @@ async def build_kol_wallet_scores(
                 .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
                 .where(
                     KOLWalletAttribution.chain == "solana",
+                    KOLTradeEvent.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
                     KOLTradeEvent.occurred_at >= cutoff,
                 )
@@ -128,7 +129,10 @@ async def build_kol_wallet_scores(
             (
                 await session.execute(
                     select(KOLTradeEvent)
-                    .where(KOLTradeEvent.analytics_wallet_id.in_(complete_wallet_ids))
+                    .where(
+                        KOLTradeEvent.analytics_wallet_id.in_(complete_wallet_ids),
+                        KOLTradeEvent.chain == "solana",
+                    )
                     .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
                 )
             ).scalars().all()
