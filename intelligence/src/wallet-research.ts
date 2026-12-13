@@ -53,8 +53,17 @@ const positive = (n: number) => Number.isFinite(n) && n > 0;
 const byTime = (a: Trade, b: Trade) => a.at - b.at || a.signature.localeCompare(b.signature) || a.leg - b.leg;
 const wsol = "So11111111111111111111111111111111111111112";
 
+// Known Solana programs may appear in the creator column of external feeds.
+export function isWalletCreator(address:string):boolean {
+  return isSolanaPublicKey(address) && ![
+    "11111111111111111111111111111111",
+    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+  ].includes(address);
+}
+
 export function resolveCreator(rows: Claim[], now: number) {
-  const claims = rows.filter(row => isSolanaPublicKey(row.creator));
+  const claims = rows.filter(row => isWalletCreator(row.creator));
   const addresses = new Set(claims.map(c => c.creator));
   const address = addresses.size === 1 ? claims[0]!.creator : null;
   const times = new Set(claims.flatMap(c => c.created !== null && validTime(c.created,now) ? [c.created] : []));

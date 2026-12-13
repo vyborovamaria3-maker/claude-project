@@ -1,5 +1,5 @@
 import { isSolanaPublicKey } from "@claude-project/contracts";
-import { collectCohort, resolveCreator, summarizeWallets, validTrade, walletPolicy } from "../dist/wallet-research.js";
+import { isWalletCreator, collectCohort, resolveCreator, summarizeWallets, validTrade, walletPolicy } from "../dist/wallet-research.js";
 import { historicalExit,patternPolicy } from "../dist/launch-patterns.js";
 import forensic from "../../solana-launcher/scripts/blockchain-forensics.cjs";
 
@@ -253,7 +253,7 @@ function crossDeveloperLaunches(db,tables,read,mint,cohort,now,forensicReady) {
   const truncated=rows.length>walletPolicy.crossDeveloperLaunchLimit;
   let invalidCount=0;
   const launches=rows.slice(0,walletPolicy.crossDeveloperLaunchLimit).flatMap(row=>{
-    if(!isSolanaPublicKey(row.mint) || !isSolanaPublicKey(row.creator) ||
+    if(!isSolanaPublicKey(row.mint) || !isWalletCreator(row.creator) ||
         !Number.isSafeInteger(row.created)){invalidCount++;return [];}
     const completeEarlyEnd=row.created+walletPolicy.earlySeconds;
     if(completeEarlyEnd>created)return [];

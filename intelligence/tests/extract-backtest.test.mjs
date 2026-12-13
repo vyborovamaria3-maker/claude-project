@@ -1,0 +1,64 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {evaluate,fetchSample} from "../scripts/extract-backtest.mjs";
+import {resolveCreator} from "../dist/wallet-research.js";
+
+const mint="1".repeat(31)+"A", creator="1".repeat(31)+"B", created=1700000000;
+const launch={mint,creator,created};
+const trade=(delta,c,lamports=10)=>({mint,at:created+delta,signature:"1".repeat(63)+c,tokens:10,lamports});
+const data={launches:[launch],trades:[trade(360,"2"),trade(419,"3",30),trade(3600,"4",40)]};
+const report=(age,score)=>({
+  tokenId:"solana:"+mint,creator:{address:creator},generatedAt:new Date((created+age)*1000).toISOString(),
+  window:{start:created,anchor:"stored_creation",launchTimeConflict:false,earlyElapsed:true},
+  smartMoney:{policy:"same-creator-closed-sample-v1",status:"observed",score}
+});
+
+test("earliest frozen snapshot, volume weighted outcomes and exclusive windows",()=>{
+  const r=evaluate({...data,trades:[...data.trades,trade(420,"5"),trade(3660,"6")]},
+    [report(350,90),report(300,10),report(299,20)]);
+  assert.equal(r.stats.matched,1);
+  assert.equal(r.bands[1].meanChangePct,100);
+  assert.equal(r.bands[3].positiveRate,null);
+  assert.equal(evaluate(data,[report(300,0)]).bands[0].n,1);
+  assert.equal(evaluate(data,[report(360,20),report(300,null)]).stats.matched,0);
+  assert.equal(evaluate(data,[report(300,10),report(300,20)]).stats.matched,0);
+});
+
+test("program identities cannot join creator cohorts or score a launch",()=>{
+  const program="TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+  const l={...launch,creator:program};
+  assert.equal(resolveCreator([l],created+1).address,null);
+  const r=evaluate({...data,launches:[l]},[{...report(300,50),creator:{address:program}}]);
+  assert.equal(r.stats.invalidCreators,1);
+  assert.equal(r.stats.withSignal,0);
+  assert.equal(r.stats.paired,1);
+});
+
+test("no synthetic losses on missing exits or ambiguous signatures",()=>{
+  const r=evaluate({...data,trades:[...data.trades,data.trades[2]]},[report(310,10)]);
+  assert.equal(r.stats.rejectedTrades,2);
+  assert.equal(r.stats.withSignal,1);
+  assert.equal(r.stats.paired,0);
+  assert.equal(r.pairedBaseline.positiveRate,null);
+  assert.throws(()=>evaluate({...data,launches:[launch,launch]}),/ambiguous_launch/);
+});
+
+test("bounded Extract queries use header authentication and reject raw error bodies",async()=>{
+  const key="exr_"+"a".repeat(32);
+  const calls=[];
+  const sample=await fetchSample(created,key,async(url,opts)=>{
+    assert.equal(url,"https://extract.cash/market-sql");
+    assert.equal(opts.redirect,"error");
+    assert.equal(opts.headers["X-API-Key"],key);
+    assert.ok(!opts.body.includes(key));
+    calls.push(opts.body);
+    return new Response(calls.length===1?JSON.stringify(launch):"");
+  });
+  assert.equal(sample.trades.length,0);
+  assert.match(calls[1],/failed=0/);
+  assert.match(calls[2],/base_token_amount/);
+  await assert.rejects(fetchSample(created,key,async()=>new Response("private",{status:403})),
+    {message:"extract_http_403"});
+  await assert.rejects(fetchSample(created,key,async()=>new Response(JSON.stringify({...launch,mint:"'"}))),
+    /invalid_launch_sample/);
+});
