@@ -130,7 +130,18 @@ export function summarizeReactions(
   const avgReplies = mean(replies);
   const avgQuotes = mean(quotes);
   const avgBookmarks = mean(bookmarks);
-
+  // Per-view engagement must use the same posts as the view denominator.
+  const knownLikes = known.map((post) => finiteNonNegative(post.likes));
+  const knownRetweets = known.map((post) => finiteNonNegative(post.retweets));
+  const knownReplies = known.map((post) => finiteNonNegative(post.replies));
+  const knownQuotes = known.map((post) => finiteNonNegative(post.quotes));
+  const knownBookmarks = known.map((post) => finiteNonNegative(post.bookmarks));
+  const avgKnownEngagement =
+    mean(knownLikes) +
+    mean(knownRetweets) +
+    mean(knownReplies) +
+    mean(knownQuotes) +
+    mean(knownBookmarks);
   const avgEngagement =
     avgLikes + avgRetweets + avgReplies + avgQuotes + avgBookmarks;
 
@@ -160,7 +171,9 @@ export function summarizeReactions(
     avgQuotes,
     avgBookmarks,
     engagementPerView:
-      avgViews > 0 ? avgEngagement / avgViews : 0,
+      known.length > 0 && avgViews > 0
+        ? avgKnownEngagement / avgViews
+        : 0,
     viewsPerFollower:
       safeFollowers > 0 ? avgViews / safeFollowers : 0,
     engagementPerFollower:
