@@ -74,10 +74,14 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const createdAt =
+    const createdDate =
       profilePost.authorCreatedAt != null &&
       Number.isFinite(profilePost.authorCreatedAt)
-        ? new Date(profilePost.authorCreatedAt).toISOString()
+        ? new Date(profilePost.authorCreatedAt)
+        : null;
+    const createdAt =
+      createdDate && Number.isFinite(createdDate.getTime())
+        ? createdDate.toISOString()
         : null;
 
     const audience = computeAQS({
