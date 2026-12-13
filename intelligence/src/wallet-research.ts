@@ -724,6 +724,10 @@ export function summarizeWallets(
     relayPathCount:currentFunding.relayPathCount,relayPathsTruncated:currentFunding.relayPathsTruncated,
     creatorFundersTruncated:currentFunding.creatorFundersTruncated,
     relayPaths:currentFunding.relayPaths.slice(0,limit),
+    multiHopPathCount:currentFunding.multiHopPathCount,
+    multiHopPathsTruncated:currentFunding.multiHopPathsTruncated,
+    multiHopPaths:currentFunding.multiHopPaths.slice(0,limit),
+    multiHopExpansions:currentFunding.multiHopExpansions,
     edges:[...pairs.values()].sort((a,b)=>b.observedSol-a.observedSol ||
       b.transferCount-a.transferCount || a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
       .slice(0,limit),
