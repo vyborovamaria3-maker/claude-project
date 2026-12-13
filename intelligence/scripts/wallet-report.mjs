@@ -74,7 +74,8 @@ function printReport(r) {
     percent(rh.repeatBuyerCurrentBuySharePct),"· на 2+ прошлых запусках —",rh.multiLaunchBuyerCount,
     "· их доля —",percent(rh.multiLaunchBuyerCurrentBuySharePct));
   console.log("Исторические когорты —",r.sources.priorLaunchesQueryable?"сравнимы по доступной локальной базе":"сравнение недоступно",
-    "· запусков проверено —",rh.priorLaunchesExamined,"· с превышением лимита —",rh.priorLaunchesOverLimit);
+    "· запусков проверено —",rh.priorLaunchesExamined,"· превышен лимит —",rh.priorLaunchesOverLimit,
+    "· неполных ранних окон —",rh.priorLaunchesIncompleteEarlyWindow);
   if (rh.cohorts.length) console.table(rh.cohorts.map(g=>({
     "Прошлый mint":g.mint,"Дата":g.created===null?"—":new Date(g.created*1000).toISOString(),
     "Повторных адресов":g.repeatBuyerCount,"Покупок сейчас":g.currentBuyTokens,
