@@ -224,10 +224,11 @@ async def build_kol_token_intelligence(
         "signal": signal,
         "ownership_claim": False,
         "attribution_note": (
-            "Each on-chain KOLTradeEvent is counted once using the strongest eligible "
-            "point-in-time identity attribution. Events before first_seen_at are excluded. "
-            "Handles are deduplicated case-insensitively. Behavioral or related-wallet "
-            "links are not treated as proof of ownership."
+            "Each on-chain KOLTradeEvent is counted once using an eligible identity "
+            "attribution; events before first_seen_at are excluded and handles are "
+            "deduplicated case-insensitively. Confidence and verification use the latest "
+            "stored attribution snapshot, so historical confidence look-ahead remains. "
+            "Behavioral or related-wallet links are not treated as proof of ownership."
         ),
         "event_source": "kol_trade_events",
         "windows": windows,
