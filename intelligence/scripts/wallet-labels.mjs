@@ -227,6 +227,20 @@ export async function attachWalletLabels(report, {
   const providerMissing=addresses.filter(row=>row.status==="not_returned");
   const notQueried=addresses.filter(row=>row.status==="not_queried");
   const providerRequested=selectedDynamic.length;
+  const addressByAddress=new Map(addresses.map(row=>[row.address,row]));
+  const crossDeveloperRoots=[...new Set((report?.crossDeveloperFunding?.sharedSources??[])
+    .map(row=>row.root).filter(isSolanaPublicKey))];
+  const crossDeveloperRows=crossDeveloperRoots.map(address=>addressByAddress.get(address)??null);
+  const crossDeveloperAssessment={
+    sharedRootCount:crossDeveloperRoots.length,
+    serviceOrInfrastructureLabelCount:crossDeveloperRows.filter(row=>row?.infrastructureLike).length,
+    centralizedExchangeLabelCount:crossDeveloperRows.filter(row=>row?.classification==="centralized_exchange").length,
+    protocolInfrastructureLabelCount:crossDeveloperRows.filter(row=>row?.classification==="protocol_infrastructure").length,
+    riskTaggedLabelCount:crossDeveloperRows.filter(row=>row?.riskTagged).length,
+    otherNamedEntityLabelCount:crossDeveloperRows.filter(row=>row?.classification==="named_entity").length,
+    unclassifiedRootCount:crossDeveloperRows.filter(row=>!row || row.status!=="labeled").length,
+    notQueriedRootCount:crossDeveloperRows.filter(row=>!row || row.status==="not_queried").length,
+  };
   const summary={
     policy:"wallet-label-provenance-v1",
     status:providerStatus,
@@ -255,6 +269,7 @@ export async function attachWalletLabels(report, {
     estimatedCredits:requestsMade*HELIUS_CREDITS_PER_REQUEST,
     retrievedAt,
     providerErrorCode,
+    crossDeveloperAssessment,
     addresses,
   };
   return {...report,walletLabels:summary};
