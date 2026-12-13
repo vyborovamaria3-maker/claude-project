@@ -51,9 +51,9 @@ function concentration(c) {
     Прочерк означает отсутствие расчёта, а не доказанное отсутствие связей.</small>`;
 }
 
-function repeatHistory(h,sources) {
+function repeatHistory(h,sources={}) {
   if (!h) return "";
-  const status=!sources.priorLaunchesQueryable
+  const status=sources?.priorLaunchesQueryable!==true
     ? "Сравнение недоступно: нет однозначного создателя, времени запуска или таблицы сделок."
     : h.priorLaunchesExamined===0
       ? "В доступной базе не найдено подходящих предыдущих запусков."
