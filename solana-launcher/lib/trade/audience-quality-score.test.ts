@@ -95,8 +95,9 @@ describe("computeAQS", () => {
 
     const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
 
-    expect(result.aqs).toBe(0);
-    expect(result.organicRange).toEqual({ low: 0, high: 0 });
+    expect(result.aqs).toBeNull();
+    expect(result.organicFollowersEstimate).toBeNull();
+    expect(result.organicRange).toBeNull();
     expect(result.confidence).toBe("Low");
     expect(Number.isFinite(result.metrics.viewsPerFollower)).toBe(true);
     expect(result.flags).not.toContain("very young account");
@@ -178,8 +179,9 @@ describe("computeAQS", () => {
     expect(result.metrics.engagementPerFollower).toBeGreaterThan(0);
     expect(result.signals.s5).toBeGreaterThan(0);
     expect(result.flags).toContain("insufficient view-count coverage");
-    expect(Number.isFinite(result.organicRange.low)).toBe(true);
-    expect(Number.isFinite(result.organicRange.high)).toBe(true);
+    expect(result.aqs).toBeNull();
+    expect(result.organicFollowersEstimate).toBeNull();
+    expect(result.organicRange).toBeNull();
   });
 
   it("keeps an observed zero view count as valid evidence", () => {
@@ -207,4 +209,86 @@ describe("computeAQS", () => {
     expect(result.flags).not.toContain("insufficient view-count coverage");
   });
 
+});
+
+
+describe("AQS evidence-gated organic estimate", () => {
+  const profile: ProfileInput = {
+    followers: 12_000,
+    following: 600,
+    postsCount: 3_000,
+    createdAt: "2019-04-12",
+    verified: false,
+    blueVerified: false,
+    listedCount: 80,
+    favouritesCount: 4_000,
+    mediaCount: 250,
+    recentPosts: Array.from({ length: 20 }, (_, i) => post(8_000 + i * 100, 320 + i * 5, 24 + i)),
+  };
+
+  it("retains the organic follower scenario estimate when evidence is sufficient", () => {
+    const result = computeAQS(profile, Date.parse("2026-12-13T12:00:00Z"));
+    expect(result.aqs).not.toBeNull();
+    expect(result.organicFollowersEstimate).toBe(Math.round(profile.followers * result.aqs! / 100));
+    expect(result.organicRange).not.toBeNull();
+    expect(result.organicRange!.low).toBeLessThanOrEqual(result.organicFollowersEstimate!);
+    expect(result.organicRange!.high).toBeGreaterThanOrEqual(result.organicFollowersEstimate!);
+    expect(result.organicRange!.high).toBeLessThanOrEqual(profile.followers);
+    expect(result.organicEstimateInterpretation).toBe("scenario_not_measured_real_followers_or_confidence_interval");
+  });
+
+  it("does not publish an organic estimate when every post has unknown views", () => {
+    const result = computeAQS({
+      ...profile,
+      recentPosts: profile.recentPosts.map((item) => ({ ...item, viewsKnown: false })),
+    });
+    expect(result.aqs).toBeNull();
+    expect(result.organicFollowersEstimate).toBeNull();
+    expect(result.organicRange).toBeNull();
+    expect(result.blockers).toContain("too_few_viewed_posts");
+    expect(result.blockers).toContain("low_view_coverage");
+    expect(result.metrics.engagementPerFollower).toBeGreaterThan(0);
+  });
+
+  it("keeps observed zero views distinct from missing views", () => {
+    const observedZero = computeAQS({
+      ...profile,
+      recentPosts: profile.recentPosts.slice(0, 8).map((item) => ({ ...item, views: 0, likes: 0, retweets: 0, viewsKnown: true })),
+    });
+    const missing = computeAQS({
+      ...profile,
+      recentPosts: profile.recentPosts.slice(0, 8).map((item) => ({ ...item, views: 0, viewsKnown: false })),
+    });
+    expect(observedZero.metrics.knownViewsPosts).toBe(8);
+    expect(observedZero.metrics.viewCoverage).toBe(1);
+    expect(observedZero.aqs).not.toBeNull();
+    expect(missing.metrics.knownViewsPosts).toBe(0);
+    expect(missing.metrics.viewCoverage).toBe(0);
+    expect(missing.aqs).toBeNull();
+  });
+
+  it("requires both enough observed posts and adequate coverage", () => {
+    const lowCount = computeAQS({ ...profile, recentPosts: profile.recentPosts.slice(0, 7) });
+    const lowCoverage = computeAQS({
+      ...profile,
+      recentPosts: profile.recentPosts.map((item, index) => ({ ...item, viewsKnown: index < 7 })),
+    });
+    expect(lowCount.blockers).toContain("too_few_viewed_posts");
+    expect(lowCoverage.blockers).toContain("low_view_coverage");
+    expect(lowCount.organicFollowersEstimate).toBeNull();
+    expect(lowCoverage.organicFollowersEstimate).toBeNull();
+  });
+
+  it("does not use verification status as an authenticity bonus", () => {
+    const unverified = computeAQS(profile);
+    const verified = computeAQS({ ...profile, verified: true, blueVerified: true });
+    expect(verified.aqs).toBe(unverified.aqs);
+  });
+
+  it("does not use follower count to inflate sample confidence", () => {
+    const smallAccount = computeAQS({ ...profile, followers: 1_000 });
+    const largeAccount = computeAQS({ ...profile, followers: 1_000_000 });
+    expect(smallAccount.confidence).toBe("High");
+    expect(largeAccount.confidence).toBe("High");
+  });
 });
