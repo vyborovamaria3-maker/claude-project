@@ -56,7 +56,10 @@ test("official Solana program IDs are labeled offline without making provider ca
 
 test("Helius batch identity enriches exchange and unknown rows with provenance and bounded credit metadata",async()=>{
   const a=key("N"),b=key("P");
-  const report={fundingGraph:{externalFunders:[{sender:a},{sender:b}]}};
+  const report={
+    fundingGraph:{externalFunders:[{sender:a},{sender:b}]},
+    crossDeveloperFunding:{sharedSources:[{root:a},{root:b}]},
+  };
   let request;
   const result=await attachWalletLabels(report,{
     resolve:true,apiKey:"test-secret",now,
@@ -80,6 +83,10 @@ test("Helius batch identity enriches exchange and unknown rows with provenance a
   assert.equal(result.walletLabels.providerAddressesUnlabeled,1);
   assert.equal(result.walletLabels.estimatedCredits,100);
   assert.equal(result.walletLabels.requestsMade,1);
+  assert.equal(result.walletLabels.crossDeveloperAssessment.sharedRootCount,2);
+  assert.equal(result.walletLabels.crossDeveloperAssessment.serviceOrInfrastructureLabelCount,1);
+  assert.equal(result.walletLabels.crossDeveloperAssessment.centralizedExchangeLabelCount,1);
+  assert.equal(result.walletLabels.crossDeveloperAssessment.unclassifiedRootCount,1);
   const exchange=walletLabelFor(result,a);
   assert.equal(exchange.classification,"centralized_exchange");
   assert.equal(exchange.infrastructureLike,true);
