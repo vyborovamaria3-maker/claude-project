@@ -113,7 +113,8 @@ function normalizeProviderRows(rows, requested, retrievedAt) {
     const name = cleanText(row.name);
     const category = cleanText(row.category, 100);
     const tags = cleanTags(row.tags);
-    const hasLabel = Boolean(name || category || tags.length || type !== "unknown");
+    const hasLabel = Boolean(name || category || tags.length ||
+      (type !== "unknown" && type !== "wallet" && type !== "address"));
     const classification = classifyIdentity(type,category,tags,hasLabel);
     byAddress.set(address,{
       address,
