@@ -107,6 +107,31 @@ describe("computeAQS", () => {
     expect(result.flags).not.toContain("very young account");
   });
 
+  it("does not treat unavailable view counts as zero-view posts", () => {
+    const input: ProfileInput = {
+      followers: 10_000,
+      following: 500,
+      postsCount: 2_000,
+      createdAt: "2018-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 20,
+      favouritesCount: 2_000,
+      mediaCount: 100,
+      recentPosts: [
+        post(5_000, 250, 20),
+        { ...post(0, 250, 20), views: null },
+        { ...post(0, 250, 20), views: null },
+      ],
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+    expect(result.metrics.avgViews).toBe(5_000);
+    expect(result.metrics.viewsSampleCount).toBe(1);
+    expect(result.metrics.likeRate).toBe(0.05);
+    expect(result.confidence).toBe("Low");
+  });
+
   it("does not treat unknown createdAt as a young account", () => {
     const input: ProfileInput = {
       followers: 10_000,
