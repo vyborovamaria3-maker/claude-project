@@ -286,7 +286,8 @@ async def build_kol_wallet_scores(
                 "available only after provider backfill_complete; FIFO cost basis uses full "
                 "wallet event history while only post-attribution sells are scored, then "
                 "60% fully matched sell win rate plus 40% "
-                "profitable-day rate, multiplied by min(closed sell events / 10, 1); trailing 30 days"
+                "profitable-day rate, multiplied by min(closed sell events / 10, 1); "
+                "trailing 30 days"
             ),
             "lookaheadGuard": (
                 "events before first_seen_at are excluded; cohort coverage and current "
