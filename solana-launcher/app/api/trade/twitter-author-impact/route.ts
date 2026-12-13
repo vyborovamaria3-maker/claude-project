@@ -306,10 +306,13 @@ export async function GET(request: NextRequest) {
 
   const reactions = summarizeReactions(reactionInput, followers);
 
-  const createdAt =
+  const parsedCreatedAt =
     profilePost.authorCreatedAt != null
-      ? new Date(profilePost.authorCreatedAt).toISOString()
-      : null;
+      ? Date.parse(String(profilePost.authorCreatedAt))
+      : Number.NaN;
+  const createdAt = Number.isFinite(parsedCreatedAt)
+    ? new Date(parsedCreatedAt).toISOString()
+    : null;
 
   const aqs = computeAQS({
     followers,
