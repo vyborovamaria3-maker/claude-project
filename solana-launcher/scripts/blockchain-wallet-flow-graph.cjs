@@ -66,8 +66,8 @@ function buildWalletFlowGraph(db, input = {}) {
     cycleWindowSec: 86400, ...input,
   };
   for (const [key, min, max] of [
-    ["maxWallets", 1, 500], ["maxEventsPerWallet", 1, 5000],
-    ["maxBytes", 1, 32 * 1024 * 1024], ["now", 0, Number.MAX_SAFE_INTEGER],
+    ["maxWallets", 1, 100], ["maxEventsPerWallet", 1, 1000],
+    ["maxBytes", 1, 16 * 1024 * 1024], ["now", 0, Number.MAX_SAFE_INTEGER],
     ["staleMs", 1, 30 * 86400000], ["cycleWindowSec", 60, 7 * 86400],
   ]) {
     if (!Number.isSafeInteger(options[key]) || options[key] < min || options[key] > max) {
@@ -127,7 +127,7 @@ function buildWalletFlowGraph(db, input = {}) {
   const rowsByWallet = db.prepare(
     "SELECT signature,block_time,slot,payload_gzip,payload_bytes,payload_hash FROM chain_seed_events " +
     "WHERE kind='wallet' AND address=? AND (? IS NULL OR block_time>=?) AND (? IS NULL OR block_time<?) " +
-    "ORDER BY block_time ASC,signature LIMIT ?"
+    "ORDER BY block_time DESC,signature LIMIT ?"
   );
   const countsByWallet = db.prepare(
     "SELECT COUNT(*) AS n FROM chain_seed_events WHERE kind='wallet' AND address=? " +
@@ -151,8 +151,13 @@ function buildWalletFlowGraph(db, input = {}) {
     for (const row of rowsByWallet.iterate(
       target.address, options.since, options.since, options.until, options.until, options.maxEventsPerWallet
     )) {
-      if (!Number.isSafeInteger(row.payload_bytes) || row.payload_bytes < 1 || row.payload_bytes > MAX_PAYLOAD
-          || row.payload_bytes > remainingBytes) {
+      if (!Number.isSafeInteger(row.payload_bytes) || row.payload_bytes < 1 || row.payload_bytes > MAX_PAYLOAD) {
+        coverage.scannedEventRows++;
+        scannedForWallet++;
+        coverage.corruptEvents++;
+        continue;
+      }
+      if (row.payload_bytes > remainingBytes) {
         coverage.payloadBudgetReached = true;
         coverageReasons.add("graph_payload_budget");
         break;
@@ -171,7 +176,7 @@ function buildWalletFlowGraph(db, input = {}) {
       if (conflictingSignatures.has(row.signature)) continue;
       const existing = events.get(row.signature);
       if (existing) {
-        if (existing.hash !== decoded.hash) {
+        if (existing.hash !== decoded.hash || existing.blockTime !== row.block_time || existing.slot !== row.slot) {
           events.delete(row.signature);
           conflictingSignatures.add(row.signature);
           coverage.conflictingSignatures++;
@@ -205,6 +210,7 @@ function buildWalletFlowGraph(db, input = {}) {
     for (let legIndex = 0; legIndex < (tx.nativeTransfers || []).length; legIndex++) {
       const leg = tx.nativeTransfers[legIndex];
       const from = leg.fromUserAccount, to = leg.toUserAccount, amount = integer(leg.amount);
+      if (!event.observedWallets.has(from) && !event.observedWallets.has(to)) continue;
       if (!isSolanaAddress(from) || !isSolanaAddress(to) || amount === null || amount <= 0n) {
         coverage.invalidTransferLegs++;
         continue;
