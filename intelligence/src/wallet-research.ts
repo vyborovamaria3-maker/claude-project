@@ -378,10 +378,10 @@ function crossLaunchFunding(
   let status:string;
   if(!priorLaunchesQueryable)status="history_unavailable";
   else if(prior.length===0)status="no_prior_launches";
-  else if(!currentFunding.available)status="current_funding_unavailable";
-  else if(priorWithEvidence.length===0)status="prior_funding_unavailable";
   else if(recurrence && incompleteCoverage)status="partial_recurrence_observed";
   else if(recurrence)status="recurrence_observed";
+  else if(!currentFunding.available)status="current_funding_unavailable";
+  else if(priorWithEvidence.length===0)status="prior_funding_unavailable";
   else if(incompleteCoverage)status="partial_coverage";
   else status="no_recurring_funding_sources";
   return {
