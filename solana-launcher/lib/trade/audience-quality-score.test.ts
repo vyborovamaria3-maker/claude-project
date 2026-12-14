@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeAQS, type ProfileInput } from "./audience-quality-score";
+import { computeAQS, mean, median, std, type ProfileInput } from "./audience-quality-score";
 
 function post(views: number, likes: number, retweets: number) {
   return { views, likes, retweets, replies: 0, quotes: 0, bookmarks: 0 };
@@ -29,6 +29,30 @@ describe("computeAQS", () => {
     expect(result.organicRange.low).toBeGreaterThan(0);
     expect(result.organicRange.high).toBeLessThanOrEqual(input.followers);
     expect(result.flags).not.toContain("views far below follower count");
+  });
+
+  it("does not treat a paid X Blue badge as identity verification", () => {
+    const base: ProfileInput = {
+      followers: 25_000,
+      following: 900,
+      postsCount: 4_000,
+      createdAt: "2018-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 60,
+      favouritesCount: 4_000,
+      mediaCount: 300,
+      recentPosts: Array.from({ length: 12 }, () => post(8_000, 300, 25)),
+    };
+
+    const withoutBadge = computeAQS(base, Date.parse("2026-09-21T12:00:00Z"));
+    const withBlueBadge = computeAQS(
+      { ...base, blueVerified: true },
+      Date.parse("2026-09-21T12:00:00Z"),
+    );
+
+    expect(withBlueBadge.aqs).toBe(withoutBadge.aqs);
+    expect(withBlueBadge.signals.s1).toBe(withoutBadge.signals.s1);
   });
 
   it("penalizes inflated followers with weak reach and engagement", () => {
@@ -102,6 +126,88 @@ describe("computeAQS", () => {
     expect(result.flags).not.toContain("very young account");
   });
 
+  it("does not treat unavailable view counts as zero-view posts", () => {
+    const input: ProfileInput = {
+      followers: 10_000,
+      following: 500,
+      postsCount: 2_000,
+      createdAt: "2018-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 20,
+      favouritesCount: 2_000,
+      mediaCount: 100,
+      recentPosts: [
+        post(5_000, 250, 20),
+        { ...post(0, 250, 20), views: null },
+        { ...post(0, 250, 20), views: null },
+      ],
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+    expect(result.metrics.avgViews).toBe(5_000);
+    expect(result.metrics.viewsSampleCount).toBe(1);
+    expect(result.metrics.likeRate).toBe(0.05);
+    expect(result.confidence).toBe("Low");
+  });
+
+  it("returns an unbounded organic range when no view counts are available", () => {
+    const input: ProfileInput = {
+      followers: 12_000,
+      following: 300,
+      postsCount: 2_500,
+      createdAt: "2017-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 40,
+      favouritesCount: 5_000,
+      mediaCount: 250,
+      recentPosts: Array.from({ length: 12 }, () => ({
+        ...post(0, 100, 10),
+        views: null,
+      })),
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+    expect(result.metrics.viewsSampleCount).toBe(0);
+    expect(result.metrics.viewsCoverage).toBe(0);
+    expect(result.organicRange).toEqual({ low: 0, high: 12_000 });
+    expect(result.confidence).toBe("Low");
+    expect(result.flags).toContain("no verified view-count evidence");
+  });
+
+  it("caps confidence when view coverage is incomplete", () => {
+    const base: ProfileInput = {
+      followers: 50_000,
+      following: 800,
+      postsCount: 6_000,
+      createdAt: "2016-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 120,
+      favouritesCount: 8_000,
+      mediaCount: 500,
+      recentPosts: Array.from({ length: 20 }, (_, i) => ({
+        ...post(20_000, 600, 40),
+        views: i < 12 ? 20_000 : null,
+      })),
+    };
+
+    const medium = computeAQS(base, Date.parse("2026-09-21T12:00:00Z"));
+    expect(medium.confidence).toBe("Medium");
+    expect(medium.metrics.viewsCoverage).toBeCloseTo(0.6, 8);
+
+    const low = computeAQS({
+      ...base,
+      recentPosts: base.recentPosts.map((item, i) => ({
+        ...item,
+        views: i < 8 ? 20_000 : null,
+      })),
+    }, Date.parse("2026-09-21T12:00:00Z"));
+    expect(low.confidence).toBe("Low");
+    expect(low.metrics.viewsCoverage).toBeCloseTo(0.4, 8);
+  });
+
   it("does not treat unknown createdAt as a young account", () => {
     const input: ProfileInput = {
       followers: 10_000,
@@ -118,5 +224,38 @@ describe("computeAQS", () => {
 
     const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
     expect(result.flags).not.toContain("very young account");
+  });
+});
+
+
+
+describe("audience quality numeric stability", () => {
+  it("keeps mean, median and standard deviation finite for extreme metrics", () => {
+    expect(mean([1e308, 1e308])).toBe(1e308);
+    expect(median([1e308, 1e308])).toBe(1e308);
+    expect(std([1e308, 1e308])).toBe(0);
+    expect(Number.isFinite(std([0, 1e308]))).toBe(true);
+  });
+
+  it("does not produce NaN when profile counters contain non-finite values", () => {
+    const input: ProfileInput = {
+      followers: Number.POSITIVE_INFINITY,
+      following: Number.NaN,
+      postsCount: Number.MAX_VALUE,
+      createdAt: null,
+      verified: false,
+      blueVerified: false,
+      listedCount: Number.POSITIVE_INFINITY,
+      favouritesCount: 0,
+      mediaCount: 0,
+      recentPosts: [
+        post(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE),
+        post(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE),
+      ],
+    };
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+    expect(Number.isFinite(result.aqs)).toBe(true);
+    expect(Number.isFinite(result.metrics.avgViews)).toBe(true);
+    expect(Number.isFinite(result.metrics.coefficientOfVariation)).toBe(true);
   });
 });

@@ -3,7 +3,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
-from statistics import median
+from math import isfinite, sqrt
 from typing import Any
 
 from sqlalchemy import select
@@ -57,7 +57,14 @@ def _percentile(values: list[float], percentile: float) -> float | None:
 
 
 def _round(value: float | None, digits: int = 3) -> float | None:
-    return round(value, digits) if value is not None else None
+    return round(value, digits) if value is not None and isfinite(value) else None
+
+
+def _finite_ratio(numerator: float | None, denominator: float | None) -> float | None:
+    if numerator is None or denominator is None or denominator <= 0:
+        return None
+    ratio = numerator / denominator
+    return ratio if isfinite(ratio) else None
 
 
 def _price_at_or_before(
@@ -95,7 +102,9 @@ def _price_at_or_after(
 
 
 def _summary(values: list[float]) -> dict[str, Any]:
-    if not values:
+    # Invalid returns must never contaminate win rates or risk statistics.
+    clean = [value for value in values if isfinite(value)]
+    if not clean:
         return {
             "samples": 0,
             "winRate": None,
@@ -105,17 +114,60 @@ def _summary(values: list[float]) -> dict[str, Any]:
             "p75DirectionalReturnPct": None,
             "bestDirectionalReturnPct": None,
             "worstDirectionalReturnPct": None,
+            "risk": {
+                "averageWinPct": None,
+                "averageLossPct": None,
+                "profitFactor": None,
+                "volatilityStdDevPct": None,
+                "downsideDeviationPct": None,
+                "returnToVolatility": None,
+                "returnToDownside": None,
+                "interpretation": "descriptive_per_signal_not_portfolio_performance",
+            },
         }
-    wins = sum(1 for value in values if value > 0)
+
+    wins = [value for value in clean if value > 0]
+    losses = [value for value in clean if value < 0]
+    scale = max(max(abs(value) for value in clean), 1.0)
+    normalized = [value / scale for value in clean]
+    normalized_mean = sum(normalized) / len(normalized)
+    mean = normalized_mean * scale
+    normalized_variance = (
+        sum((value - normalized_mean) ** 2 for value in normalized) / len(normalized)
+    )
+    volatility = scale * sqrt(normalized_variance)
+    downside = scale * sqrt(
+        sum(min(value, 0.0) ** 2 for value in normalized) / len(normalized)
+    )
+    gross_profit_scaled = sum(value / scale for value in wins)
+    gross_loss_scaled = abs(sum(value / scale for value in losses))
+    profit_factor = (
+        gross_profit_scaled / gross_loss_scaled if gross_loss_scaled else None
+    )
+    average_win = sum(value / len(wins) for value in wins) if wins else None
+    average_loss = sum(value / len(losses) for value in losses) if losses else None
+    mean_result: float | None = mean if isfinite(mean) else None
+    volatility_result: float | None = volatility if isfinite(volatility) else None
+    downside_result: float | None = downside if isfinite(downside) else None
     return {
-        "samples": len(values),
-        "winRate": round(wins / len(values) * 100, 2),
-        "avgDirectionalReturnPct": round(sum(values) / len(values), 3),
-        "medianDirectionalReturnPct": round(median(values), 3),
-        "p25DirectionalReturnPct": _round(_percentile(values, 0.25)),
-        "p75DirectionalReturnPct": _round(_percentile(values, 0.75)),
-        "bestDirectionalReturnPct": round(max(values), 3),
-        "worstDirectionalReturnPct": round(min(values), 3),
+        "samples": len(clean),
+        "winRate": round(len(wins) / len(clean) * 100, 2),
+        "avgDirectionalReturnPct": _round(mean_result),
+        "medianDirectionalReturnPct": _round(_percentile(clean, 0.5)),
+        "p25DirectionalReturnPct": _round(_percentile(clean, 0.25)),
+        "p75DirectionalReturnPct": _round(_percentile(clean, 0.75)),
+        "bestDirectionalReturnPct": round(max(clean), 3),
+        "worstDirectionalReturnPct": round(min(clean), 3),
+        "risk": {
+            "averageWinPct": _round(average_win),
+            "averageLossPct": _round(average_loss),
+            "profitFactor": _round(profit_factor, 3),
+            "volatilityStdDevPct": _round(volatility_result),
+            "downsideDeviationPct": _round(downside_result),
+            "returnToVolatility": _round(_finite_ratio(mean_result, volatility_result), 4),
+            "returnToDownside": _round(_finite_ratio(mean_result, downside_result), 4),
+            "interpretation": "descriptive_per_signal_not_portfolio_performance",
+        },
     }
 
 
@@ -130,7 +182,7 @@ async def backtest_kol_signals(
     cost_bps: int = 50,
     horizons_hours: tuple[int, ...] = (1, 6, 24),
     max_signals: int = 500,
-    strict_attribution_time: bool = False,
+    strict_attribution_time: bool = True,
 ) -> dict[str, Any]:
     """Backtest granular KOL swap events against independently timestamped prices.
 
@@ -255,7 +307,12 @@ async def backtest_kol_signals(
             # event even when it traded through multiple attributed wallets.
             by_handle: dict[str, dict[str, Any]] = {}
             for active_event in active:
-                by_handle[active_event["handle"]] = active_event
+                # X handles are case-insensitive. Multiple wallets or casing
+                # variants for one identity must not inflate the KOL quorum.
+                identity_key = str(active_event["handle"]).strip().lstrip("@").casefold()
+                if not identity_key:
+                    continue
+                by_handle[identity_key] = active_event
             if len(by_handle) < min_kols:
                 continue
             if last_signal_at is not None and timestamp - last_signal_at < cooldown:
@@ -294,8 +351,14 @@ async def backtest_kol_signals(
                     continue
                 future_price, future_timestamp = future
                 raw_return = (future_price / baseline_price - 1) * 100
+                if not isfinite(raw_return):
+                    returns[f"{horizon}h"] = None
+                    continue
                 directional = raw_return if signal_type == "accumulation" else -raw_return
                 net_directional = directional - (cost_bps / 100)
+                if not isfinite(net_directional):
+                    returns[f"{horizon}h"] = None
+                    continue
                 returns[f"{horizon}h"] = {
                     "futurePriceUsd": round(future_price, 12),
                     "priceTimestamp": future_timestamp.isoformat(),
@@ -428,6 +491,13 @@ async def backtest_kol_signals(
                 if strict_attribution_time
                 else "current KOL attribution snapshot is applied to historical events; "
                 "this can introduce selection/look-ahead bias"
+            ),
+            "attributionConfidenceCaveat": (
+                "strict mode prevents identity labels first observed after an event from "
+                "qualifying that event, but confidence and verification are read from the "
+                "latest stored attribution snapshot; historical confidence look-ahead remains"
+                if strict_attribution_time
+                else "identity, confidence and verification use the current attribution snapshot"
             ),
         },
         "signals": returned_signals,

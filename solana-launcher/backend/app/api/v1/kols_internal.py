@@ -24,6 +24,7 @@ from app.services.kol_intelligence import (
 )
 from app.services.kol_metrics import refresh_kol_metrics
 from app.services.kol_trade_ingestion import sync_kol_trade_events
+from app.services.kol_wallet_scores import build_kol_wallet_scores
 from app.services.telegram_parser import is_solana_address
 
 router = APIRouter()
@@ -323,3 +324,22 @@ async def internal_live_trades(
     events.sort(key=lambda item: item["timestamp"], reverse=True)
     selected = events[:limit]
     return {"items": selected, "total": len(selected), "source": "kol_trade_events"}
+
+
+
+@router.get("/internal/wallet-scores")
+async def internal_kol_wallet_scores(
+    request: Request,
+    lookback_days: int = Query(default=90, alias="lookbackDays", ge=7, le=365),
+    limit: int = Query(default=100, ge=1, le=500),
+    handle: str | None = Query(default=None, max_length=15),
+    session: AsyncSession = Depends(get_db),
+    x_kol_internal_key: str | None = Header(default=None, alias="X-KOL-Internal-Key"),
+) -> dict[str, Any]:
+    _require_kol_internal_key(request, x_kol_internal_key)
+    return await build_kol_wallet_scores(
+        session,
+        lookback_days=lookback_days,
+        limit=limit,
+        handle=_clean_handle(handle) if handle else None,
+    )

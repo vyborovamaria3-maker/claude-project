@@ -9,7 +9,7 @@
  */
 
 export interface RecentPostInput {
-  views: number;
+  views: number | null;
   likes: number;
   retweets: number;
   replies: number;
@@ -47,6 +47,8 @@ export interface AQSResult {
     retweetRate: number;
     coefficientOfVariation: number;
     spikeRatio: number;
+    viewsSampleCount: number;
+    viewsCoverage: number;
   };
   flags: string[];
 }
@@ -68,7 +70,11 @@ function nonNegative(value: number): number {
 /** Arithmetic mean. Empty arrays return 0. */
 export function mean(values: number[]): number {
   if (values.length === 0) return 0;
-  return values.reduce((sum, value) => sum + nonNegative(value), 0) / values.length;
+  const normalized = values.map(nonNegative);
+  const scale = Math.max(...normalized);
+  if (scale === 0) return 0;
+  return (normalized.reduce((sum, value) => sum + value / scale, 0) /
+    normalized.length) * scale;
 }
 
 /** Median. Empty arrays return 0. */
@@ -78,19 +84,22 @@ export function median(values: number[]): number {
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1
     ? sorted[middle]
-    : (sorted[middle - 1] + sorted[middle]) / 2;
+    : sorted[middle - 1] / 2 + sorted[middle] / 2;
 }
 
 /** Population standard deviation. Empty/single arrays return 0. */
 export function std(values: number[]): number {
   if (values.length <= 1) return 0;
   const normalized = values.map(nonNegative);
-  const avg = mean(normalized);
-  const variance = normalized.reduce(
+  const scale = Math.max(...normalized);
+  if (scale === 0) return 0;
+  const scaled = normalized.map((value) => value / scale);
+  const avg = scaled.reduce((sum, value) => sum + value, 0) / scaled.length;
+  const variance = scaled.reduce(
     (sum, value) => sum + (value - avg) ** 2,
     0,
-  ) / normalized.length;
-  return Math.sqrt(variance);
+  ) / scaled.length;
+  return scale * Math.sqrt(variance);
 }
 
 /**
@@ -116,7 +125,8 @@ function computeS1(input: ProfileInput, ageYears: number | null): number {
   const scoreAge = ageYears == null ? 0 : clamp(ageYears / 5, 0, 1) * 100;
   const scorePosts = clamp(postsCount / 5000, 0, 1) * 100;
   const scoreListed = clamp(listedCount / 500, 0, 1) * 100;
-  const bonusVerified = input.verified || input.blueVerified ? 10 : 0;
+  // X Blue is a paid subscription badge, not proof of identity or audience authenticity.
+  const bonusVerified = input.verified ? 10 : 0;
 
   return clamp(
     0.30 * scoreRatio +
@@ -166,10 +176,21 @@ function computeS5(avgLikes: number, followers: number, postCount: number): numb
   return clamp(epf / 0.02, 0, 1) * 100;
 }
 
-/** Confidence based on sample size and follower count. */
-function computeConfidence(postCount: number, followers: number): AQSConfidence {
-  if (postCount >= 20 && followers >= 10_000) return "High";
-  if (postCount >= 8 && followers >= 1_000) return "Medium";
+/**
+ * Confidence requires both a sufficiently large sample and adequate view coverage.
+ * A large sample with mostly missing reach data must not be labelled high-confidence.
+ */
+function computeConfidence(
+  postCount: number,
+  followers: number,
+  viewsCoverage: number,
+): AQSConfidence {
+  if (postCount >= 20 && followers >= 10_000 && viewsCoverage >= 0.8) {
+    return "High";
+  }
+  if (postCount >= 8 && followers >= 1_000 && viewsCoverage >= 0.5) {
+    return "Medium";
+  }
   return "Low";
 }
 
@@ -182,15 +203,19 @@ export function computeAQS(
   const following = nonNegative(input.following);
   const recentPosts = Array.isArray(input.recentPosts) ? input.recentPosts : [];
 
-  const views = recentPosts.map((post) => nonNegative(post.views));
+  // Missing view counts are unknown observations, not zero-view posts.
+  const viewPosts = recentPosts.filter((post) => post.views != null && Number.isFinite(post.views));
+  const views = viewPosts.map((post) => nonNegative(post.views as number));
   const likes = recentPosts.map((post) => nonNegative(post.likes));
-  const retweets = recentPosts.map((post) => nonNegative(post.retweets));
+  const viewLikes = viewPosts.map((post) => nonNegative(post.likes));
+  const viewRetweets = viewPosts.map((post) => nonNegative(post.retweets));
 
-  const postCount = recentPosts.length;
+  const postCount = viewPosts.length;
   const avgViews = mean(views);
   const medianViews = median(views);
   const avgLikes = mean(likes);
-  const avgRetweets = mean(retweets);
+  const avgViewLikes = mean(viewLikes);
+  const avgRetweets = mean(viewRetweets);
   const stdViews = std(views);
 
   const coefficientOfVariation =
@@ -202,16 +227,16 @@ export function computeAQS(
 
   const viewsPerFollower = avgViews / Math.max(followers, 1);
   const engagementPerFollower = avgLikes / Math.max(followers, 1);
-  const likeRate = avgLikes / Math.max(avgViews, 1);
+  const likeRate = avgViewLikes / Math.max(avgViews, 1);
   const retweetRate = avgRetweets / Math.max(avgViews, 1);
 
   const ageYears = accountAgeYears(input.createdAt, nowMs);
 
   const s1 = computeS1(input, ageYears);
   const s2 = computeS2(avgViews, followers, postCount);
-  const s3 = computeS3(avgLikes, avgRetweets, avgViews, postCount);
+  const s3 = computeS3(avgViewLikes, avgRetweets, avgViews, postCount);
   const s4 = computeS4(coefficientOfVariation, spikeRatio, postCount);
-  const s5 = computeS5(avgLikes, followers, postCount);
+  const s5 = computeS5(avgLikes, followers, recentPosts.length);
 
   const aqs = clamp(
     0.15 * s1 +
@@ -223,17 +248,26 @@ export function computeAQS(
     100,
   );
 
-  const confidenceFactor = clamp(postCount / 20, 0.3, 1.0);
+  const viewsCoverage = recentPosts.length === 0 ? 0 : postCount / recentPosts.length;
+  const confidenceFactor = clamp(postCount / 20, 0, 1);
   const pointEstimate = followers * (aqs / 100);
   const spread =
     followers * (1 - confidenceFactor) * 0.25 +
-    followers * (1 - aqs / 100) * 0.15;
+    followers * (1 - aqs / 100) * 0.15 +
+    followers * (1 - viewsCoverage) * 0.25;
 
-  const organicLow = Math.max(0, Math.round(pointEstimate - spread));
-  const organicHigh = Math.min(followers, Math.round(pointEstimate + spread));
+  // With no observed reach data, do not present a fabricated organic-follower estimate.
+  const organicLow = postCount === 0
+    ? 0
+    : Math.max(0, Math.round(pointEstimate - spread));
+  const organicHigh = postCount === 0
+    ? followers
+    : Math.min(followers, Math.round(pointEstimate + spread));
 
   const flags: string[] = [];
 
+  if (postCount === 0) flags.push("no verified view-count evidence");
+  else if (viewsCoverage < 0.5) flags.push("low view-count coverage");
   if (s5 < 30) flags.push("low engagement per follower");
   if (s2 < 30) flags.push("views far below follower count");
   if (following > followers * 0.5) flags.push("follow-for-follow pattern");
@@ -245,7 +279,7 @@ export function computeAQS(
   return {
     aqs,
     organicRange: { low: organicLow, high: organicHigh },
-    confidence: computeConfidence(postCount, followers),
+    confidence: computeConfidence(postCount, followers, viewsCoverage),
     signals: { s1, s2, s3, s4, s5 },
     metrics: {
       avgViews,
@@ -257,6 +291,8 @@ export function computeAQS(
       retweetRate,
       coefficientOfVariation,
       spikeRatio,
+      viewsSampleCount: postCount,
+      viewsCoverage,
     },
     flags,
   };

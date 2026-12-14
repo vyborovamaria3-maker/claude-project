@@ -306,10 +306,13 @@ export async function GET(request: NextRequest) {
 
   const reactions = summarizeReactions(reactionInput, followers);
 
-  const createdAt =
+  const parsedCreatedAt =
     profilePost.authorCreatedAt != null
-      ? new Date(profilePost.authorCreatedAt).toISOString()
-      : null;
+      ? Date.parse(String(profilePost.authorCreatedAt))
+      : Number.NaN;
+  const createdAt = Number.isFinite(parsedCreatedAt)
+    ? new Date(parsedCreatedAt).toISOString()
+    : null;
 
   const aqs = computeAQS({
     followers,
@@ -322,7 +325,7 @@ export async function GET(request: NextRequest) {
     favouritesCount,
     mediaCount,
     recentPosts: posts.map((tweet) => ({
-      views: tweet.viewsKnown ? tweet.views : 0,
+      views: tweet.viewsKnown ? tweet.views : null,
       likes: tweet.likes,
       retweets: tweet.retweets,
       replies: tweet.replies,

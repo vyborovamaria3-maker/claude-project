@@ -27,6 +27,9 @@ const subscriptionApiDockerfile = await readFile(resolve(root, "../solana-subscr
 const subscriptionWebDockerfile = await readFile(resolve(root, "../solana-subscription-service/apps/web/Dockerfile"), "utf8");
 const subscriptionDockerignore = await readFile(resolve(root, "../solana-subscription-service/.dockerignore"), "utf8");
 const backendDockerfile = await readFile(resolve(root, "backend/Dockerfile"), "utf8");
+const productionFrontendDockerfile = await readFile(resolve(root, "Dockerfile.frontend.prod"), "utf8");
+const subscriptionPackage = JSON.parse(await readFile(resolve(root, "../solana-subscription-service/package.json"), "utf8"));
+const subscriptionPackageLock = JSON.parse(await readFile(resolve(root, "../solana-subscription-service/package-lock.json"), "utf8"));
 const subscriptionCompose = await readFile(resolve(root, "../solana-subscription-service/docker-compose.prod.yml"), "utf8");
 const subscriptionDevCompose = await readFile(resolve(root, "../solana-subscription-service/docker-compose.yml"), "utf8");
 const subscriptionReadonlySql = await readFile(resolve(root, "../solana-subscription-service/scripts/provision-readonly-role.sql"), "utf8");
@@ -290,4 +293,39 @@ test("production Compose CI fixtures always create the runtime env file", () => 
   assert.match(fullBacktestWorkflow, /: > \.env\.runtime/);
   assert.match(telegramWorkflow, /: > \.env\.runtime/);
   assert.match(predeployWorkflow, /: > solana-launcher\/\.env\.runtime/);
+});
+
+
+test("Telegram bot runtime upgrades Debian security packages before shipping", () => {
+  const runner = telegramDockerfile.split(/^FROM node:22-bookworm-slim AS runner$/m)[1];
+  assert.ok(runner, "Telegram bot must retain its explicit runtime stage");
+  assert.match(runner, /apt-get update/);
+  assert.match(runner, /apt-get upgrade -y --no-install-recommends/);
+  assert.match(runner, /rm -rf \/var\/lib\/apt\/lists\/\*/);
+  assert.match(runner, /^USER node$/m);
+});
+
+test("production frontend runtime upgrades Debian security packages before shipping", () => {
+  const runner = productionFrontendDockerfile.split(/^FROM node:22-bookworm-slim AS runner$/m)[1];
+  assert.ok(runner, "production frontend must retain its explicit runtime stage");
+  assert.match(runner, /apt-get update/);
+  assert.match(runner, /apt-get upgrade -y --no-install-recommends/);
+  assert.match(runner, /rm -rf \/var\/lib\/apt\/lists\/\*/);
+});
+
+test("subscription service locks patched cross-spawn and websocket dependencies", () => {
+  const overrides = subscriptionPackage.overrides || {};
+  assert.equal(overrides["cross-spawn"], "7.1.1");
+  assert.equal(overrides["ws@^7"], "7.5.14");
+  assert.equal(overrides["ws@^8"], "8.23.0");
+
+  const packages = subscriptionPackageLock.packages || {};
+  assert.equal(packages["node_modules/cross-spawn"]?.version, "7.1.1");
+  assert.equal(packages["node_modules/ws"]?.version, "7.5.14");
+  for (const path of [
+    "node_modules/@solana/rpc-subscriptions-channel-websocket/node_modules/ws",
+    "node_modules/rpc-websockets/node_modules/ws",
+  ]) {
+    assert.equal(packages[path]?.version, "8.23.0", path);
+  }
 });
