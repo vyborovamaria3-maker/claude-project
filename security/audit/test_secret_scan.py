@@ -108,6 +108,26 @@ class SecretScanTests(unittest.TestCase):
         self.assertIn(commit, stream.getvalue())
         self.assertNotIn(token, stream.getvalue())
 
+    def test_reviewed_fixture_is_bound_to_line_path_and_commit(self):
+        path = "test.py"
+        line = "token=sk-" + "Z" * 32
+        digest = hashlib.sha256(line.encode()).hexdigest()
+        sha = "c" * 40
+        with patch.object(secret_scan, "REVIEWED_FIXTURE_LINES", {(sha, path, digest)}):
+            for commit, name, value, expected in [
+                (sha, path, line, False), ("d" * 40, path, line, True),
+                (sha, "other.py", line, True), (sha, path, line + "X", True),
+            ]:
+                findings = set()
+                secret_scan.scan_history_lines(
+                    ["commit " + commit, "+++ b/" + name, "+" + value + "\n"],
+                    set(), findings, set(),
+                )
+                self.assertEqual(bool(findings), expected)
+            findings = set()
+            secret_scan.scan_line(path, line, findings)
+            self.assertTrue(findings)
+
     def test_database_url_credentials_are_detected(self):
         findings = set()
         database_url = "postgresql://service:" + "verylong" + "secret" + "@db.example:5432/app"

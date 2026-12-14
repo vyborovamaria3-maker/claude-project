@@ -203,6 +203,26 @@ def scan_diff(base: str, head: str, findings: set[tuple[str, str]]) -> None:
     scan_patch(output.splitlines(), findings)
 
 
+# Exact historical lines reviewed in the two local PostgreSQL CI jobs and
+# scanner unit tests. Any change of commit, path or line is still checked.
+REVIEWED_FIXTURE_LINES = {
+    ("1b32a9f214b054afeb0038159775f2873f8302b4", "security/audit/secret_scan_test.py",
+     "da03ac43223d248c34e39c51b3e05fac45ee7cc1671aba03c68b3cdd43949467"),
+    ("1b32a9f214b054afeb0038159775f2873f8302b4", "security/audit/secret_scan_test.py",
+     "afa85a6362d2c0e196fa16f0f07f0d92f869d830b5e8e02c025b27f0aad56bc1"),
+    ("386a8889050aafd38045416f2746cb93a5739c69", "security/audit/test_secret_scan.py",
+     "9866ccd67378a8b70519a65c31b1cf3e76079c3dd328f74331534dcdfb3ab9f6"),
+    ("15e36c1c528d9bec976e8eb0d7c57cba44c4d211", ".github/workflows/admin-postgres-role-rehearsal.yml",
+     "02bf13038e7359515882a8c7eee7c64a1027932ce2438eac7eaf5f501fa63990"),
+    ("7545131a683fa3f3f64bbd67e706db47ce169823", ".github/workflows/x-collector-ci.yml",
+     "3f3c043803b11d9ade1b5215e88f6cf55553071982fa4942df656a5a0a91fa18"),
+    ("7545131a683fa3f3f64bbd67e706db47ce169823", ".github/workflows/x-collector-ci.yml",
+     "8645e95baba0a4b2030a314529d2ab3ce8741b141f8651ab73fc2f691f72e966"),
+    ("7545131a683fa3f3f64bbd67e706db47ce169823", ".github/workflows/x-collector-ci.yml",
+     "f26ecf3e621e78c62e5eafeef0a61d3b08b0816774f2f43565cc9acd8a9a09c0"),
+}
+
+
 def scan_history_lines(lines, baseline_commits: set[str], findings: set[tuple[str, str]],
                        legacy_findings: set[tuple[str, str]]) -> None:
     current_path = "<history>"
@@ -219,6 +239,9 @@ def scan_history_lines(lines, baseline_commits: set[str], findings: set[tuple[st
             continue
         line_findings: set[tuple[str, str]] = set()
         scan_line(current_path, line[1:], line_findings)
+        if line_findings and (current_commit, current_path, hashlib.sha256(
+                line[1:].rstrip("\r\n").encode()).hexdigest()) in REVIEWED_FIXTURE_LINES:
+            continue
         for finding in line_findings:
             if current_commit in baseline_commits and finding in LEGACY_HISTORY_FINDINGS:
                 legacy_findings.add(finding)
