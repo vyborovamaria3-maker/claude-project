@@ -75,9 +75,9 @@ export default function KOLAudienceQualityPanel({ handle }: { handle: string }) 
       <div className="flex items-start gap-2">
         <ShieldCheck className="mt-0.5 h-4 w-4 text-[color:var(--theme-secondary)]" />
         <div>
-          <h2 className="text-sm font-semibold text-content">Audience Quality · Real-follower estimate</h2>
+          <h2 className="text-sm font-semibold text-content">Audience Quality · Uncalibrated heuristic</h2>
           <p className="mt-1 text-[11px] leading-5 text-content-muted">
-            Heuristic estimate from public profile health, post reach and engagement. Individual followers are not inspected, so this is not a verified count of real people.
+            Experimental heuristic from public profile health, post reach and engagement. It has not been calibrated against independent follower audits. Individual followers are not inspected, so this is not a verified count of real people.
           </p>
         </div>
       </div>
@@ -112,12 +112,12 @@ export default function KOLAudienceQualityPanel({ handle }: { handle: string }) 
               <div className="mt-1 text-[10px] text-content-muted">{audience.confidence} confidence</div>
             </div>
             <div className="rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
-              <div className="text-[10px] uppercase tracking-wider text-content-faint">Estimated organic audience</div>
+              <div className="text-[10px] uppercase tracking-wider text-content-faint">Indicative organic-audience range</div>
               <div className="mt-1 text-xl font-semibold text-content">
                 {compact.format(audience.organicRange.low)}–{compact.format(audience.organicRange.high)}
               </div>
               <div className="mt-1 text-[10px] text-content-muted">
-                out of {followers == null ? "—" : compact.format(followers)} followers
+                heuristic only · {followers == null ? "—" : compact.format(followers)} total followers
               </div>
             </div>
             <div className="rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
