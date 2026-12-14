@@ -3,7 +3,7 @@ import {pathToFileURL} from "node:url";
 import {localWalletReport,parseWalletArgs} from "./wallet-report.mjs";
 
 // Record actual completion time. Never assign a historical timestamp.
-export function capture(report,file){
+export function walletSnapshot(report){
   const now=Date.now();
   const generated=Date.parse(report.generatedAt);
   const start=report.window.start*1000;
@@ -15,7 +15,11 @@ export function capture(report,file){
   const snapshot={tokenId,window,creator:{address:creator.address},
     smartMoney:{policy:smartMoney.policy,status:smartMoney.status,score:smartMoney.score},
     generatedAt:new Date(now).toISOString()};
-  appendFileSync(file,JSON.stringify(snapshot)+"\n",{mode:0o600});
+  return snapshot;
+}
+
+export function capture(report,file){
+  appendFileSync(file,JSON.stringify(walletSnapshot(report))+"\n",{mode:0o600});
 }
 
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){

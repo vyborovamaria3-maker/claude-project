@@ -41,6 +41,7 @@
     "analyze-ai": "node scripts/analyze-ai.mjs",
     "dispatch-telegram-alerts": "node scripts/dispatch-telegram-alerts.mjs",
     "wallet:report": "npm run --silent build && node scripts/wallet-report.mjs",
+    "ratings:monitor": "node --experimental-strip-types scripts/rating-monitor.mjs",
     "sources:rank": "npm run --silent build && node --experimental-strip-types scripts/rank-sources.mjs",
     "token:report": "npm run build && node scripts/local-token-report.mjs",
     "ai:gateway": "node ai-gateway/start.mjs",
