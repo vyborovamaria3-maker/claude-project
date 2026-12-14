@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from app.models.analytics import Token, TokenMetric, Wallet
 from app.models.kol_intelligence import KOLProfile, KOLTradeEvent, KOLWalletAttribution
-from app.services.kol_backtest import backtest_kol_signals
+from app.services.kol_backtest import _summary, backtest_kol_signals
 from sqlalchemy import delete, select
 from tests.conftest import TEST_KOL_INTERNAL_KEY
 
@@ -228,6 +228,50 @@ async def test_backtest_dedupes_multiple_labels_for_one_event(test_app):
 
 
 @pytest.mark.asyncio
+async def test_backtest_defaults_to_point_in_time_attribution(test_app):
+    start = await _seed_accumulation_case(test_app)
+
+    async with test_app.state.sessionmaker() as session:
+        attributions = list((await session.execute(select(KOLWalletAttribution))).scalars().all())
+        for attribution in attributions:
+            attribution.first_seen_at = start + timedelta(hours=1)
+        await session.commit()
+
+        payload = await backtest_kol_signals(
+            session,
+            lookback_days=7,
+            min_kols=3,
+        )
+
+    assert payload["parameters"]["strictAttributionTime"] is True
+    assert payload["coverage"]["signals"] == 0
+
+
+@pytest.mark.asyncio
+async def test_backtest_dedupes_case_variants_of_same_x_identity(test_app):
+    await _seed_accumulation_case(test_app)
+
+    async with test_app.state.sessionmaker() as session:
+        duplicate_identity = (
+            await session.execute(
+                select(KOLProfile).where(KOLProfile.twitter_handle == "kol_1")
+            )
+        ).scalar_one()
+        duplicate_identity.twitter_handle = "@KOL_0"
+        await session.commit()
+
+        payload = await backtest_kol_signals(
+            session,
+            lookback_days=7,
+            min_kols=3,
+            strict_attribution_time=True,
+        )
+
+    assert payload["coverage"]["rawSignalTriggers"] == 0
+    assert payload["coverage"]["signals"] == 0
+
+
+@pytest.mark.asyncio
 async def test_strict_attribution_time_excludes_pre_attribution_events(test_app):
     start = await _seed_accumulation_case(test_app)
 
@@ -253,3 +297,51 @@ async def test_strict_attribution_time_excludes_pre_attribution_events(test_app)
     assert relaxed["coverage"]["signals"] == 1
     assert strict["coverage"]["signals"] == 0
     assert "strict" in strict["methodology"]["attributionBias"]
+
+
+
+def test_backtest_summary_exposes_risk_adjusted_signal_statistics():
+    summary = _summary([10.0, 5.0, -5.0, -10.0])
+    assert summary["samples"] == 4
+    assert summary["winRate"] == 50.0
+    assert summary["risk"]["averageWinPct"] == 7.5
+    assert summary["risk"]["averageLossPct"] == -7.5
+    assert summary["risk"]["profitFactor"] == 1.0
+    assert summary["risk"]["volatilityStdDevPct"] > 0
+    assert summary["risk"]["downsideDeviationPct"] > 0
+    assert summary["risk"]["interpretation"] == "descriptive_per_signal_not_portfolio_performance"
+
+
+def test_backtest_summary_ignores_non_finite_returns():
+    summary = _summary([10.0, float("inf"), float("nan"), -5.0])
+    assert summary["samples"] == 2
+    assert summary["winRate"] == 50.0
+    assert summary["avgDirectionalReturnPct"] == 2.5
+
+
+
+def test_backtest_risk_summary_stays_finite_for_extreme_returns():
+    summary = _summary([1e308, 1e308, -1e308])
+    assert summary["samples"] == 3
+    assert summary["risk"]["profitFactor"] == 2.0
+    assert summary["risk"]["volatilityStdDevPct"] is not None
+    assert summary["risk"]["downsideDeviationPct"] is not None
+
+
+
+def test_backtest_risk_summary_handles_flat_zero_returns():
+    summary = _summary([0.0, 0.0, 0.0])
+    assert summary["samples"] == 3
+    assert summary["winRate"] == 0.0
+    assert summary["avgDirectionalReturnPct"] == 0.0
+    assert summary["risk"]["volatilityStdDevPct"] == 0.0
+    assert summary["risk"]["downsideDeviationPct"] == 0.0
+    assert summary["risk"]["returnToVolatility"] is None
+
+
+
+def test_backtest_summary_even_median_does_not_overflow():
+    summary = _summary([1e308, 1e308])
+    assert summary["medianDirectionalReturnPct"] == 1e308
+    assert summary["avgDirectionalReturnPct"] == 1e308
+    assert summary["risk"]["volatilityStdDevPct"] == 0.0

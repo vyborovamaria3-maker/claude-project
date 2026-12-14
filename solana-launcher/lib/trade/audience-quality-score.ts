@@ -51,6 +51,9 @@ export interface AQSResult {
   metricCoverage: number;
   signals: { s1: number; s2: number; s3: number; s4: number; s5: number };
   metrics: {
+    viewsCoverage: number;
+    viewsSampleCount: number;
+    engagementPerView: number | null;
     avgViews: number;
     medianViews: number;
     medianLikes: number;
@@ -85,7 +88,11 @@ function nonNegative(value: number): number {
 /** Arithmetic mean. Empty arrays return 0. */
 export function mean(values: number[]): number {
   if (values.length === 0) return 0;
-  return values.reduce((sum, value) => sum + nonNegative(value), 0) / values.length;
+  const normalized = values.map(nonNegative);
+  const scale = Math.max(...normalized);
+  if (scale === 0) return 0;
+  return (normalized.reduce((sum, value) => sum + value / scale, 0) /
+    normalized.length) * scale;
 }
 
 /** Median. Empty arrays return 0. */
@@ -95,19 +102,22 @@ export function median(values: number[]): number {
   const middle = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1
     ? sorted[middle]
-    : (sorted[middle - 1] + sorted[middle]) / 2;
+    : sorted[middle - 1] / 2 + sorted[middle] / 2;
 }
 
 /** Population standard deviation. Empty/single arrays return 0. */
 export function std(values: number[]): number {
   if (values.length <= 1) return 0;
   const normalized = values.map(nonNegative);
-  const avg = mean(normalized);
-  const variance = normalized.reduce(
+  const scale = Math.max(...normalized);
+  if (scale === 0) return 0;
+  const scaled = normalized.map((value) => value / scale);
+  const avg = scaled.reduce((sum, value) => sum + value, 0) / scaled.length;
+  const variance = scaled.reduce(
     (sum, value) => sum + (value - avg) ** 2,
     0,
-  ) / normalized.length;
-  return Math.sqrt(variance);
+  ) / scaled.length;
+  return scale * Math.sqrt(variance);
 }
 
 /**
@@ -199,6 +209,16 @@ export function computeAQS(
   const following = nonNegative(input.following);
   const recentPosts = Array.isArray(input.recentPosts) ? input.recentPosts : [];
 
+  // Missing view counts are unknown. Explicit zero is an observed count.
+  const viewsSampleCount = recentPosts.filter(post => knownMetric(post.views)).length;
+  const viewsCoverage = recentPosts.length ? viewsSampleCount / recentPosts.length : 0;
+  const reactions = (post: RecentPostInput) => [post.likes, post.retweets, post.replies, post.quotes, post.bookmarks];
+  const complete = recentPosts.filter(post => reactions(post).every(knownMetric));
+  const paired = complete.filter(post => knownMetric(post.views) && post.views! > 0);
+  const total = (posts: RecentPostInput[]) => posts.reduce((sum, post) =>
+    sum + reactions(post).reduce((a,b)=>a+b,0), 0);
+  const engagementPerView = paired.length
+    ? total(paired) / paired.reduce((sum,post)=>sum+post.views!,0) : null;
   const usable = recentPosts.filter((post) => knownMetric(post.views) && knownMetric(post.likes) && knownMetric(post.retweets));
   const views = usable.map((post) => post.views as number);
   const likes = usable.map((post) => post.likes);
@@ -223,7 +243,7 @@ export function computeAQS(
     postCount === 0 ? 0 : maxViews / Math.max(medianViews, 1);
 
   const viewsPerFollower = avgViews / Math.max(followers, 1);
-  const engagementPerFollower = avgLikes / Math.max(followers, 1);
+  const engagementPerFollower = complete.length && followers > 0 ? total(complete) / complete.length / followers : 0;
   const likeRate = avgLikes / Math.max(avgViews, 1);
   const retweetRate = avgRetweets / Math.max(avgViews, 1);
 
@@ -291,6 +311,7 @@ export function computeAQS(
     metricCoverage,
     signals: { s1, s2, s3, s4, s5 },
     metrics: {
+      viewsSampleCount, viewsCoverage, engagementPerView,
       avgViews,
       medianViews,
       medianLikes, medianRetweets, madViews, accountAgeYears: ageYears,

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -32,6 +34,32 @@ def _attribution_rank(
         float(profile.confidence or 0.0),
         -int(profile.id or 0),
     )
+
+
+def _temporal_coactivity_assessment(
+    shared_token_count: int,
+    gaps_minutes: list[float],
+    *,
+    sample_truncated: bool,
+) -> tuple[int, float | None, float | None, str]:
+    """Return observed co-active mint count, ratio, score and coverage label."""
+    if shared_token_count <= 0:
+        return 0, None, None, "no_shared_tokens"
+    coactive_tokens = sum(
+        1 for gap in gaps_minutes if isfinite(gap) and 0 <= gap <= 30
+    )
+    if sample_truncated:
+        return coactive_tokens, None, None, "insufficient_temporal_coverage"
+
+    ratio = coactive_tokens / shared_token_count
+    score = min(100.0, ratio * 60.0 + min(coactive_tokens, 5) * 8.0)
+    if coactive_tokens >= 2 and score >= 70:
+        level = "elevated_temporal_coactivity"
+    elif score >= 35:
+        level = "moderate_temporal_coactivity"
+    else:
+        level = "low_temporal_coactivity"
+    return coactive_tokens, ratio, score, level
 
 
 def canonical_kol_event_rows(
@@ -73,7 +101,19 @@ async def build_kol_token_intelligence(
         .tuples()
         .all()
     )
-    rows = canonical_kol_event_rows(raw_rows)
+    # Point-in-time identity guard: a wallet must not be attributed to a KOL
+    # before the attribution was first observed by this system. Without this,
+    # current labels can leak backwards into historical token-flow signals.
+    eligible_rows = [
+        row
+        for row in raw_rows
+        if (
+            (event_at := _as_utc(row[0].occurred_at)) is not None
+            and (first_seen := _as_utc(row[2].first_seen_at)) is not None
+            and event_at >= first_seen
+        )
+    ]
+    rows = canonical_kol_event_rows(eligible_rows)
     if not rows:
         return {
             "status": "no_local_trade_history",
@@ -93,6 +133,7 @@ async def build_kol_token_intelligence(
         cutoff = now - delta
         buyers: set[str] = set()
         sellers: set[str] = set()
+        handles_by_identity: dict[str, str] = {}
         buy_value = 0.0
         sell_value = 0.0
         valued_buys = 0
@@ -103,44 +144,69 @@ async def build_kol_token_intelligence(
             occurred_at = _as_utc(event.occurred_at)
             if occurred_at is None or occurred_at < cutoff:
                 continue
-            handle = profile.twitter_handle
-            value = float(event.value_usd) if event.value_usd is not None else None
+            handle = profile.twitter_handle.strip().lstrip("@")
+            identity = handle.casefold()
+            if not identity:
+                continue
+            handles_by_identity.setdefault(identity, handle)
+            try:
+                value = float(event.value_usd) if event.value_usd is not None else None
+            except (TypeError, ValueError, OverflowError):
+                value = None
+            if value is not None and (not isfinite(value) or value < 0):
+                value = None
             if event.side == "buy":
-                buyers.add(handle)
+                buyers.add(identity)
                 if attribution.confidence >= 90:
-                    high_confidence_buyers.add(handle)
+                    high_confidence_buyers.add(identity)
                 if value is not None and value >= 0:
                     buy_value += value
                     valued_buys += 1
             elif event.side == "sell":
-                sellers.add(handle)
+                sellers.add(identity)
                 if value is not None and value >= 0:
                     sell_value += value
                     valued_sells += 1
 
-        net_flow = buy_value - sell_value if valued_buys or valued_sells else None
+        totals_finite = isfinite(buy_value) and isfinite(sell_value)
+        net_flow = (
+            buy_value - sell_value
+            if (valued_buys or valued_sells) and totals_finite
+            else None
+        )
+        if net_flow is not None and not isfinite(net_flow):
+            net_flow = None
         ratio = (len(buyers) / max(1, len(sellers))) if buyers else 0.0
         windows[label] = {
             "buyers": len(buyers),
             "sellers": len(sellers),
             "buyer_seller_ratio": round(ratio, 3),
             "high_confidence_buyers": len(high_confidence_buyers),
-            "gross_buy_value_usd": round(buy_value, 2) if valued_buys else None,
-            "gross_sell_value_usd": round(sell_value, 2) if valued_sells else None,
+            "gross_buy_value_usd": (
+                round(buy_value, 2) if valued_buys and isfinite(buy_value) else None
+            ),
+            "gross_sell_value_usd": (
+                round(sell_value, 2) if valued_sells and isfinite(sell_value) else None
+            ),
             "net_flow_usd": round(net_flow, 2) if net_flow is not None else None,
-            "handles": sorted(buyers | sellers)[:50],
+            "handles": sorted(handles_by_identity[key] for key in (buyers | sellers))[:50],
             "valuation_coverage": {
                 "buy_events": valued_buys,
                 "sell_events": valued_sells,
+                "totals_finite": totals_finite,
             },
         }
 
     actor_map: dict[str, dict[str, Any]] = {}
     for event, wallet, _attribution, profile in rows:
+        handle = profile.twitter_handle.strip().lstrip("@")
+        identity = handle.casefold()
+        if not identity:
+            continue
         actor = actor_map.setdefault(
-            profile.twitter_handle,
+            identity,
             {
-                "handle": profile.twitter_handle,
+                "handle": handle,
                 "display_name": profile.display_name,
                 "profile_confidence": profile.confidence,
                 "verified": profile.verified,
@@ -181,13 +247,15 @@ async def build_kol_token_intelligence(
     if (
         one_hour["buyers"] >= 3
         and one_hour["buyer_seller_ratio"] >= 2
-        and (net is None or net > 0)
+        and net is not None
+        and net > 0
     ):
         signal = "kol_accumulation"
     elif (
         one_hour["sellers"] >= 3
         and one_hour["sellers"] > one_hour["buyers"]
-        and (net is None or net < 0)
+        and net is not None
+        and net < 0
     ):
         signal = "kol_distribution"
     elif one_hour["buyers"] or one_hour["sellers"]:
@@ -201,9 +269,11 @@ async def build_kol_token_intelligence(
         "signal": signal,
         "ownership_claim": False,
         "attribution_note": (
-            "Each on-chain KOLTradeEvent is counted once using the strongest stored "
-            "identity attribution. Behavioral or related-wallet links are not treated "
-            "as proof of ownership."
+            "Each on-chain KOLTradeEvent is counted once using an eligible identity "
+            "attribution; events before first_seen_at are excluded and handles are "
+            "deduplicated case-insensitively. Confidence and verification use the latest "
+            "stored attribution snapshot, so historical confidence look-ahead remains. "
+            "Behavioral or related-wallet links are not treated as proof of ownership."
         ),
         "event_source": "kol_trade_events",
         "windows": windows,
@@ -317,6 +387,32 @@ async def related_wallet_candidates(
     }
     token_sets = await _token_participation(session, {wallet.id, *candidate_ids})
 
+    # Jaccard overlap says two wallets traded the same assets, not that they
+    # coordinated. Add a separate, bounded temporal-co-activity evidence signal.
+    temporal_cutoff = utcnow() - timedelta(days=90)
+    temporal_rows = (
+        await session.execute(
+            select(
+                KOLTradeEvent.analytics_wallet_id,
+                KOLTradeEvent.mint_address,
+                KOLTradeEvent.occurred_at,
+            )
+            .where(
+                KOLTradeEvent.analytics_wallet_id.in_({wallet.id, *candidate_ids}),
+                KOLTradeEvent.mint_address.in_(source_tokens),
+                KOLTradeEvent.occurred_at >= temporal_cutoff,
+            )
+            .order_by(KOLTradeEvent.occurred_at.desc())
+            .limit(20_000)
+        )
+    ).all()
+    temporal_sample_truncated = len(temporal_rows) == 20_000
+    activity: dict[tuple[int, str], set[datetime]] = defaultdict(set)
+    for wallet_id, mint, occurred_at in temporal_rows:
+        normalized_at = _as_utc(occurred_at)
+        if normalized_at is not None:
+            activity[(int(wallet_id), str(mint))].add(normalized_at)
+
     result: list[dict[str, Any]] = []
     for other_id in candidate_ids:
         other = others.get(other_id)
@@ -328,11 +424,56 @@ async def related_wallet_candidates(
             continue
         union_tokens = source_tokens | other_tokens
         similarity = len(shared_tokens) / len(union_tokens) if union_tokens else 0.0
+        temporal_gaps_minutes: list[float] = []
+        for mint in shared_tokens:
+            source_times = sorted(activity.get((wallet.id, mint), set()))
+            candidate_times = sorted(activity.get((other_id, mint), set()))
+            left = right = 0
+            minimum_gap: float | None = None
+            while left < len(source_times) and right < len(candidate_times):
+                gap = abs((source_times[left] - candidate_times[right]).total_seconds()) / 60
+                minimum_gap = gap if minimum_gap is None else min(minimum_gap, gap)
+                if source_times[left] < candidate_times[right]:
+                    left += 1
+                else:
+                    right += 1
+            if minimum_gap is not None:
+                temporal_gaps_minutes.append(minimum_gap)
+
+        (
+            coactive_tokens,
+            coactivity_ratio,
+            coactivity_score,
+            coactivity_level,
+        ) = _temporal_coactivity_assessment(
+            len(shared_tokens),
+            temporal_gaps_minutes,
+            sample_truncated=temporal_sample_truncated,
+        )
+        min_temporal_gap = min(temporal_gaps_minutes) if temporal_gaps_minutes else None
         legacy_link = legacy_by_other.get(other_id)
         result.append(
             {
                 "address": other.wallet_address,
                 "similarity_score": round(max(0.0, min(1.0, similarity)), 6),
+                "co_activity_shared_tokens_30m": coactive_tokens,
+                "co_activity_ratio_30m": (
+                    round(coactivity_ratio, 6) if coactivity_ratio is not None else None
+                ),
+                "co_activity_score": (
+                    round(coactivity_score, 2) if coactivity_score is not None else None
+                ),
+                "co_activity_level": coactivity_level,
+                "co_activity_min_gap_minutes": (
+                    round(min_temporal_gap, 2) if min_temporal_gap is not None else None
+                ),
+                "temporal_evidence": {
+                    "method": "same_mint_activity_within_30m",
+                    "lookback_days": 90,
+                    "sample_truncated": temporal_sample_truncated,
+                    "events_scanned": len(temporal_rows),
+                    "is_ownership_proof": False,
+                },
                 "shared_tokens_count": len(shared_tokens),
                 "first_interaction_date": (
                     legacy_link.first_interaction_date.isoformat()
@@ -355,6 +496,7 @@ async def related_wallet_candidates(
 
     result.sort(
         key=lambda item: (
+            item["co_activity_score"] if item["co_activity_score"] is not None else -1,
             item["similarity_score"],
             item["shared_tokens_count"],
             item["address"],

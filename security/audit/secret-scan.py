@@ -206,6 +206,12 @@ def scan_diff(base: str, head: str, findings: set[tuple[str, str]]) -> None:
 # Exact historical lines reviewed in the two local PostgreSQL CI jobs and
 # scanner unit tests. Any change of commit, path or line is still checked.
 REVIEWED_FIXTURE_LINES = {
+    ("bf77c5b825a27d0e8f875ededc6e0dcb47ec8719", ".github/workflows/x-collector-ci.yml",
+     "3f3c043803b11d9ade1b5215e88f6cf55553071982fa4942df656a5a0a91fa18"),
+    ("bf77c5b825a27d0e8f875ededc6e0dcb47ec8719", ".github/workflows/x-collector-ci.yml",
+     "8645e95baba0a4b2030a314529d2ab3ce8741b141f8651ab73fc2f691f72e966"),
+    ("bf77c5b825a27d0e8f875ededc6e0dcb47ec8719", ".github/workflows/x-collector-ci.yml",
+     "f26ecf3e621e78c62e5eafeef0a61d3b08b0816774f2f43565cc9acd8a9a09c0"),
     ("1b32a9f214b054afeb0038159775f2873f8302b4", "security/audit/secret_scan_test.py",
      "da03ac43223d248c34e39c51b3e05fac45ee7cc1671aba03c68b3cdd43949467"),
     ("1b32a9f214b054afeb0038159775f2873f8302b4", "security/audit/secret_scan_test.py",
@@ -246,7 +252,7 @@ def scan_history_lines(lines, baseline_commits: set[str], findings: set[tuple[st
             if current_commit in baseline_commits and finding in LEGACY_HISTORY_FINDINGS:
                 legacy_findings.add(finding)
             else:
-                if finding not in findings and re.fullmatch(r"[0-9a-f]{40}", current_commit or ""):
+                if re.fullmatch(r"[0-9a-f]{40}", current_commit or ""):
                     print(f"History origin {current_commit} {finding[0]} {finding[1]}", file=sys.stderr)
                 findings.add(finding)
 

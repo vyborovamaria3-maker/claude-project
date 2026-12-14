@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "network": "solana-mainnet",
+  "reviewedAt": "2026-12-13",
+  "policy": "Only stable, documented Solana program IDs are included. No exchange hot-wallet addresses are hard-coded because exchange wallets rotate and labels require current provider evidence.",
+  "sources": [
+    "https://solana.com/developers/docs/core/programs/builtin-programs",
+    "https://solana.com/developers/docs/payments/how-payments-work"
+  ],
+  "entries": [
+    {
+      "address": "11111111111111111111111111111111",
+      "name": "System Program",
+      "type": "program",
+      "category": "Native program",
+      "tags": ["system", "infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/core/programs/builtin-programs"
+    },
+    {
+      "address": "Vote111111111111111111111111111111111111111",
+      "name": "Vote Program",
+      "type": "program",
+      "category": "Native program",
+      "tags": ["consensus", "infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/core/programs/builtin-programs"
+    },
+    {
+      "address": "Stake11111111111111111111111111111111111111",
+      "name": "Stake Program",
+      "type": "program",
+      "category": "Native program",
+      "tags": ["staking", "infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/core/programs/builtin-programs"
+    },
+    {
+      "address": "Config1111111111111111111111111111111111111",
+      "name": "Config Program",
+      "type": "program",
+      "category": "Native program",
+      "tags": ["configuration", "infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/core/programs/builtin-programs"
+    },
+    {
+      "address": "ComputeBudget111111111111111111111111111111",
+      "name": "Compute Budget Program",
+      "type": "program",
+      "category": "Native program",
+      "tags": ["transaction infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/core/programs/builtin-programs"
+    },
+    {
+      "address": "AddressLookupTab1e1111111111111111111111111",
+      "name": "Address Lookup Table Program",
+      "type": "program",
+      "category": "Native program",
+      "tags": ["transaction infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/core/programs/builtin-programs"
+    },
+    {
+      "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+      "name": "Token Program",
+      "type": "program",
+      "category": "Token program",
+      "tags": ["token infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/payments/how-payments-work"
+    },
+    {
+      "address": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
+      "name": "Token-2022 Program",
+      "type": "program",
+      "category": "Token program",
+      "tags": ["token infrastructure"],
+      "sourceUrl": "https://solana.com/developers/docs/payments/how-payments-work"
+    }
+  ]
+}
