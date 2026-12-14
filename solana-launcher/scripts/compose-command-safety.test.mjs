@@ -296,6 +296,15 @@ test("production Compose CI fixtures always create the runtime env file", () => 
 });
 
 
+test("Telegram bot runtime upgrades Debian security packages before shipping", () => {
+  const runner = telegramDockerfile.split(/^FROM node:22-bookworm-slim AS runner$/m)[1];
+  assert.ok(runner, "Telegram bot must retain its explicit runtime stage");
+  assert.match(runner, /apt-get update/);
+  assert.match(runner, /apt-get upgrade -y --no-install-recommends/);
+  assert.match(runner, /rm -rf \/var\/lib\/apt\/lists\/\*/);
+  assert.match(runner, /^USER node$/m);
+});
+
 test("production frontend runtime upgrades Debian security packages before shipping", () => {
   const runner = productionFrontendDockerfile.split(/^FROM node:22-bookworm-slim AS runner$/m)[1];
   assert.ok(runner, "production frontend must retain its explicit runtime stage");
