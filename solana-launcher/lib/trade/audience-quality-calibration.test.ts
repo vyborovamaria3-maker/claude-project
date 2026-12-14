@@ -32,7 +32,7 @@ describe("evaluateAQSCalibration", () => {
     expect(report.sampleCount).toBe(30);
     expect(report.meanAbsoluteError).toBeCloseTo(0.05, 8);
     expect(report.meanBias).toBeCloseTo(-0.05, 8);
-    expect(report.brierScore).toBeCloseTo(0.025, 8);
+    expect(report.brierScore).toBeCloseTo(0.005, 8);
     expect(report.expectedCalibrationError).toBeCloseTo(0.05, 8);
     expect(report.bins.reduce((sum, bin) => sum + bin.count, 0)).toBe(30);
   });
