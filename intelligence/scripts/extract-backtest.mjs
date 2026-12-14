@@ -39,7 +39,7 @@ function unixSeconds(value){
 
 // ClickHouse may serialize UInt64 values as JSON numbers or decimal strings.
 // Keep amounts exact until the final price ratio is calculated.
-function positiveRawInteger(value){
+export function positiveRawInteger(value){
   let n;
   if(typeof value==="bigint")n=value;
   else if(typeof value==="number" && Number.isSafeInteger(value))n=BigInt(value);
@@ -62,18 +62,36 @@ async function sql(query,key,request){
 export async function fetchSample(start,key,request=fetch){
   if(!positive(start) || start+7260>Date.now()/1000)throw Error("unfinished_sample");
   if(!/^exr_[a-f0-9]{32}$/.test(key))throw Error("invalid_extract_key");
-  const window="block_date_utc >= toDate(toDateTime("+start+")) AND block_time >= toDateTime("+start+") AND block_time < toDateTime(";
-  const rawLaunches=await sql("SELECT mint,creator,signature,slot,toUnixTimestamp(block_time) AS created FROM pumpfun_token_creation WHERE "+
-    window+(start+3600)+") ORDER BY slot,mint LIMIT 100",key,request);
-  const launches=rawLaunches.map(l=>({...l,created:unixSeconds(l.created)}));
-  if(!launches.length || launches.length>100 || launches.some(l=>!isSolanaPublicKey(l.mint) ||
-     l.created===null || l.created<start || l.created>=start+3600))throw Error("invalid_launch_sample");
+  const launches=await fetchLaunches(start,start+3600,100,key,request);
+  if(!launches.length)throw Error("invalid_launch_sample");
   const end=Math.max(...launches.map(l=>l.created))+3660;
+  return {launches,trades:await fetchSwaps(launches,start,end,key,request)};
+}
+
+function marketWindow(start,end){
+  if(!positive(start) || !positive(end) || end<=start || end-start>7260)throw Error("invalid_window");
+  return "block_date_utc >= toDate(toDateTime("+start+")) AND block_time >= toDateTime("+start+") AND block_time < toDateTime("+end+")";
+}
+
+export async function fetchLaunches(start,end,limit,key,request=fetch){
+  if(!positive(limit) || limit>100)throw Error("invalid_launch_limit");
+  const rows=await sql("SELECT mint,creator,signature,slot,toUnixTimestamp(block_time) AS created FROM pumpfun_token_creation WHERE "+
+    marketWindow(start,end)+" ORDER BY slot,mint LIMIT "+limit,key,request);
+  const launches=rows.map(l=>({...l,created:unixSeconds(l.created)}));
+  if(launches.length>limit || launches.some(l=>!isSolanaPublicKey(l.mint) ||
+     l.created===null || l.created<start || l.created>=end))throw Error("invalid_launch_sample");
+  return launches;
+}
+
+export async function fetchSwaps(launches,start,end,key,request=fetch){
+  if(!launches.length || launches.length>100 || launches.some(l=>!isSolanaPublicKey(l.mint)))
+    throw Error("invalid_launch_sample");
+  const window=marketWindow(start,end);
   const mints=launches.map(l=>"'"+l.mint+"'").join(",");
 
   const pumpfunQuery="SELECT base_coin AS mint,toUnixTimestamp(block_time) AS at,"+
     " base_coin_amount AS tokens,quote_coin_amount AS lamports,signature,slot,tx_idx,signing_wallet,direction,base_coin AS baseAsset"+
-    " FROM pumpfun_all_swaps WHERE "+window+end+") AND failed=0"+
+    " FROM pumpfun_all_swaps WHERE "+window+" AND failed=0"+
     " AND quote_coin='"+sol+"' AND base_coin IN ("+mints+")"+
     " ORDER BY slot,tx_idx LIMIT 49001";
 
@@ -86,13 +104,13 @@ export async function fetchSample(start,key,request=fetch){
     "if(base_token = '"+sol+"', base_token_amount, quote_token_amount) AS lamports,"+
     "signature,slot,tx_idx,signing_wallet,direction,base_token AS baseAsset "+
     "FROM pumpswap_all_swaps "+
-    "WHERE "+window+end+") AND ("+
+    "WHERE "+window+" AND ("+
     "(base_token = '"+sol+"' AND quote_token IN ("+mints+")) "+
     "OR (quote_token = '"+sol+"' AND base_token IN ("+mints+"))"+
     ") ORDER BY slot,tx_idx LIMIT 49001";
 
   const trades=await Promise.all([sql(pumpfunQuery,key,request),sql(pumpswapQuery,key,request)]);
-  return {launches,trades:trades.flat()};
+  return trades.flat();
 }
 
 // Sequential windows keep provider request bursts bounded. Each window is one
