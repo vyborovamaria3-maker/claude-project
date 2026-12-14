@@ -1,6 +1,6 @@
 # POTAPoff / Claude Project — compact handoff
 
-**Updated:** 2026-12-13 (Europe/Istanbul)  
+**Updated:** 2026-12-14  
 **Repository:** `vyborovamaria3-maker/claude-project`  
 **Purpose:** compact continuation context for a new chat or agent. This is a working map, not a substitute for checking the live repository, PRs, source files, and automatic checks.
 
@@ -14,19 +14,15 @@
 6. Preserve independent source systems and evidence provenance. Unknown, missing, stale, partial, or truncated data must not silently become zero, neutral, complete, or safe.
 7. Distinguish facts confirmed by source/tests from assumptions and proposals.
 
-## 2. Live PR stack (re-check before continuing)
+## 2. Analytics integration snapshot
 
-Repository: `vyborovamaria3-maker/claude-project`.
+Draft #277 (`integration/analytics-audit-276`) builds on #276 (`intelligence/rating-monitor`, snapshot `9f6ca071`). Review the diff relative to that parent. The dependency chain is still open for review. This work did not change main or deploy anything.
 
-- **PR #257** — cross-launch funding work; Draft, open, not merged; branch `intelligence/cross-launch-funding`.
-- **PR #258** — multi-hop SOL funding paths; Draft, open, not merged; branch `intelligence/multi-hop-funding`; base is PR #257.
-- **PR #260** — Cross-Developer Funding Intelligence; Draft, open, not merged; branch `intelligence/cross-developer-funding`; base is PR #258.
-- **PR #262** — Wallet Source Identity and Provenance; Draft, open, not merged; branch `intelligence/wallet-label-provenance`; base is PR #260. It is a child PR; review/merge only after its parents.
-- `main` has not been changed by this work. The PRs are stacked; do not merge a child independently of its parent.
-
-The previous #258 head was `89bd476870cfb62df696edb9d265dac95593022a`. PR #258 automatic checks on that head: Intelligence CI, Intelligence foundation, verified source-producer integration, and Native social token-link CI passed. Repository Hygiene failed only at its historical-history secret scan; current-tree and PR-diff scans passed. Historical findings were redacted; provider revocation/review remains an owner-side security task. Re-check the latest automatic workflows for #260; do not reuse stale results.
-
-Latest validated PR #260 head at the start of the wallet-label work: `16b39a8c76fed6d643f1ef76b8bc46b224169302`. Its automatic Intelligence CI, Intelligence foundation/TypeScript/tests, verified source-producer integration, and Native social token-link CI passed. Repository Hygiene passed current-tree and PR-diff scans but failed on known historical-history findings; values remained redacted. PR #262 CI must be checked against its latest HEAD before relying on results.
+- The parent stack includes #242–252, #256–258, #260–261, #263–266 and #270–276. See #261 for reconciliation of #255 and #259.
+- #277 incorporates the native SOL flow graph from #253 and turnover analysis from #254, including their tests. The workflow path-filter edit from #253 is excluded. Keep existing CI when reviewing the graph and verify graph-only trigger coverage separately.
+- #262 contributes wallet source provenance. Three-hop sources participate alongside direct, relay and longer routes. Helius metadata lookup is opt-in. Default and test paths stay offline.
+- #267 and #269 overlap on partial view data. Keep paired evidence, zero versus missing observations and nullable AQS from the parent stack alongside the KOL and identity features from #269 (snapshot `b506c6a9`). #268 was closed. Keep the newer dependency pins and container safeguards from #276.
+- History checks distinguish reviewed synthetic CI service lines and scanner fixtures by commit, file and line digest. Current-tree and PR-diff scans still apply. Check the Actions run for the current head before making any release decision.
 
 ## 3. Project architecture to preserve
 
@@ -119,11 +115,7 @@ No wallet-research PR authorizes production deployment, database migration, trad
 
 ## 8. Next actions
 
-1. Re-fetch PR #262 and confirm its current base/head, mergeability, changed-file list, and latest automatic Actions runs.
-2. Inspect the Helius label adapter tests, static program registry validation, and HTML escaping; do not call the paid provider during CI.
-3. Verify the cross-developer assessment distinguishes known exchange/infrastructure roots from unclassified roots without deleting raw overlap counts.
-4. Inspect failed job logs. Current-tree and PR-diff secret scans must pass; historical-history findings are known pre-audit debt requiring owner-side review.
-5. Keep AQS and the real-subscriber-quality metric unchanged.
-6. Leave PRs Draft and do not merge/deploy unless the user explicitly authorizes it.
-
-**Potential future direction (proposal, not an approved implementation):** improve source-address provenance/labels for known exchanges and infrastructure, then build cautious funding-group clusters with explicit evidence confidence and coverage. Never infer coordination from address overlap alone.
+1. Compare draft #277 with the latest #276 and #269 heads. Review any changes since the snapshots above and verify the automatic checks for the exact integration commit.
+2. Check KOL pages with zero and unknown views, sparse samples, partial valuation and missing AQS. Confirm that the CLI and HTML distinguish source labels from evidence of shared ownership.
+3. Validate graph-only workflow coverage and review remaining pre-audit credential rotation with the owner. Keep raw secrets out of reports.
+4. Before any future merge, review the full stack against main and agree on merge order. A clean diff against #276 alone cannot establish compatibility with main.

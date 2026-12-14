@@ -183,7 +183,8 @@ function printReport(r) {
   if(crossDev.currentDeveloperCreatorPairs.length)console.table(crossDev.currentDeveloperCreatorPairs.map(pair=>({
     "Разработчик A":pair.creatorA,"Разработчик B":pair.creatorB,
     "Общих источников":pair.sharedRootCount,"Прямых":pair.sharedDirectSourceCount,
-    "Relay":pair.sharedRelayRootCount,"Multi-hop":pair.sharedMultiHopRootCount,
+    "Relay":pair.sharedRelayRootCount,"Три шага":pair.sharedThreeHopRootCount,
+    "Multi-hop":pair.sharedMultiHopRootCount,
   })));
   if(r.walletLabels){
     const labels=r.walletLabels;

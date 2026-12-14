@@ -73,6 +73,7 @@ test("Helius batch identity enriches exchange and unknown rows with provenance a
   });
   assert.equal(request.url,"https://api.helius.xyz/v1/wallet/batch-identity");
   assert.equal(request.options.method,"POST");
+  assert.equal(request.options.redirect,"error");
   assert.equal(request.options.headers["X-Api-Key"],"test-secret");
   assert.equal(request.url.includes("test-secret"),false);
   assert.deepEqual(JSON.parse(request.options.body),{addresses:[a,b]});

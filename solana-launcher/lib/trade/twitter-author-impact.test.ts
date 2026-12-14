@@ -71,7 +71,7 @@ describe("twitter author impact", () => {
     expect(summary.sampleCount).toBe(2);
     expect(summary.knownViewsCount).toBe(1);
     expect(summary.engagementPerView).toBeCloseTo(680 / 10_000, 8);
-    expect(summary.engagementPerFollower).toBeCloseTo(7_480 / 50_000, 8);
+    expect(summary.engagementPerFollower).toBeCloseTo((680 + 6_800) / 2 / 50_000, 8);
   });
 
   it("summarizes audience reaction metrics", () => {
@@ -113,6 +113,13 @@ describe("twitter author impact", () => {
 describe("paired reaction evidence", () => {
   const post = { id: "a", timestamp: null, viewsKnown: true, views: 100, likes: 10,
     retweets: 0, replies: 0, quotes: 0, bookmarks: 0 };
+
+  it("keeps engagement per follower on a per-post basis", () => {
+    const one = summarizeReactions([post], 100);
+    const two = summarizeReactions([post, { ...post, id: "b" }], 100);
+    expect(one.engagementPerFollower).toBeCloseTo(0.1, 8);
+    expect(two.engagementPerFollower).toBe(one.engagementPerFollower);
+  });
 
   it("weights by views and excludes incomplete pairs from both totals", () => {
     const result = summarizeReactions([

@@ -143,7 +143,7 @@ async function fetchHeliusBatch(addresses, apiKey, fetchImpl, timeoutMs) {
   timer.unref?.();
   try {
     const response = await fetchImpl(HELIUS_IDENTITY_URL,{
-      method:"POST",
+      method:"POST",redirect:"error",
       headers:{"content-type":"application/json","X-Api-Key":apiKey},
       body:JSON.stringify({addresses}),
       signal:controller.signal,

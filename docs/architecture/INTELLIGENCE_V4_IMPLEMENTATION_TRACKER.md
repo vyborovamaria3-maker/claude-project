@@ -6,6 +6,10 @@ Implementation: PR #243; branch intelligence/v4-foundation.
 
 The owner requested comprehensive modernization. The changes below are deliberately bounded; no claim is made that the entire roadmap is implemented. Existing source databases, outbox contracts, trading runtime and applied migrations remain intact. No manual CI dispatch, merge, live deployment or trading.
 
+## Integration follow-up, 2026-12-14
+
+Draft #277 on #276 includes the #253 native SOL graph and #254 turnover analytics alongside wallet labels from #262 and selected KOL changes from #269. The #253 workflow path filter is still separate. The #261 notes below describe that earlier snapshot. See [the handoff](POTAPOFF_CONTEXT_COMPACT.md) for review scope and remaining checks.
+
 ## Implemented code changes (acceptance pending)
 
 | Commit | Scope |
