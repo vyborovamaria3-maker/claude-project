@@ -95,6 +95,19 @@ class SecretScanTests(unittest.TestCase):
         )
         self.assertEqual(findings, {(path, "postgres-credential-url")})
 
+    def test_history_reports_origin_without_the_matching_value(self):
+        from io import StringIO
+        stream = StringIO()
+        commit = "c" * 40
+        token = "sk-" + "z" * 32
+        with patch("sys.stderr", stream):
+            secret_scan.scan_history_lines(
+                ["commit " + commit, "+++ b/fixture.py", "+value=" + token],
+                set(), set(), set(),
+            )
+        self.assertIn(commit, stream.getvalue())
+        self.assertNotIn(token, stream.getvalue())
+
     def test_database_url_credentials_are_detected(self):
         findings = set()
         database_url = "postgresql://service:" + "verylong" + "secret" + "@db.example:5432/app"

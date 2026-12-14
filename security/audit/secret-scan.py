@@ -223,6 +223,8 @@ def scan_history_lines(lines, baseline_commits: set[str], findings: set[tuple[st
             if current_commit in baseline_commits and finding in LEGACY_HISTORY_FINDINGS:
                 legacy_findings.add(finding)
             else:
+                if finding not in findings and re.fullmatch(r"[0-9a-f]{40}", current_commit or ""):
+                    print(f"History origin {current_commit} {finding[0]} {finding[1]}", file=sys.stderr)
                 findings.add(finding)
 
 
