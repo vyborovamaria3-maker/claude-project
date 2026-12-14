@@ -107,7 +107,7 @@ async function readAudiences(tx, platform, ids, from, now) {
 }
 
 // Source and market readers are supplied by the caller. No cross-database writes.
-export async function sourceReport(platform, tx, market, now, sales=new Map()) {
+export async function sourceReport(platform, tx, market, now, sales=new Map(), capture=false) {
   if (!["tg","x"].includes(platform) || !Number.isSafeInteger(now)) throw new TypeError("invalid_report_options");
   const from = new Date(now - policy.windowDays*86400000);
   const {rows} = await tx.query(firstMentions[platform],[from,new Date(now),limit+1]);
@@ -129,6 +129,10 @@ export async function sourceReport(platform, tx, market, now, sales=new Map()) {
   const sources = rankSources(platform,calls,audience,now)
     .map(row=>({...row,timing:timing.get(row.source),label:labels.get(row.source)?.label ?? null}));
   return {
+    ...(capture?{recentMentions:calls.filter(c=>!c.forwarded && c.published>now-360000 &&
+      c.received>=c.published).map(({mint,source,published,received})=>({
+        mint,source,published,received,timingScore:timing.get(source).score,
+      }))}:{}),
     platform,timingPolicy,timingRanked:sources.filter(s=>s.timing.rank!==null).length, invalidMintPairs:rows.length-calls.length, total:sources.length,
     ranked:sources.filter(s=>s.rank!==null).length,
     marketRanked:sources.filter(s=>s.marketRank!==null).length, sources,

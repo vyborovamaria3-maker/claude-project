@@ -1,4 +1,5 @@
-import {readFileSync} from "node:fs";
+import {socialSnapshots} from "./unified-rating.mjs";
+import {appendFileSync,readFileSync} from "node:fs";
 import {indexCreatorSales} from "./source-timing.mjs";
 import { parseArgs } from "node:util";
 import pg from "pg";
@@ -8,11 +9,12 @@ import { sourceReport } from "./source-ranking-report.mjs";
 
 async function main() {
   const {values} = parseArgs({options:{
+    "signal-archive":{type:"string"},
     "wallet-report":{type:"string",multiple:true},
     platform:{type:"string",default:"both"}, json:{type:"boolean"}, help:{type:"boolean"},
   }});
   if (values.help) {
-    console.log("sources:rank [--platform tg|x|both] [--json] [--wallet-report file.json] | TG_SOURCE_DATABASE_URL for market data, X_SOURCE_DATABASE_URL for X");
+    console.log("sources:rank [--platform tg|x|both] [--json] [--signal-archive file.ndjson] [--wallet-report file.json] | TG_SOURCE_DATABASE_URL for market data, X_SOURCE_DATABASE_URL for X");
     return;
   }
   if (!["both","tg","x"].includes(values.platform)) throw new TypeError("invalid_platform");
@@ -27,12 +29,20 @@ async function main() {
   }
   try {
     const now = Date.now(), reports = [];
+    const archive=values["signal-archive"];
     const wallets=values["wallet-report"]??[];
     const sales=indexCreatorSales(wallets.map(file=>JSON.parse(readFileSync(file,"utf8"))),now);
     const tg = await reader("tg");
-    if (values.platform !== "x") reports.push(await sourceReport("tg",tg,tg,now,sales));
-    if (values.platform !== "tg") reports.push(await sourceReport("x",await reader("x"),tg,now,sales));
+    if (values.platform !== "x") reports.push(await sourceReport("tg",tg,tg,now,sales,!!archive));
+    if (values.platform !== "tg") reports.push(await sourceReport("x",await reader("x"),tg,now,sales,!!archive));
     for (const client of clients) await client.query("COMMIT");
+    if(archive){
+      const capturedAt=Date.now();
+      const snapshots=socialSnapshots(reports,now,capturedAt);
+      if(snapshots.length)appendFileSync(archive,snapshots.map(r=>JSON.stringify(r)+"\n").join(""),{mode:0o600});
+      for(const report of reports)delete report.recentMentions;
+      console.error("Сохранено наблюдений за источниками —",snapshots.length);
+    }
     if (values.json) {
       console.log(JSON.stringify({asOf:new Date(now),policy,walletReports:wallets.length,walletReportsWithFirstSale:sales.size,
         interpretation:"current_stored_sample_unvalidated_descriptive_only",reports}, null, 2));

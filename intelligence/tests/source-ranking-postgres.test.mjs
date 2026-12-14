@@ -1,3 +1,4 @@
+import {socialSnapshots} from "../scripts/unified-rating.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -116,6 +117,20 @@ test("rank native X and TG samples with the same market snapshots in PostgreSQL"
           assert.equal(source.audience.accountAgeDays,null);
         }
       }
+    }
+    // Move the missing-exit mint into the capture window. Reposts remain excluded.
+    await client.query(`
+      UPDATE tg_token_mentions SET message_date='2026-11-03 23:57Z',
+        observed_at='2026-11-03 23:58Z' WHERE message_id IN (21,22);
+      UPDATE archive_posts SET posted_at='2026-11-03 23:57Z',
+        first_received_at='2026-11-03 23:58Z' WHERE substring(id from 17) IN ('21','22');
+    `);
+    for(const platform of ["tg","x"]){
+      const report=await sourceReport(platform,client,client,now,new Map(),true);
+      const rows=socialSnapshots([report],now,now+1000);
+      assert.equal(rows.length,2);
+      assert.equal(new Set(rows.map(r=>r.source)).size,2);
+      assert.ok(rows.every(r=>r.timingScore===95.24 && r.source.startsWith(platform+":")));
     }
   } finally {
     await client.query("ROLLBACK");

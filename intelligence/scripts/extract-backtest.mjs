@@ -1,3 +1,4 @@
+import {unifiedRating,ratingTable} from "./unified-rating.mjs";
 import {riskTable} from "./manipulation-risk.mjs";
 import {launchReview} from "./launch-review.mjs";
 import {rankDevelopers,observeEarly} from "./developer-ranking.mjs";
@@ -151,6 +152,7 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[],audit){
     if(age>=3600 && age<3660)row.exit.push(trade);
   }
   for(const r of reports){
+    if(typeof r?.tokenId!=="string" || r.kind==="source-mention-v1")continue;
     const row=byMint.get(r.tokenId?.replace(/^solana:/,""));
     if(!row || r.tokenId!=="solana:"+row.mint || !isWalletCreator(row.creator) ||
        r.creator?.address!==row.creator || r.window?.start!==row.created ||
@@ -178,6 +180,8 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[],audit){
     if(row.exit.length)stats.withExit++;
     const first=row.snapshots.sort((a,b)=>a.age-b.age)[0];
     const usable=first && !row.snapshots.some(s=>s.age===first.age && s.score!==first.score);
+    row.smartSnapshot=usable?first:null;
+    row.smartConflict=!!first && !usable;
     if(usable)stats.withSignal++;
     if(!row.entry.length || !row.exit.length)continue;
     stats.paired++;
@@ -221,8 +225,15 @@ export function evaluate({launches,trades,sampleStarts=[]},reports=[],audit){
   const signalSample=sample.filter(r=>r.score!==null);
   const bands=[[0,0],[0,10],[10,25],[25,100]].map(([lo,hi])=>({lo,hi,
     ...group(signalSample.filter(r=>hi===0?r.score===0:r.score>lo && r.score<=hi))}));
+  let research={};
+  if(audit){
+    const review=launchReview(byMint.values(),audit);
+    const developers=rankDevelopers(byMint.values(),sample,audit);
+    research={launchReview:review,developerRanking:developers,
+      unifiedRating:unifiedRating(byMint,reports,review,developers)};
+  }
   return {
-    ...(audit?{launchReview:launchReview(byMint.values(),audit),developerRanking:rankDevelopers(byMint.values(),sample,audit)}:{}),
+    ...research,
     sampleStarts,stats,pairedBaseline:group(sample),signalMatchedBaseline:group(signalSample),bands,
     uncertainty:"Wilson 95% intervals describe the observed positive-return proportion only; they do not correct selection bias or establish predictive significance.",
     calibration:"research_only",sample
@@ -234,8 +245,10 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
     const starts=parseSampleStarts(process.argv[2]);
     const args=process.argv.slice(3);
     const table=args.includes("--risk-table");
-    if(table && !args.includes("--rpc"))throw Error("risk_table_requires_rpc");
-    const paths=args.filter(x=>x!=="--rpc" && x!=="--risk-table");
+    const ratings=args.includes("--rating-table");
+    if((ratings || table) && !args.includes("--rpc"))throw Error("table_requires_rpc");
+    if(ratings && table)throw Error("invalid_arguments");
+    const paths=args.filter(x=>x!=="--rpc" && x!=="--risk-table" && x!=="--rating-table");
     if(paths.length>1)throw Error("invalid_arguments");
     const reports=paths.length?lines(readFileSync(paths[0],"utf8")):[];
     const data=await fetchSamples(starts,process.env.EXTRACT_API_KEY);
@@ -245,10 +258,11 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
       data.launches=data.launches.map((l,i)=>({...l,creator:audit[i].creatorSigned?audit[i].creator:null}));
     }
     const report=evaluate(data,reports,audit);
-    console.log(table?riskTable(report.launchReview):
+    if(ratings)console.log(ratingTable(report.unifiedRating));
+    else console.log(table?riskTable(report.launchReview):
       JSON.stringify({...report,rpc:audit?rpcCoverage(audit):undefined,audit},null,2));
   }catch(e){
-    console.error(e.message==="risk_table_requires_rpc"?"--risk-table требует --rpc":/^extract_http_\d+$/.test(e.message)?e.message:"extract_backtest_failed");
+    console.error(e.message==="table_requires_rpc"?"Для вывода таблицы требуется --rpc":/^extract_http_\d+$/.test(e.message)?e.message:"extract_backtest_failed");
     process.exitCode=1;
   }
 }
