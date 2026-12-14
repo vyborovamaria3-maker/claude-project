@@ -123,10 +123,10 @@ export async function GET(request: NextRequest) {
         historyMode: timeline.historyMode,
       },
       methodology: {
-        estimate: "heuristic_range_not_verified_follower_identity",
+        estimate: "uncalibrated_heuristic_not_probability",
         signals: "profile health, observed reach, engagement, consistency and engagement per follower",
         missingViews: "unknown observations are excluded from reach averages, not counted as zero views",
-        limitation: "This does not inspect individual followers and cannot prove that any follower is real or fake.",
+        limitation: "Uncalibrated heuristic only. The organic range is not independently validated, does not inspect individual followers, and cannot prove that any follower is real or fake.",
       },
     });
   } catch {
