@@ -27,6 +27,7 @@ const celery = read("backend/app/tasks/celery_app.py");
 const page = read("app/trade/kols-twitter/page.tsx");
 const resolver = read("lib/kols/resolver.ts");
 const audienceRoute = read("app/api/kols/audience-quality/route.ts");
+const walletScoresRoute = read("app/api/kols/wallet-scores/route.ts");
 const audiencePanel = read("components/trade/KOLAudienceQualityPanel.tsx");
 const audiencePage = read("app/trade/kols-twitter/[handle]/page.tsx");
 const audienceScore = read("lib/trade/audience-quality-score.ts");
@@ -122,6 +123,14 @@ assert(
     resolver.includes("bs58.decode(trimmed).length === 32") &&
     resolver.includes("AbortSignal.timeout"),
   "KOL identity resolution must use production providers with bounded requests",
+);
+
+assert(
+  walletScoresRoute.includes("checkRateLimit") &&
+    walletScoresRoute.includes("getClientIp") &&
+    walletScoresRoute.includes("Too many wallet-score requests") &&
+    walletScoresRoute.includes("X-KOL-Internal-Key"),
+  "Public wallet-score proxy must rate-limit callers and keep the internal credential server-side",
 );
 
 assert(
