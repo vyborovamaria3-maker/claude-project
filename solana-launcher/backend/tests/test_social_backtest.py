@@ -313,19 +313,19 @@ def test_high_social_risk_blocks_winner_even_with_high_score() -> None:
     samples = [
         BacktestSample(MINT, NOW, 1, feature(90, risk=90), outcome(True, 3.0)),
         BacktestSample(
-            MINT[:-1] + "A", NOW + timedelta(days=1), 1, feature(80, risk=20), outcome(True, 2.5)
+            MINT[:-1] + "A", NOW + timedelta(days=9), 1, feature(80, risk=20), outcome(True, 2.5)
         ),
         BacktestSample(
-            MINT[:-1] + "B", NOW + timedelta(days=2), 1, feature(50), outcome(False, 1.1)
+            MINT[:-1] + "B", NOW + timedelta(days=6), 1, feature(50), outcome(False, 1.1)
         ),
         BacktestSample(
-            MINT[:-1] + "C", NOW + timedelta(days=3), 1, feature(45), outcome(False, 1.1)
+            MINT[:-1] + "C", NOW + timedelta(days=9), 1, feature(45), outcome(False, 1.1)
         ),
         BacktestSample(
-            MINT[:-1] + "D", NOW + timedelta(days=4), 1, feature(42), outcome(False, 1.1)
+            MINT[:-1] + "D", NOW + timedelta(days=12), 1, feature(42), outcome(False, 1.1)
         ),
         BacktestSample(
-            MINT[:-1] + "E", NOW + timedelta(days=5), 1, feature(40), outcome(False, 1.1)
+            MINT[:-1] + "E", NOW + timedelta(days=15), 1, feature(40), outcome(False, 1.1)
         ),
     ]
     report = evaluate_samples(samples, train_fraction=0.84)
