@@ -22,7 +22,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 
 ## Executive summary
 
-**9 distinct findings recorded:** 1 conditional P1, 8 P2. The report is source-level only; it is not a substitute for running regression tests or validating deployment configuration.
+**17 distinct findings recorded:** 1 conditional P1 and 16 P2. Several are now under remediation in separate PRs; the source-level findings remain open until those PRs are reviewed and merged. This report is not a substitute for validating the actual production topology.
 
 | ID | Severity | Area | Main risk |
 |---|---|---|---|
@@ -32,9 +32,17 @@ No production database, live service, external account, RPC payment, Telegram/X 
 | CR-004 | P2 | Backtest validity | Training labels overlap the holdout interval |
 | CR-005 | P2 | Solana payments | Memo is matched as an arbitrary transaction substring |
 | CR-006 | P2 | Authentication throttling | Redis failure silently downgrades sensitive auth limits to local memory |
-| CR-008 | P2 | Admin task queue | Worker thread can die on completion persistence failure |
-| CR-009 | P2 | Admin MFA | TOTP time-step can be replayed |
-| CR-010 | P1/P2 | AMP management API | Root management routes bypass API-key auth under unsafe defaults |
+| CR-007 | P2 | Admin task queue | Worker thread can die on completion persistence failure |
+| CR-008 | P2 | Admin MFA | TOTP time-step can be replayed |
+| CR-009 | P1 conditional | AMP management API | Root management routes bypass API-key auth under unsafe defaults |
+| CR-010 | P2 | Solana subscription payments | Payment orders have no explicit expiry policy |
+| CR-011 | P2 | Telegram Mini App | Frontend/backend signed-initData contract mismatch |
+| CR-012 | P2 | Telegram Mini App onboarding | Concurrent first-time user creation can race |
+| CR-013 | P2 | Solana Pay | Reference is not bound to the matching transfer instruction |
+| CR-014 | P2 | Helius webhook | Floating-point amount prefilter can reject before exact on-chain verification |
+| CR-015 | P2 | SOL payment verification | Inner System Program transfers are ignored |
+| CR-016 | P2 | Solana Pay | Reference lookup scans only the newest 20 signatures |
+| CR-017 | P2 | Frontend build reproducibility | Mini App frontend lockfile is out of sync with package.json |
 
 ## Confirmed findings
 
