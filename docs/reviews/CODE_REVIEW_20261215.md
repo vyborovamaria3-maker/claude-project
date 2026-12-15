@@ -147,6 +147,17 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Pass Telegram WebApp `initData` from the client (not the user ID as an authentication substitute) to the payment endpoint and as the required status header. Update API types and add an integration test that exercises the real frontend request shape against both backend handlers. Do not restore trust in caller-supplied `telegramId`; the backend must derive identity from verified initData.
 - **Confidence:** High; request and handler contracts were inspected directly.
 
+## Additional payment and onboarding findings
+
+
+### CR-013 — Concurrent first-time Telegram Mini App requests can race user creation and fail checkout
+- **Severity:** P2 — Medium (availability / first-use reliability)
+- **Files:** telegram-miniapp/backend-new/src/services/db.ts:7-19; telegram-miniapp/backend-new/src/controllers/subscriptionController.ts:21-35
+- **Evidence:** getOrCreateUser performs findUnique followed by create as two separate database operations. The schema correctly makes telegramId unique, but the operation is not an atomic upsert and does not catch/re-read after a unique-constraint conflict. Two simultaneous first requests from the same Telegram account (for example, repeated taps/retries or parallel app initialization) can both observe no user; one insert succeeds and the other fails with a unique constraint error. createPaymentHandler catches this as a generic 500, so the losing request fails instead of reusing the newly created user.
+- **Impact:** Intermittent payment creation failures for first-time users under concurrent requests. This is not an identity bypass because Telegram initData is still verified and the unique constraint prevents duplicate user rows.
+- **Recommendation:** Replace find-then-create with Prisma upsert keyed by telegramId, or catch P2002 and re-read the user. Preserve username update semantics deliberately and add a concurrency test that issues parallel first-time create requests and asserts both resolve to the same user.
+- **Confidence:** High; direct function and unique schema constraint inspection.
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
