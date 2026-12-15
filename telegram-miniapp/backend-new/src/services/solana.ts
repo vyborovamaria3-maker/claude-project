@@ -40,6 +40,7 @@ type RpcTransaction = {
     preTokenBalances?: TokenBalance[];
     postTokenBalances?: TokenBalance[];
     logMessages?: string[] | null;
+    innerInstructions?: Array<{ instructions?: unknown[] }>;
   } | null;
   transaction?: {
     message?: {
@@ -47,6 +48,35 @@ type RpcTransaction = {
     };
   };
 };
+
+const SOLANA_MEMO_PROGRAM_IDS = new Set([
+  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr',
+  'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Require the payment memo as the exact parsed payload of a canonical Solana
+ * Memo Program instruction. Transaction logs and unrelated instruction data
+ * are deliberately not accepted as proof of memo inclusion.
+ */
+export function hasExpectedMemoInstruction(tx: RpcTransaction, expectedMemo: string): boolean {
+  const topLevel = tx.transaction?.message?.instructions ?? [];
+  const inner = (tx.meta?.innerInstructions ?? []).flatMap(
+    (group) => group.instructions ?? []
+  );
+
+  return [...topLevel, ...inner].some((instruction) => {
+    if (!isRecord(instruction)) return false;
+    if (typeof instruction.programId !== 'string' || !SOLANA_MEMO_PROGRAM_IDS.has(instruction.programId)) {
+      return false;
+    }
+    return typeof instruction.parsed === 'string' && instruction.parsed === expectedMemo;
+  });
+}
 
 type RpcResponse = {
   error?: unknown;
@@ -136,7 +166,7 @@ export async function verifyFinalizedUsdtPayment(
     return false;
   }
 
-  if (!JSON.stringify(tx).includes(memo)) {
+  if (!hasExpectedMemoInstruction(tx, memo)) {
     return false;
   }
 
