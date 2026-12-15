@@ -125,6 +125,17 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High for the auth bypass/default configuration combination; actual external exploitability depends on deployment network reachability and whether the operator overrides either default.
 
 
+## Payment-subsystem findings
+
+
+### CR-011 — Solana subscription orders have no payment expiry and remain payable indefinitely
+- **Severity:** P2 — Medium (checkout integrity / stale-price acceptance)
+- **Files:** solana-launcher/backend/app/models/subscription_order.py; solana-launcher/backend/app/services/subscriptions.py:create_subscription_order/complete_subscription_order; solana-launcher/app/api/miniapp/verify-payment/route.ts:48-91
+- **Evidence:** The subscription order model has created_at but no expires_at. Paid orders are created with status pending and completion accepts any pending order; it checks no maximum age. The mini-app payment verifier also checks only pending status and searches the reference history without an expiry bound (created_at is used only to ignore transactions older than five minutes before order creation). Therefore a pending checkout can remain valid indefinitely, including after plan prices, wallet configuration or commercial terms have changed.
+- **Impact:** A user can complete a stale payment request long after the intended checkout window and still receive the entitlement under the original amount/duration. This creates support and pricing-integrity problems and increases the time window for accidental payment to old references. It is not evidence that an unrelated payment can be attributed to the order: the unique reference and exact amount checks remain in place.
+- **Recommendation:** Add an explicit expires_at to the order schema and migration; set it at creation (for example 30 minutes), return it to the client, reject expired orders in both the read/verify and completion paths using a database-side conditional update, and mark expired pending orders as expired/cancelled through a scheduled cleanup. Add tests for exact expiry boundary, delayed RPC verification crossing expiry, and concurrent verify/complete attempts.
+- **Confidence:** High; model and lifecycle code contain no expiry field or age guard.
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
