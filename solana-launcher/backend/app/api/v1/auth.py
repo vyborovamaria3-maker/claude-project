@@ -29,6 +29,7 @@ from app.services.auth import (
     LoginResult,
     build_phantom_message,
     create_auth_log,
+    consume_phantom_nonce,
     generate_nonce,
     get_user_by_telegram_id,
     get_user_by_wallet,
@@ -223,6 +224,20 @@ async def phantom_verify(
             detail="Invalid credentials",
         ) from None
 
+    consumed = await consume_phantom_nonce(
+        session,
+        user_id=user.id,
+        nonce=payload.nonce,
+        now=datetime.now(UTC),
+    )
+    if not consumed:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        ) from None
+
+    # Keep the ORM identity map consistent with the conditional SQL UPDATE.
     user.nonce = None
     user.nonce_expires_at = None
     user = await sync_login_metadata(session, user, ip_address=ip_address, source="phantom")
