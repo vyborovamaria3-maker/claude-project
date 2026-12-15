@@ -99,6 +99,40 @@ async def test_phantom_signature_is_valid_once(client):
 
 
 @pytest.mark.asyncio
+async def test_telegram_user_get_or_create_is_idempotent(test_app):
+    from sqlalchemy import func, select
+
+    from app.services.auth import get_or_create_telegram_user
+
+    async with test_app.state.sessionmaker() as session:
+        first = await get_or_create_telegram_user(
+            session,
+            telegram_id="987654321",
+            username="first_name",
+            first_name="First",
+        )
+        await session.commit()
+        first_id = first.id
+
+        second = await get_or_create_telegram_user(
+            session,
+            telegram_id="987654321",
+            username="updated_name",
+            first_name="Updated",
+        )
+        await session.commit()
+
+        count = await session.scalar(
+            select(func.count()).select_from(User).where(User.telegram_id == "987654321")
+        )
+
+    assert second.id == first_id
+    assert second.telegram_username == "updated_name"
+    assert second.first_name == "Updated"
+    assert count == 1
+
+
+@pytest.mark.asyncio
 async def test_telegram_callback_rejects_unsigned_identity(client):
     response = await client.post(
         "/api/v1/auth/telegram/callback",
