@@ -73,6 +73,26 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High; direct call-path confirmation.
 
 
+## Fourth-pass findings
+
+
+### CR-007 — Telegram WebApp initData accepts future-dated signed auth_date
+- **Severity:** P2 — Medium (authentication freshness / replay window)
+- **Files:** solana-launcher/backend/app/services/auth.py:108-117
+- **Evidence:** The verifier parses the signed auth_date and rejects only when now - auth_date > max_age. There is no upper-bound check for auth_date > now + allowed_clock_skew. Existing auth tests generate current timestamps and test invalid/old signatures, but do not cover future timestamps or the age boundary.
+- **Impact:** A correctly signed payload carrying a future timestamp is accepted and can remain within the freshness window longer than intended. This is a hardening gap rather than a demonstrated way to forge a Telegram signature: an attacker still needs a valid signed payload.
+- **Recommendation:** Reject future timestamps beyond a small explicit clock-skew allowance (e.g. 60 seconds), validate max_age_hours > 0, and add tests for future skew, exact boundary, stale payload and malformed timestamp.
+- **Confidence:** High; direct condition and test coverage review.
+
+### CR-008 — Admin PostgreSQL task worker permanently exits if task completion persistence fails
+- **Severity:** P2 — Medium (background-processing availability)
+- **Files:** admin-site/app/postgres_task_queue.py:304-353
+- **Evidence:** _worker_loop catches database errors around connection/claim, but calls _finish() after the handler in the handler's except/else branches without a surrounding database-error recovery boundary. If the completion/failure UPDATE fails (transient PostgreSQL outage, serialization error, connection loss), the exception escapes the thread. There is no worker supervisor/restart loop; ready() then sees fewer live workers than configured and the queue stops accepting work.
+- **Impact:** A transient failure at the final persistence step can permanently reduce worker capacity until the application process is restarted. The task remains running until its lease is recovered, but the dead worker is not recreated.
+- **Recommendation:** Catch and classify _finish persistence failures, close/recreate the connection and retry with bounded backoff while preserving the lease token; add a supervisor that restarts dead workers. Ensure task handlers are idempotent because execution may have completed even if result persistence failed. Add a test injecting a one-shot _finish database error and assert worker count returns to configured capacity and task state is eventually reconciled.
+- **Confidence:** High; direct worker control-flow inspection.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
