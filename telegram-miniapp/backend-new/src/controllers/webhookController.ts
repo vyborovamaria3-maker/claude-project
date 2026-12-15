@@ -1,36 +1,18 @@
 import crypto from 'node:crypto';
 import { Request, Response } from 'express';
 import { config } from '../config';
+import { hasMerchantUsdtTransfer, type TokenTransfer } from '../services/helius-transfer';
 import { isValidSignature, verifyFinalizedUsdtPayment } from '../services/solana';
 import {
   getPaymentByMemo,
   confirmPaymentAndExtendSubscription,
 } from '../services/db';
 
-export interface TokenTransfer {
-  mint: string;
-  toUserAccount: string;
-  fromUserAccount: string;
-  tokenAmount: number;
-}
-
-interface HeliusTransaction {
+export interface HeliusTransaction {
   signature: string;
   type: string;
   memo?: string;
   tokenTransfers?: TokenTransfer[];
-}
-
-/**
- * Helius is only a notification source. Its floating-point tokenAmount is not
- * payment evidence; the finalized RPC verifier checks the exact raw-unit delta.
- */
-export function hasMerchantUsdtTransfer(transfers: TokenTransfer[] | undefined): boolean {
-  return Boolean(transfers?.some(
-    (transfer) =>
-      transfer.mint === config.usdtMint &&
-      transfer.toUserAccount === config.merchantWallet
-  ));
 }
 
 function secureEqual(received: string | undefined, expected: string) {
