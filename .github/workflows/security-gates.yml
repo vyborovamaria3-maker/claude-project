@@ -190,3 +190,8 @@ jobs:
         run: npm run build
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high
+      - name: Build Mini App frontend against the signed-initData API contract
+        working-directory: telegram-miniapp/frontend
+        run: |
+          npm ci
+          npm run build
