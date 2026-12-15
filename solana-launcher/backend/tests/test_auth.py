@@ -11,9 +11,9 @@ from nacl.signing import SigningKey
 from sqlalchemy import select
 
 
-def signed_telegram_init_data(bot_token: str, user: dict) -> str:
+def signed_telegram_init_data(bot_token: str, user: dict, *, auth_date: int | None = None) -> str:
     payload = {
-        "auth_date": str(int(time.time())),
+        "auth_date": str(int(time.time()) if auth_date is None else auth_date),
         "query_id": "test-query",
         "user": json.dumps(user, separators=(",", ":")),
     }
@@ -96,6 +96,56 @@ async def test_phantom_signature_is_valid_once(client):
     replay = await client.post("/api/v1/auth/phantom/verify", json=payload)
     assert replay.status_code == 401
     assert replay.json()["detail"] == "Invalid credentials"
+
+
+def test_telegram_init_data_rejects_future_auth_date():
+    from app.services.auth import verify_telegram_init_data
+
+    bot_token = "123456:test-token"
+    init_data = signed_telegram_init_data(
+        bot_token,
+        {"id": 42, "username": "future"},
+        auth_date=int(time.time()) + 121,
+    )
+
+    with pytest.raises(ValueError, match="in the future"):
+        verify_telegram_init_data(
+            init_data=init_data,
+            bot_token=bot_token,
+            max_age_hours=24,
+        )
+
+
+def test_telegram_init_data_accepts_small_clock_skew():
+    from app.services.auth import verify_telegram_init_data
+
+    bot_token = "123456:test-token"
+    init_data = signed_telegram_init_data(
+        bot_token,
+        {"id": 43, "username": "slight-skew"},
+        auth_date=int(time.time()) + 60,
+    )
+
+    user_data, _ = verify_telegram_init_data(
+        init_data=init_data,
+        bot_token=bot_token,
+        max_age_hours=24,
+    )
+    assert user_data["id"] == 43
+
+
+def test_telegram_init_data_rejects_non_positive_max_age():
+    from app.services.auth import verify_telegram_init_data
+
+    bot_token = "123456:test-token"
+    init_data = signed_telegram_init_data(bot_token, {"id": 44})
+
+    with pytest.raises(ValueError, match="must be positive"):
+        verify_telegram_init_data(
+            init_data=init_data,
+            bot_token=bot_token,
+            max_age_hours=0,
+        )
 
 
 @pytest.mark.asyncio
