@@ -233,6 +233,10 @@ async def complete_subscription_order(
         raise LookupError("Subscription order not found")
 
     if order.status == "paid":
+        if completion.payment_signature != order.payment_signature:
+            raise SubscriptionConflictError(
+                "Subscription order was already completed with a different payment signature"
+            )
         password = decrypt_order_password(
             order.password_ciphertext,
             encryption_key,
