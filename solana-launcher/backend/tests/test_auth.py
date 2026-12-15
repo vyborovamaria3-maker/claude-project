@@ -71,6 +71,67 @@ async def test_phantom_nonce_creates_wallet_user(client, test_app):
 
 
 @pytest.mark.asyncio
+async def test_phantom_nonce_is_consumed_atomically_once(test_app):
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.auth import consume_phantom_nonce
+
+    nonce = 76543210
+    now = datetime.now(UTC)
+    async with test_app.state.sessionmaker() as session:
+        user = User(
+            wallet_address="11111111111111111111111111111112",
+            nonce=nonce,
+            nonce_expires_at=now + timedelta(minutes=5),
+            is_active=True,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        first = await consume_phantom_nonce(
+            session, user_id=user.id, nonce=nonce, now=now
+        )
+        await session.commit()
+        second = await consume_phantom_nonce(
+            session, user_id=user.id, nonce=nonce, now=now
+        )
+        await session.commit()
+
+    assert first is True
+    assert second is False
+
+
+@pytest.mark.asyncio
+async def test_phantom_nonce_consume_rejects_wrong_or_expired_nonce(test_app):
+    from datetime import UTC, datetime, timedelta
+
+    from app.services.auth import consume_phantom_nonce
+
+    now = datetime.now(UTC)
+    async with test_app.state.sessionmaker() as session:
+        user = User(
+            wallet_address="11111111111111111111111111111113",
+            nonce=87654321,
+            nonce_expires_at=now - timedelta(seconds=1),
+            is_active=True,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+
+        wrong_nonce = await consume_phantom_nonce(
+            session, user_id=user.id, nonce=87654322, now=now
+        )
+        expired_nonce = await consume_phantom_nonce(
+            session, user_id=user.id, nonce=87654321, now=now
+        )
+
+    assert wrong_nonce is False
+    assert expired_nonce is False
+
+
+@pytest.mark.asyncio
 async def test_phantom_signature_is_valid_once(client):
     signing_key = SigningKey(b"\x01" * 32)
     wallet_address = base58.b58encode(bytes(signing_key.verify_key)).decode("ascii")
