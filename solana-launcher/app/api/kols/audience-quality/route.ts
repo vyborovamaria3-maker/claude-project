@@ -123,7 +123,8 @@ export async function GET(request: NextRequest) {
         historyMode: timeline.historyMode,
       },
       methodology: {
-        estimate: "uncalibrated_heuristic_not_probability",
+        estimate: "heuristic_range_not_verified_follower_identity",
+        calibration: "uncalibrated_heuristic_not_probability",
         signals: "profile health, observed reach, engagement, consistency and engagement per follower",
         missingViews: "unknown observations are excluded from reach averages, not counted as zero views",
         limitation: "Uncalibrated heuristic only. The organic range is not independently validated, does not inspect individual followers, and cannot prove that any follower is real or fake.",
