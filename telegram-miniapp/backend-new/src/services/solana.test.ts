@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { hasExpectedMemoInstruction } from './solana';
+import { hasExpectedMemoInstruction, type RpcTransaction } from './solana';
 
 const memo = 'sub_0123456789abcdef0123456789abcdef0123456789abcdef';
 const memoV2Program = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 const memoV1Program = 'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo';
 
-function transaction(overrides: Record<string, unknown> = {}) {
+function transaction(overrides: Partial<RpcTransaction> = {}): RpcTransaction {
   return {
     transaction: {
       message: {
