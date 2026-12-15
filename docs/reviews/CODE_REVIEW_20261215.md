@@ -247,6 +247,7 @@ Findings are being addressed in isolated pull requests. No fix has been merged t
 | [#285](https://github.com/vyborovamaria3-maker/claude-project/pull/285) | CR-002, CR-003, CR-006 | Rate-limit Telegram callback, reject future Telegram auth dates, and require shared rate-limit state outside development/test. | CI running; not yet approved. |
 | [#286](https://github.com/vyborovamaria3-maker/claude-project/pull/286) | CR-015, CR-016 | Include inner System Program transfers in SOL payment validation and paginate reference-address signatures with a bounded scan and cutoff at order creation time. | CI running; not yet approved. |
 | [#287](https://github.com/vyborovamaria3-maker/claude-project/pull/287) | CR-004 | Purge training observations whose forward outcome windows overlap the chronological test holdout; expose purge counts in the report and add regression tests. | CI pending; not yet approved. |
+| [#288](https://github.com/vyborovamaria3-maker/claude-project/pull/288) | CR-011 | Align Mini App checkout and status requests with backend-verified Telegram initData; remove client-supplied Telegram identity and add frontend typecheck/build to Security Gates. | CI pending; not yet approved. |
 
 ### Merge and deployment gate
 
