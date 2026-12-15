@@ -137,11 +137,11 @@ assert(
   audienceRoute.includes("scrapeTwitterUserTimeline") &&
     audienceRoute.includes("checkRateLimit") &&
     audienceRoute.includes("viewsKnown") &&
-    audienceRoute.includes("heuristic_range_not_verified_follower_identity"),
+    audienceRoute.includes("uncalibrated_heuristic_not_probability") &&\n    audienceRoute.includes("does not inspect individual followers"),
   "Audience-quality endpoint must use bounded public X data, rate limits and explicit heuristic caveats",
 );
 assert(
-  audiencePanel.includes("Estimated organic audience") &&
+  audiencePanel.includes("Estimated organic audience (uncalibrated heuristic)") &&
     audiencePanel.includes("View coverage") &&
     audiencePanel.includes("Individual followers are not inspected") &&
     audiencePanel.includes("not been calibrated against independent follower audits"),
