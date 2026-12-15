@@ -113,7 +113,16 @@ def verify_telegram_init_data(
     except (TypeError, ValueError) as exc:
         raise ValueError("Invalid auth_date") from exc
 
-    if _utcnow() - auth_date > timedelta(hours=max_age_hours):
+    if max_age_hours <= 0:
+        raise ValueError("max_age_hours must be positive")
+
+    now = _utcnow()
+    # Permit only a small client clock skew; future timestamps must not
+    # extend the Telegram initData replay window.
+    allowed_clock_skew = timedelta(seconds=120)
+    if auth_date > now + allowed_clock_skew:
+        raise ValueError("init_data auth_date is in the future")
+    if now - auth_date > timedelta(hours=max_age_hours):
         raise ValueError("init_data is too old")
 
     data_check_string = "\n".join(f"{key}={value}" for key, value in sorted(items.items()))
