@@ -188,5 +188,7 @@ jobs:
         run: npm run db:generate
       - name: TypeScript build
         run: npm run build
+      - name: Legacy Mini App payment verifier unit tests
+        run: npm test
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high

@@ -1,20 +1,14 @@
 import crypto from 'node:crypto';
 import { Request, Response } from 'express';
 import { config } from '../config';
+import { hasMerchantUsdtTransfer, type TokenTransfer } from '../services/helius-transfer';
 import { isValidSignature, verifyFinalizedUsdtPayment } from '../services/solana';
 import {
   getPaymentByMemo,
   confirmPaymentAndExtendSubscription,
 } from '../services/db';
 
-interface TokenTransfer {
-  mint: string;
-  toUserAccount: string;
-  fromUserAccount: string;
-  tokenAmount: number;
-}
-
-interface HeliusTransaction {
+export interface HeliusTransaction {
   signature: string;
   type: string;
   memo?: string;
@@ -64,20 +58,12 @@ async function processTransaction(tx: HeliusTransaction) {
     return;
   }
 
-  const usdtTransfer = tx.tokenTransfers?.find(
-    (transfer) =>
-      transfer.mint === config.usdtMint &&
-      transfer.toUserAccount === config.merchantWallet
-  );
-  if (!usdtTransfer || !Number.isFinite(usdtTransfer.tokenAmount) || usdtTransfer.tokenAmount <= 0) {
+  if (!hasMerchantUsdtTransfer(tx.tokenTransfers)) {
     return;
   }
 
   const payment = await getPaymentByMemo(tx.memo);
   if (!payment || payment.status !== 'pending') {
-    return;
-  }
-  if (Math.abs(usdtTransfer.tokenAmount - payment.amount) > 0.01) {
     return;
   }
 

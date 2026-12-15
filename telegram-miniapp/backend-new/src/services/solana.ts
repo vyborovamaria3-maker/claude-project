@@ -34,12 +34,13 @@ type TokenBalance = {
   };
 };
 
-type RpcTransaction = {
+export type RpcTransaction = {
   meta?: {
     err?: unknown;
     preTokenBalances?: TokenBalance[];
     postTokenBalances?: TokenBalance[];
     logMessages?: string[] | null;
+    innerInstructions?: Array<{ instructions?: unknown[] }>;
   } | null;
   transaction?: {
     message?: {
@@ -47,6 +48,76 @@ type RpcTransaction = {
     };
   };
 };
+
+const SOLANA_MEMO_PROGRAM_IDS = new Set([
+  'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr', // Memo v2/v3
+  'Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo', // Memo v1
+  'Memo4c2pN8afCj432Lb7RMVKi9PbQnnW7ewFFaV3oAH', // Memo v4
+]);
+const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function decodeBase58(value: string): Uint8Array | null {
+  if (!value) return new Uint8Array();
+  let decoded = 0n;
+  for (const character of value) {
+    const digit = BASE58_ALPHABET.indexOf(character);
+    if (digit < 0) return null;
+    decoded = decoded * 58n + BigInt(digit);
+  }
+
+  const bytes: number[] = [];
+  while (decoded > 0n) {
+    bytes.push(Number(decoded & 0xffn));
+    decoded >>= 8n;
+  }
+  bytes.reverse();
+
+  let leadingZeroes = 0;
+  while (leadingZeroes < value.length && value[leadingZeroes] === '1') {
+    leadingZeroes += 1;
+  }
+  return new Uint8Array([...new Array(leadingZeroes).fill(0), ...bytes]);
+}
+
+function decodedMemoData(data: unknown): string | null {
+  if (typeof data !== 'string') return null;
+  const bytes = decodeBase58(data);
+  if (!bytes) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Require the exact UTF-8 payment memo in an instruction for a deployed
+ * Solana Memo Program. RPC may return a parsed string for older memo versions
+ * or base58 instruction data for newer/unparsed versions. Logs and unrelated
+ * instruction data are never accepted as proof of memo inclusion.
+ */
+export function hasExpectedMemoInstruction(tx: RpcTransaction, expectedMemo: string): boolean {
+  const topLevel = tx.transaction?.message?.instructions ?? [];
+  const inner = (tx.meta?.innerInstructions ?? []).flatMap(
+    (group) => group.instructions ?? []
+  );
+
+  return [...topLevel, ...inner].some((instruction) => {
+    if (!isRecord(instruction)) return false;
+    if (typeof instruction.programId !== 'string' || !SOLANA_MEMO_PROGRAM_IDS.has(instruction.programId)) {
+      return false;
+    }
+
+    if (typeof instruction.parsed === 'string') {
+      return instruction.parsed === expectedMemo;
+    }
+    return decodedMemoData(instruction.data) === expectedMemo;
+  });
+}
 
 type RpcResponse = {
   error?: unknown;
@@ -136,7 +207,7 @@ export async function verifyFinalizedUsdtPayment(
     return false;
   }
 
-  if (!JSON.stringify(tx).includes(memo)) {
+  if (!hasExpectedMemoInstruction(tx, memo)) {
     return false;
   }
 
