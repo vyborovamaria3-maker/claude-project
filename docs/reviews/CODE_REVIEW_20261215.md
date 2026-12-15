@@ -158,6 +158,26 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Replace find-then-create with Prisma upsert keyed by telegramId, or catch P2002 and re-read the user. Preserve username update semantics deliberately and add a concurrency test that issues parallel first-time create requests and asserts both resolve to the same user.
 - **Confidence:** High; direct function and unique schema constraint inspection.
 
+## Seventh-pass findings — payment attribution and amount handling
+
+
+### CR-011 — Solana Pay reference is not required to be part of the matching transfer instruction
+- **Severity:** P2 — Medium (payment attribution / false-positive matching)
+- **Files:** solana-launcher/lib/telegram/solana-pay.ts:95-152
+- **Evidence:** findVerifiedSolanaPayment fetches signatures for the order's reference and checks only that the reference public key appears somewhere in transaction.message.accountKeys. It then independently validates that the transaction contains aggregate SOL transfers to the recipient, or an aggregate USDT token-balance increase for the merchant owner. It does not prove that the specific transfer instruction being counted includes the order reference account as a read-only account meta (the Solana Pay reference association).
+- **Impact:** A transaction can include the order reference in an unrelated instruction while a separate transfer in the same transaction pays the merchant. The verifier may attribute that transfer to this order even though it was not the transfer associated with the reference. This is primarily an attribution/ambiguity issue; exact recipient and amount checks still apply.
+- **Recommendation:** Parse each candidate transfer instruction and require the reference public key to be present in that instruction's account metas, with the expected recipient and exact raw amount. For USDT, bind the reference to the relevant SPL Token transfer instruction and verify mint, destination token account, token-account owner and exact raw amount. Reject transactions where the reference appears only in unrelated instructions. Add adversarial tests for unrelated reference instruction plus a separate matching transfer, and for correct transfer with reference.
+- **Confidence:** High; directly follows from the account-key presence check and separate transfer/balance checks.
+
+### CR-012 — Telegram Mini App webhook uses floating-point amount and a tolerance before exact on-chain verification
+- **Severity:** P3 — Low (data-contract robustness; not independently exploitable in the inspected flow)
+- **Files:** telegram-miniapp/backend-new/prisma/schema.prisma:Payment.amount; telegram-miniapp/backend-new/src/controllers/webhookController.ts:63-70; telegram-miniapp/backend-new/src/services/solana.ts:75-91
+- **Evidence:** Payment.amount is stored as Prisma Float and the Helius webhook compares the provider's tokenAmount using a 0.01 tolerance. The later RPC verifier converts the stored JS number to base units using toFixed(decimals), so the definitive check is still exact against raw token balances. However, the persisted Float representation and preliminary tolerance are weaker than an integer-base-unit contract.
+- **Impact:** Floating-point rounding and the permissive preliminary comparison can create inconsistent audit/debug records or accept Helius candidates that do not represent the exact expected payment, although the independent RPC balance-delta check should reject a non-exact amount. This is not classified as a direct payment bypass based on current evidence.
+- **Recommendation:** Store expected token amounts as integer base units (BigInt/string or Decimal) and compare provider events only as a cheap prefilter; make the finalized RPC verifier the sole authority. Remove the 0.01 acceptance tolerance or compare exact decimal strings. Add boundary tests for fractional precision and very large amounts.
+- **Confidence:** High for the weak data contract; low for direct exploitability because exact raw-balance verification follows.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
