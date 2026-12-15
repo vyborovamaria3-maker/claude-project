@@ -93,6 +93,18 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High; direct worker control-flow inspection.
 
 
+## Fifth-pass findings
+
+
+### CR-009 — Admin TOTP verification has no one-time-step replay protection
+- **Severity:** P2 — Medium (MFA replay resistance)
+- **Files:** admin-site/app/security_v2.py:73-90, 343-410
+- **Evidence:** verify_totp accepts a code if it matches any of the current, previous or next 30-second TOTP counters. Successful MFA and reauthentication persist only mfa_verified_at or reauth_until; the accepted TOTP counter is not recorded. The same six-digit code can therefore be accepted repeatedly during its validity window, including repeated calls to the reauth endpoint.
+- **Impact:** Anyone who obtains a valid TOTP code during its acceptance window and also has the required authenticated session/password context can replay it to satisfy MFA or renew the privileged reauthentication window. This does not bypass the password or session checks, but weakens the intended one-time property of TOTP.
+- **Recommendation:** Return the matched time-step from TOTP verification and atomically persist the last accepted step per admin/session or, preferably, per authenticator identity. Reject a step already consumed, including concurrent submissions. Add tests for replay on the same step, concurrent duplicate submissions, and acceptance of the next valid step.
+- **Confidence:** High; direct verifier and endpoint/store review.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
