@@ -178,6 +178,33 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High for the weak data contract; low for direct exploitability because exact raw-balance verification follows.
 
 
+## Payment-subsystem findings
+
+
+### CR-011 — SOL payment verifier ignores inner System Program transfers
+- **Severity:** P2 — Medium (payment verification reliability)
+- **Files:** solana-launcher/lib/telegram/solana-pay.ts — validateSolTransfer() and findVerifiedSolanaPayment()
+- **Evidence:** The verifier passes only transaction.message.instructions to validateSolTransfer(). Parsed transaction metadata also exposes meta.innerInstructions, but these are never inspected. validateSolTransfer() only counts parsed top-level System Program transfer instructions.
+- **Impact:** A legitimate SOL payment performed through a program that invokes the System Program by CPI can be finalized and credited on-chain while the verifier returns pending indefinitely. This is a false negative rather than an unauthorized credit.
+- **Recommendation:** Parse top-level and inner instructions, and count only successful System Program transfer instructions whose destination is the configured recipient. Deduplicate instruction evidence carefully and retain exact lamport arithmetic. Add fixtures for direct transfer, CPI transfer, failed transaction, wrong destination and multiple transfers summing to the expected amount.
+- **Confidence:** High; direct call-path and omitted RPC metadata field.
+
+### CR-012 — Solana Pay reference lookup is capped at the newest 20 signatures without pagination
+- **Severity:** P2 — Medium (payment confirmation availability / denial of service)
+- **Files:** solana-launcher/lib/telegram/solana-pay.ts — findVerifiedSolanaPayment()
+- **Evidence:** The verifier calls getSignaturesForAddress(reference, { limit: 20 }) once and scans only those results. It does not paginate with the before cursor. A payment can be pushed out of this window by 20 newer transactions that include the public reference account, including transactions that do not contain a valid payment.
+- **Impact:** The customer may have sent the correct finalized payment, but the checkout remains pending because the valid signature is no longer among the newest 20. This is a bounded lookup DoS / support burden; it does not by itself grant access to an attacker.
+- **Recommendation:** Paginate signatures with a strict maximum scan budget and stop once signatures are older than the order creation window. Apply per-order scan limits and caching/backoff to control RPC cost. Record scan truncation as a distinct state instead of treating it as a definitive no-payment result. Add a test with >20 newer non-payment reference transactions followed by a valid payment.
+- **Confidence:** High; direct fixed-limit source inspection.
+
+### CR-013 — Pending paid subscription orders have no explicit payment expiry
+- **Severity:** P2 — Medium (business-rule / stale payment handling)
+- **Files:** solana-launcher/backend/app/models/subscription_order.py; solana-launcher/backend/app/services/subscriptions.py — create_subscription_order(), complete_subscription_order(); solana-launcher/lib/telegram/solana-pay.ts — findVerifiedSolanaPayment()
+- **Evidence:** SubscriptionOrder stores created_at but no expires_at. The paid-order completion path accepts any pending order and requires a payment signature, but it does not enforce a payment deadline. The Solana verifier applies only a lower bound of created_at minus five minutes; there is no upper bound or maximum checkout age.
+- **Impact:** An abandoned pending invoice remains payable indefinitely. If a customer later sends funds using an old payment URL, the system can still credit that stale order at the original price and access duration, even after prices or product terms have changed. This also complicates cancellation and reconciliation.
+- **Recommendation:** Add an explicit expires_at with a documented checkout TTL. Enforce it both before RPC lookup and atomically inside complete_subscription_order() under the row lock. Define late-payment handling explicitly (refund/manual review/new order) and do not silently activate an expired order. Add boundary tests for just-before, exact-expiry and just-after timestamps, including race conditions.
+- **Confidence:** High; no expiry field or enforcement found in the model, API service, or verifier.
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
