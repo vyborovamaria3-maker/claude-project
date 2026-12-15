@@ -14,7 +14,7 @@ from uuid import UUID
 import base58
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -129,6 +129,34 @@ def verify_telegram_init_data(
         raise ValueError("Missing user")
     user_data = json.loads(user_raw)
     return user_data, items
+
+
+async def consume_phantom_nonce(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    nonce: int,
+    now: datetime,
+) -> bool:
+    """Atomically consume a valid, unexpired wallet nonce exactly once.
+
+    The conditional UPDATE is the replay boundary: concurrent verifications
+    race on the same row, and only the request that changes it can succeed.
+    The caller owns the surrounding transaction and must commit it together
+    with the authenticated operation.
+    """
+    result = await session.execute(
+        update(User)
+        .where(
+            User.id == user_id,
+            User.nonce == nonce,
+            User.nonce_expires_at.is_not(None),
+            User.nonce_expires_at >= now,
+        )
+        .values(nonce=None, nonce_expires_at=None)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
 
 
 async def get_user_by_wallet(session: AsyncSession, wallet_address: str) -> User | None:
