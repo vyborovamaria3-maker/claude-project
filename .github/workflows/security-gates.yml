@@ -194,4 +194,5 @@ jobs:
         working-directory: telegram-miniapp/frontend
         run: |
           npm ci
+          npx tsc --noEmit
           npm run build
