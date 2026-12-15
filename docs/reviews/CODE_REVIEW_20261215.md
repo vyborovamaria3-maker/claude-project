@@ -269,6 +269,18 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Pass secrets over stdin or a short-lived permission-restricted file descriptor/file, never argv. Redact stdout/stderr and return only a structured success/error code. Bound request body and cookie length, kill the child on request abort, and ensure timeout cleanup clears its timer.
 - **Confidence:** High; direct spawn arguments and response handling.
 
+## Eighth-pass findings
+
+
+### CR-021 — Transaction confirmation uses a lastValidBlockHeight from a different blockhash
+- **Severity:** P2 — Medium (transaction submission reliability)
+- **Files:** solana-launcher/app/api/bundler/submit-tx/route.ts:53-61
+- **Evidence:** The route submits the caller's serialized VersionedTransaction and then calls confirmTransaction with the transaction's original recentBlockhash but obtains lastValidBlockHeight from a fresh getLatestBlockhash() call made after submission. Solana's blockhash confirmation strategy requires the lastValidBlockHeight associated with the exact blockhash embedded in the transaction; the newly fetched value belongs to a different blockhash.
+- **Impact:** Confirmation can wait against an unrelated expiry boundary, leading to delayed or incorrect timeout behavior and ambiguous client retries after the transaction may already have landed. This is not evidence that the transaction itself is invalid or that funds are lost.
+- **Recommendation:** Before sending, fetch/derive the matching blockhash strategy from the transaction's recentBlockhash using getBlockHeight/known last-valid-height metadata, or use signature-status polling with a bounded timeout and explicit unknown/pending response. Never pair a blockhash with another blockhash's lastValidBlockHeight. Add tests with a mocked RPC where the latest blockhash differs from the transaction blockhash.
+- **Confidence:** High; direct strategy construction mismatch.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
