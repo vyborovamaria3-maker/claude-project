@@ -7,7 +7,7 @@ import {
   confirmPaymentAndExtendSubscription,
 } from '../services/db';
 
-interface TokenTransfer {
+export interface TokenTransfer {
   mint: string;
   toUserAccount: string;
   fromUserAccount: string;
@@ -19,6 +19,18 @@ interface HeliusTransaction {
   type: string;
   memo?: string;
   tokenTransfers?: TokenTransfer[];
+}
+
+/**
+ * Helius is only a notification source. Its floating-point tokenAmount is not
+ * payment evidence; the finalized RPC verifier checks the exact raw-unit delta.
+ */
+export function hasMerchantUsdtTransfer(transfers: TokenTransfer[] | undefined): boolean {
+  return Boolean(transfers?.some(
+    (transfer) =>
+      transfer.mint === config.usdtMint &&
+      transfer.toUserAccount === config.merchantWallet
+  ));
 }
 
 function secureEqual(received: string | undefined, expected: string) {
@@ -64,20 +76,12 @@ async function processTransaction(tx: HeliusTransaction) {
     return;
   }
 
-  const usdtTransfer = tx.tokenTransfers?.find(
-    (transfer) =>
-      transfer.mint === config.usdtMint &&
-      transfer.toUserAccount === config.merchantWallet
-  );
-  if (!usdtTransfer || !Number.isFinite(usdtTransfer.tokenAmount) || usdtTransfer.tokenAmount <= 0) {
+  if (!hasMerchantUsdtTransfer(tx.tokenTransfers)) {
     return;
   }
 
   const payment = await getPaymentByMemo(tx.memo);
   if (!payment || payment.status !== 'pending') {
-    return;
-  }
-  if (Math.abs(usdtTransfer.tokenAmount - payment.amount) > 0.01) {
     return;
   }
 
