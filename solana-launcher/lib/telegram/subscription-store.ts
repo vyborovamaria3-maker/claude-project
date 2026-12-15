@@ -26,6 +26,7 @@ export type SubscriptionOrder = {
   payment_signature: string | null;
   created_at: string;
   updated_at: string;
+  expires_at: string;
   paid_at: string | null;
   subscription_expires_at: string | null;
   already_paid: boolean;
