@@ -51,9 +51,21 @@ func getClientAPIKeyFromContext(ctx context.Context) string {
 // localhostOnlyMiddleware returns a middleware that dynamically checks the module's
 // localhost restriction setting. This allows hot-reload of the restriction without restarting.
 func (m *AmpModule) localhostOnlyMiddleware() gin.HandlerFunc {
+	return m.localhostOnlyMiddlewareWithPolicy(false)
+}
+
+// localhostOnlyEnforcedMiddleware always restricts the route to loopback connections.
+// It is used for root-level CLI compatibility routes that intentionally bypass API-key
+// authentication during the Amp OAuth flow.
+func (m *AmpModule) localhostOnlyEnforcedMiddleware() gin.HandlerFunc {
+	return m.localhostOnlyMiddlewareWithPolicy(true)
+}
+
+func (m *AmpModule) localhostOnlyMiddlewareWithPolicy(enforce bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Check current setting (hot-reloadable)
-		if !m.IsRestrictedToLocalhost() {
+		// The configurable restriction applies to API-prefixed routes. Root-level
+		// compatibility routes must remain loopback-only even when that setting is off.
+		if !enforce && !m.IsRestrictedToLocalhost() {
 			c.Next()
 			return
 		}
@@ -205,9 +217,10 @@ func (m *AmpModule) registerManagementRoutes(engine *gin.Engine, baseHandler *ha
 	ampAPI.Any("/tab", proxyHandler)
 	ampAPI.Any("/tab/*path", proxyHandler)
 
-	// Root-level routes that AMP CLI expects without /api prefix
-	// These need the same security middleware as the /api/* routes (dynamic for hot-reload)
-	rootMiddleware := []gin.HandlerFunc{m.managementAvailabilityMiddleware(), noCORSMiddleware(), m.localhostOnlyMiddleware()}
+	// Root-level routes that AMP CLI expects without /api prefix.
+	// Some OAuth/management paths intentionally bypass API-key auth for CLI compatibility,
+	// so these routes are always restricted to loopback regardless of the /api setting.
+	rootMiddleware := []gin.HandlerFunc{m.managementAvailabilityMiddleware(), noCORSMiddleware(), m.localhostOnlyEnforcedMiddleware()}
 	if authWithBypass != nil {
 		rootMiddleware = append(rootMiddleware, authWithBypass)
 	}
