@@ -246,6 +246,7 @@ Findings are being addressed in isolated pull requests. No fix has been merged t
 | [#284](https://github.com/vyborovamaria3-maker/claude-project/pull/284) | CR-005, CR-014 (Solana memo attribution and Helius float prefilter) | Require exact memo text in a canonical Memo Program instruction (v1/v2/v4), including inner instructions and parsed/base58 forms. Treat Helius as a trigger only; finalized RPC raw-unit balance delta remains authoritative. | CI running; not yet approved. |
 | [#285](https://github.com/vyborovamaria3-maker/claude-project/pull/285) | CR-002, CR-003, CR-006 | Rate-limit Telegram callback, reject future Telegram auth dates, and require shared rate-limit state outside development/test. | CI running; not yet approved. |
 | [#286](https://github.com/vyborovamaria3-maker/claude-project/pull/286) | CR-015, CR-016 | Include inner System Program transfers in SOL payment validation and paginate reference-address signatures with a bounded scan and cutoff at order creation time. | CI running; not yet approved. |
+| [#287](https://github.com/vyborovamaria3-maker/claude-project/pull/287) | CR-004 | Purge training observations whose forward outcome windows overlap the chronological test holdout; expose purge counts in the report and add regression tests. | CI pending; not yet approved. |
 
 ### Merge and deployment gate
 
