@@ -41,6 +41,26 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Reject timestamps beyond a small documented clock-skew allowance (for example, 60–120 seconds), reject non-positive/invalid configured maximum ages at settings validation, and add tests for just-inside/just-outside future skew and the exact max-age boundary.
 - **Confidence:** High; direct source-level condition.
 
+## Additional findings from the second deep-review pass
+
+
+### CR-004 — Active causal backtest has no purge/embargo between train and test labels
+- **Severity:** P2 — Medium (research validity / model-selection integrity)
+- **Files:** `solana-launcher/backend/app/services/social_backtest.py:3-14`, `solana-launcher/backend/app/services/social_backtest_causal.py:520-565`, `solana-launcher/backend/app/services/social_backtest_causal.py:628-790`
+- **Evidence:** The public backtest module exports `run_social_backtest` from `social_backtest_causal`. Its `evaluate_samples` sorts samples by signal cutoff, splits them chronologically, selects the threshold on the training prefix, and evaluates on the test suffix. It does not remove training samples whose forward outcome horizon overlaps the first test cutoff. The separate `social_backtest_walkforward.py` contains an embargo implementation, but it is not the implementation exported by the public module.
+- **Impact:** A training label can include price movement occurring during the nominal test period. Threshold selection can therefore use information from the test interval even though the feature rows themselves are cutoff-filtered. This contaminates the holdout evaluation and can overstate out-of-sample performance.
+- **Recommendation:** Port a purge/embargo into the active causal evaluator: exclude every training sample where `sample.cutoff + horizon_hours > test_start`. Report the number purged and fail/mark the test inconclusive if too few independent training samples remain. Add a regression test with a training signal immediately before the split whose outcome window crosses into test time, and assert it is purged.
+- **Confidence:** High; verified active export path and the separate implementation's existing embargo logic.
+
+### CR-005 — Solana payment verifier accepts a memo substring anywhere in the RPC transaction object
+- **Severity:** P2 — Medium (payment attribution integrity)
+- **Files:** `telegram-miniapp/backend-new/src/services/solana.ts:108-145`, `telegram-miniapp/backend-new/src/controllers/webhookController.ts:45-91`
+- **Evidence:** After fetching a finalized transaction, the verifier accepts the expected payment memo when `JSON.stringify(tx).includes(memo)` is true. It does not parse the transaction's top-level and inner instructions to require the memo to be carried by the canonical Solana Memo program. The webhook separately trusts Helius's `tx.memo` field as the payment lookup key.
+- **Impact:** The payment identifier is not cryptographically tied by this verifier to a Memo-program instruction. A matching string in unrelated transaction metadata or program logs can satisfy the memo check. The verifier still checks finalized transaction success and the merchant's aggregate USDT balance delta, so this finding does not mean a subscription can be granted without the merchant receiving the expected amount; it means payment-to-order attribution is weaker than the function's name and comments imply.
+- **Recommendation:** Parse top-level and inner instructions and require an exact UTF-8 memo payload in an instruction whose program ID is the canonical Memo program. Reject duplicate/conflicting memo instructions and verify the exact expected mint, destination token account/wallet and raw integer amount. Add adversarial tests where the string appears only in `logMessages`, another program's instruction data, or unrelated metadata; all must fail.
+- **Confidence:** High for the missing Memo-program binding; exploitability is bounded by the independent finalized balance-delta checks.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
