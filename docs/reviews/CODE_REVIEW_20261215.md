@@ -270,7 +270,7 @@ Findings are being addressed in isolated pull requests. No fix has been merged t
 | [#287](https://github.com/vyborovamaria3-maker/claude-project/pull/287) | CR-004 | Purge training observations whose forward outcome windows overlap the chronological test holdout; expose purge counts in the report and add regression tests. | All required checks passed; ready for review. |
 | [#288](https://github.com/vyborovamaria3-maker/claude-project/pull/288) | CR-011 | Align Mini App checkout/status with backend-verified Telegram initData; remove client-supplied identity and add frontend typecheck/build. CI temporarily uses manifest-only install because the existing lockfile is stale; CR-017 remains open. | All required checks passed; ready for review. |
 | [#289](https://github.com/vyborovamaria3-maker/claude-project/pull/289) | CR-012 | Replace first-login find-then-create with a single Prisma upsert on unique telegramId; add a concurrency regression test and Security Gates job. | All required checks passed; ready for review. |
-| [#290](https://github.com/vyborovamaria3-maker/claude-project/pull/290) | CR-007 | Retry task completion persistence with bounded backoff while the heartbeat preserves the lease; validate result serialization and add outage/shutdown tests. | Admin Control Center CI, Security Gates and restricted-role rehearsal pass; predeploy gate still running. |
+| [#290](https://github.com/vyborovamaria3-maker/claude-project/pull/290) | CR-007 | Retry task completion persistence with bounded backoff while the heartbeat preserves the lease; validate result serialization and add outage/shutdown tests. | All required checks passed; ready for review. |
 
 ### Merge and deployment gate
 
