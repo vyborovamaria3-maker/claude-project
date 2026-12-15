@@ -46,7 +46,7 @@ router = APIRouter()
 async def _rate_limit(request: Request, *, key: str, limit: int, window_seconds: int) -> None:
     limiter = request.app.state.rate_limiter
     settings: Settings = request.app.state.settings
-    require_shared = settings.environment.lower() not in {"development", "test"}
+    require_shared = settings.environment.strip().lower() not in {"development", "test"}
     try:
         result: RateLimitResult = await limiter.allow(
             key,
