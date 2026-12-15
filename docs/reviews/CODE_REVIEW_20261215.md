@@ -202,14 +202,6 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Paginate signatures with a strict maximum scan budget and stop once signatures are older than the order creation window. Apply per-order scan limits and caching/backoff to control RPC cost. Record scan truncation as a distinct state instead of treating it as a definitive no-payment result. Add a test with >20 newer non-payment reference transactions followed by a valid payment.
 - **Confidence:** High; direct fixed-limit source inspection.
 
-### CR-017 — Pending paid subscription orders have no explicit payment expiry
-- **Severity:** P2 — Medium (business-rule / stale payment handling)
-- **Files:** solana-launcher/backend/app/models/subscription_order.py; solana-launcher/backend/app/services/subscriptions.py — create_subscription_order(), complete_subscription_order(); solana-launcher/lib/telegram/solana-pay.ts — findVerifiedSolanaPayment()
-- **Evidence:** SubscriptionOrder stores created_at but no expires_at. The paid-order completion path accepts any pending order and requires a payment signature, but it does not enforce a payment deadline. The Solana verifier applies only a lower bound of created_at minus five minutes; there is no upper bound or maximum checkout age.
-- **Impact:** An abandoned pending invoice remains payable indefinitely. If a customer later sends funds using an old payment URL, the system can still credit that stale order at the original price and access duration, even after prices or product terms have changed. This also complicates cancellation and reconciliation.
-- **Recommendation:** Add an explicit expires_at with a documented checkout TTL. Enforce it both before RPC lookup and atomically inside complete_subscription_order() under the row lock. Define late-payment handling explicitly (refund/manual review/new order) and do not silently activate an expired order. Add boundary tests for just-before, exact-expiry and just-after timestamps, including race conditions.
-- **Confidence:** High; no expiry field or enforcement found in the model, API service, or verifier.
-
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
