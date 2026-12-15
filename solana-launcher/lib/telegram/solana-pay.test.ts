@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Connection, PublicKey, SystemProgram } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { findVerifiedSolanaPayment } from "./solana-pay";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const reference = "11111111111111111111111111111111";
-const recipient = "Vote111111111111111111111111111111111111111";
+const reference = Keypair.fromSeed(new Uint8Array(32).fill(7)).publicKey.toBase58();
+const recipient = Keypair.fromSeed(new Uint8Array(32).fill(8)).publicKey.toBase58();
 const paymentSignature = "payment-signature";
 
 function signatureInfo(signature: string, blockTime: number) {
