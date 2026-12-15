@@ -106,6 +106,7 @@ jobs:
           tests/test_runtime_security_defaults.py
           tests/test_subscription_internal_access.py
           tests/test_subscription_compose_security.py
+          tests/test_social_backtest.py
       - name: Python dependency audit
         run: pip-audit
 
