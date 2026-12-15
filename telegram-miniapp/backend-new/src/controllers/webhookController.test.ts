@@ -13,7 +13,7 @@ let hasMerchantUsdtTransfer: (transfers: Array<{
 before(async () => {
   process.env.MERCHANT_WALLET = merchantWallet;
   const configModule = await import('../config');
-  const webhookModule = await import('./webhookController');
+  const webhookModule = await import('../services/helius-transfer');
   usdtMint = configModule.config.usdtMint;
   hasMerchantUsdtTransfer = webhookModule.hasMerchantUsdtTransfer;
 });
