@@ -144,6 +144,84 @@ async def test_solana_subscription_order_lifecycle_is_persistent_and_idempotent(
         assert verify_password(password, user.hashed_password)
 
 
+async def test_pending_order_expires_and_cannot_be_completed(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    payload = order_payload("x")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=880,
+            login="expiry_login",
+            ref="ref-expiry",
+        ),
+    )
+    assert created.status_code == 201
+    assert created.json()["expires_at"]
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    read = await client.get(
+        f"/api/v1/subscriptions/orders/{payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert read.status_code == 200
+    assert read.json()["status"] == "expired"
+
+    complete = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "C" * 32, "payment_signature": "late-signature"},
+    )
+    assert complete.status_code == 409
+    assert "not payable" in complete.json()["detail"].lower()
+
+
+async def test_expired_pending_order_releases_login_reservation(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    old_payload = order_payload("y")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=old_payload,
+            telegram_user_id=881,
+            login="reusable_login",
+            ref="ref-old",
+        ),
+    )
+    assert created.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, old_payload)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    replacement = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=order_payload("z"),
+            telegram_user_id=882,
+            login="reusable_login",
+            ref="ref-new",
+        ),
+    )
+    assert replacement.status_code == 201
+    assert replacement.json()["status"] == "pending"
+    assert replacement.json()["payload"] != old_payload
+
+    async with test_app.state.sessionmaker() as session:
+        old_order = await session.get(SubscriptionOrder, old_payload)
+        assert old_order.status == "expired"
+
+
 async def test_paid_order_requires_verified_signature(client):
     payload = order_payload("c")
     create = await client.post(
