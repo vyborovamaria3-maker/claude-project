@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode, urlsplit
 
 import base58
@@ -11,9 +12,11 @@ from nacl.signing import SigningKey
 from sqlalchemy import select
 
 
-def signed_telegram_init_data(bot_token: str, user: dict) -> str:
+def signed_telegram_init_data(
+    bot_token: str, user: dict, auth_date: int | None = None
+) -> str:
     payload = {
-        "auth_date": str(int(time.time())),
+        "auth_date": str(int(time.time()) if auth_date is None else auth_date),
         "query_id": "test-query",
         "user": json.dumps(user, separators=(",", ":")),
     }
@@ -23,6 +26,97 @@ def signed_telegram_init_data(bot_token: str, user: dict) -> str:
         secret, data_check_string.encode("utf-8"), hashlib.sha256
     ).hexdigest()
     return urlencode(payload)
+
+
+
+
+
+def test_telegram_init_data_rejects_future_auth_date(monkeypatch):
+    from app.services import auth as auth_service
+
+    bot_token = "123456:test-token"
+    fixed_now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(auth_service, "_utcnow", lambda: fixed_now)
+    init_data = signed_telegram_init_data(
+        bot_token,
+        {"id": 1001, "username": "future"},
+        auth_date=int((fixed_now + timedelta(seconds=61)).timestamp()),
+    )
+
+    with pytest.raises(ValueError, match="future"):
+        auth_service.verify_telegram_init_data(
+            init_data=init_data, bot_token=bot_token, max_age_hours=24
+        )
+
+
+def test_telegram_init_data_accepts_documented_clock_skew_boundary(monkeypatch):
+    from app.services import auth as auth_service
+
+    bot_token = "123456:test-token"
+    fixed_now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(auth_service, "_utcnow", lambda: fixed_now)
+    init_data = signed_telegram_init_data(
+        bot_token,
+        {"id": 1002, "username": "clock-skew"},
+        auth_date=int((fixed_now + timedelta(seconds=60)).timestamp()),
+    )
+
+    user_data, _ = auth_service.verify_telegram_init_data(
+        init_data=init_data, bot_token=bot_token, max_age_hours=24
+    )
+    assert user_data["id"] == 1002
+
+
+@pytest.mark.parametrize("max_age_hours", [0, -1])
+def test_telegram_init_data_rejects_non_positive_max_age(max_age_hours):
+    from app.services.auth import verify_telegram_init_data
+
+    with pytest.raises(ValueError, match="positive integer"):
+        verify_telegram_init_data(
+            init_data="auth_date=1&hash=invalid",
+            bot_token="123456:test-token",
+            max_age_hours=max_age_hours,
+        )
+
+
+@pytest.mark.asyncio
+async def test_telegram_callback_is_rate_limited(client, test_app):
+    from app.core.rate_limit import RateLimiter
+
+    test_app.state.settings.telegram_bot_token = "123456:test-token"
+    test_app.state.settings.auth_verify_rate_limit = 1
+    test_app.state.settings.auth_rate_limit_window_seconds = 60
+    test_app.state.rate_limiter = RateLimiter()
+    init_data = signed_telegram_init_data(
+        test_app.state.settings.telegram_bot_token,
+        {"id": 1003, "username": "callback-limited"},
+    )
+
+    first = await client.post("/api/v1/auth/telegram/callback", json={"init_data": init_data})
+    second = await client.post("/api/v1/auth/telegram/callback", json={"init_data": init_data})
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert second.headers["retry-after"]
+
+
+@pytest.mark.asyncio
+async def test_auth_rate_limit_fails_closed_when_shared_backend_missing_in_production(
+    client, test_app
+):
+    from app.core.rate_limit import RateLimiter
+
+    test_app.state.settings.environment = "production"
+    test_app.state.rate_limiter = RateLimiter(None)
+
+    response = await client.post(
+        "/api/v1/auth/telegram/verify",
+        json={"init_data": "auth_date=1&hash=invalid"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Authentication rate limiter unavailable"
+    assert response.headers["retry-after"] == "30"
 
 
 @pytest.mark.asyncio
