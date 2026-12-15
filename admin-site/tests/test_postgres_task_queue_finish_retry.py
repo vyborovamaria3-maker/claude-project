@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import sys
 import threading
 import unittest
+from pathlib import Path
 
 import psycopg
+
+ADMIN_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ADMIN_ROOT))
 
 from app.postgres_task_queue import PostgresTaskQueue
 
