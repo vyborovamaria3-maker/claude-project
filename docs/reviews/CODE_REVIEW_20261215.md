@@ -243,8 +243,9 @@ Findings are being addressed in isolated pull requests. No fix has been merged t
 | PR | Findings addressed | Change | Validation status |
 |---|---|---|---|
 | [#283](https://github.com/vyborovamaria3-maker/claude-project/pull/283) | CR-009 (AMP root management auth bypass) | Root-level AMP CLI compatibility routes are loopback-only even when the configurable `/api` localhost restriction is disabled; remote API-key access through authenticated `/api` routes remains available. | All required checks passed; ready for review. |
-| [#284](https://github.com/vyborovamaria3-maker/claude-project/pull/284) | CR-005 (Solana memo attribution) | Require an exact memo in a canonical Memo Program instruction, including inner instructions and parsed/base58 forms; add regression tests. | CI running; not yet approved. |
+| [#284](https://github.com/vyborovamaria3-maker/claude-project/pull/284) | CR-005, CR-014 (Solana memo attribution and Helius float prefilter) | Require exact memo text in a canonical Memo Program instruction (v1/v2/v4), including inner instructions and parsed/base58 forms. Treat Helius as a trigger only; finalized RPC raw-unit balance delta remains authoritative. | CI running; not yet approved. |
 | [#285](https://github.com/vyborovamaria3-maker/claude-project/pull/285) | CR-002, CR-003, CR-006 | Rate-limit Telegram callback, reject future Telegram auth dates, and require shared rate-limit state outside development/test. | CI running; not yet approved. |
+| [#286](https://github.com/vyborovamaria3-maker/claude-project/pull/286) | CR-015, CR-016 | Include inner System Program transfers in SOL payment validation and paginate reference-address signatures with a bounded scan and cutoff at order creation time. | CI running; not yet approved. |
 
 ### Merge and deployment gate
 
