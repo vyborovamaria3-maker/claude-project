@@ -143,7 +143,8 @@ assert(
 assert(
   audiencePanel.includes("Estimated organic audience") &&
     audiencePanel.includes("View coverage") &&
-    audiencePanel.includes("Individual followers are not inspected"),
+    audiencePanel.includes("Individual followers are not inspected") &&
+    audiencePanel.includes("not been calibrated against independent follower audits"),
   "KOL profile must display the organic-audience estimate and explain its limitations",
 );
 assert(
