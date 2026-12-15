@@ -133,7 +133,7 @@ async def test_phantom_nonce_consume_rejects_wrong_or_expired_nonce(test_app):
 
 @pytest.mark.asyncio
 async def test_phantom_invalid_signature_does_not_consume_nonce(client, test_app):
-    signing_key = SigningKey(b"\\x02" * 32)
+    signing_key = SigningKey(b"\x02" * 32)
     wallet_address = base58.b58encode(bytes(signing_key.verify_key)).decode("ascii")
     nonce_response = await client.post(
         "/api/v1/auth/phantom/nonce",
@@ -147,7 +147,7 @@ async def test_phantom_invalid_signature_does_not_consume_nonce(client, test_app
         json={
             "wallet_address": wallet_address,
             "nonce": nonce,
-            "signature": base58.b58encode(b"\\x00" * 64).decode("ascii"),
+            "signature": base58.b58encode(b"\x00" * 64).decode("ascii"),
         },
     )
     assert invalid.status_code == 401
