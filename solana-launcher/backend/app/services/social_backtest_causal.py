@@ -526,7 +526,7 @@ def evaluate_samples(
 ) -> BacktestReport:
     ordered = sorted(samples, key=lambda sample: sample.cutoff)
     now = datetime.now(UTC)
-    feature_mode = "causal_core_v4_strict_cutoff"
+    feature_mode = "causal_core_v5_purged_holdout"
     if not ordered:
         return BacktestReport(
             now,
@@ -553,8 +553,16 @@ def evaluate_samples(
     split = (
         max(1, min(len(ordered) - 1, int(len(ordered) * train_fraction))) if len(ordered) > 1 else 1
     )
-    train = ordered[:split]
+    train_candidates = ordered[:split]
     test = ordered[split:] if split < len(ordered) else []
+    test_start = test[0].cutoff if test else None
+    train = [
+        sample
+        for sample in train_candidates
+        if test_start is None
+        or sample.cutoff + timedelta(hours=horizon_hours) < test_start
+    ]
+    purged_train_samples = len(train_candidates) - len(train)
     baseline = sum(sample.outcome.hit_2x for sample in ordered) / len(ordered)
     train_baseline = sum(sample.outcome.hit_2x for sample in train) / len(train) if train else 0.0
     test_baseline = sum(sample.outcome.hit_2x for sample in test) / len(test) if test else 0.0
@@ -617,7 +625,9 @@ def evaluate_samples(
         test=test_result,
         threshold_sweep=sweep,
         calibration=tuple(calibration),
-        skipped={},
+        skipped={"purged_overlapping_train_outcomes": purged_train_samples}
+        if purged_train_samples
+        else {},
         limitations=LIMITATIONS,
     )
 
@@ -809,6 +819,12 @@ async def run_social_backtest(
         test=report.test,
         threshold_sweep=report.threshold_sweep,
         calibration=report.calibration,
-        skipped=dict(skipped),
+        skipped={
+            **report.skipped,
+            **{
+                reason: report.skipped.get(reason, 0) + count
+                for reason, count in skipped.items()
+            },
+        },
         limitations=report.limitations,
     )
