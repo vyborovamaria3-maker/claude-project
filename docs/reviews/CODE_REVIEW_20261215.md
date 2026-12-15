@@ -73,16 +73,8 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High; direct call-path confirmation.
 
 
-## Fourth-pass findings
+## Fourth-pass findings (duplicate auth_date observation consolidated into CR-003)
 
-
-### CR-007 — Telegram WebApp initData accepts future-dated signed auth_date
-- **Severity:** P2 — Medium (authentication freshness / replay window)
-- **Files:** solana-launcher/backend/app/services/auth.py:108-117
-- **Evidence:** The verifier parses the signed auth_date and rejects only when now - auth_date > max_age. There is no upper-bound check for auth_date > now + allowed_clock_skew. Existing auth tests generate current timestamps and test invalid/old signatures, but do not cover future timestamps or the age boundary.
-- **Impact:** A correctly signed payload carrying a future timestamp is accepted and can remain within the freshness window longer than intended. This is a hardening gap rather than a demonstrated way to forge a Telegram signature: an attacker still needs a valid signed payload.
-- **Recommendation:** Reject future timestamps beyond a small explicit clock-skew allowance (e.g. 60 seconds), validate max_age_hours > 0, and add tests for future skew, exact boundary, stale payload and malformed timestamp.
-- **Confidence:** High; direct condition and test coverage review.
 
 ### CR-008 — Admin PostgreSQL task worker permanently exits if task completion persistence fails
 - **Severity:** P2 — Medium (background-processing availability)
