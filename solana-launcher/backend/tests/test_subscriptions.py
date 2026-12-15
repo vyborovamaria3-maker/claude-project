@@ -127,6 +127,15 @@ async def test_solana_subscription_order_lifecycle_is_persistent_and_idempotent(
     duplicate = duplicate_response.json()
     assert duplicate["already_paid"] is True
     assert duplicate["password"] == password
+    assert duplicate["subscription_expires_at"] == completed["subscription_expires_at"]
+
+    conflicting_retry = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "Z" * 32, "payment_signature": "different-signature"},
+    )
+    assert conflicting_retry.status_code == 409
+    assert "different payment signature" in conflicting_retry.json()["detail"].lower()
 
     async with test_app.state.sessionmaker() as session:
         order_result = await session.execute(
@@ -142,6 +151,55 @@ async def test_solana_subscription_order_lifecycle_is_persistent_and_idempotent(
         assert user.email == "bob_pro"
         assert user.hashed_password
         assert verify_password(password, user.hashed_password)
+
+
+async def test_payment_signature_cannot_be_reused_for_another_order(client):
+    first_payload = order_payload("m")
+    second_payload = order_payload("n")
+    first = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=first_payload,
+            telegram_user_id=601,
+            login="signature_owner",
+            ref="ref-m",
+        ),
+    )
+    second = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=second_payload,
+            telegram_user_id=602,
+            login="signature_other",
+            ref="ref-n",
+        ),
+    )
+    assert first.status_code == 201
+    assert second.status_code == 201
+
+    first_paid = await client.post(
+        f"/api/v1/subscriptions/orders/{first_payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "M" * 32, "payment_signature": "one-chain-signature"},
+    )
+    assert first_paid.status_code == 200
+
+    replay = await client.post(
+        f"/api/v1/subscriptions/orders/{second_payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "N" * 32, "payment_signature": "one-chain-signature"},
+    )
+    assert replay.status_code == 409
+    assert "already linked" in replay.json()["detail"].lower()
+
+    still_pending = await client.get(
+        f"/api/v1/subscriptions/orders/{second_payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert still_pending.status_code == 200
+    assert still_pending.json()["status"] == "pending"
 
 
 async def test_pending_order_expires_and_cannot_be_completed(client, test_app):
