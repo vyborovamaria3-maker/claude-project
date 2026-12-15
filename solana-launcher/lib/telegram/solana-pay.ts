@@ -200,7 +200,12 @@ export async function findVerifiedSolanaPayment(input: {
       const valid =
         input.currency === "SOL"
           ? validateSolTransfer(
-              transaction.transaction.message.instructions,
+              [
+                ...transaction.transaction.message.instructions,
+                ...(transaction.meta?.innerInstructions ?? []).flatMap(
+                  (group) => group.instructions
+                ),
+              ],
               recipient,
               expectedAmount
             )
