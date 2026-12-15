@@ -154,6 +154,10 @@ async def create_subscription_order(
         )
         if not same_order:
             raise SubscriptionConflictError("Subscription payload already belongs to another order")
+        if existing.status in {"expired", "cancelled"}:
+            raise SubscriptionConflictError(
+                "Subscription order is no longer active; create a new checkout"
+            )
         return existing
 
     if payload.currency == "DEMO":
