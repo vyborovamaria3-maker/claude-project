@@ -71,6 +71,7 @@ class SubscriptionOrderRead(BaseModel):
     payment_signature: str | None
     created_at: datetime
     updated_at: datetime
+    expires_at: datetime
     paid_at: datetime | None
     subscription_expires_at: datetime | None = None
     already_paid: bool = False
