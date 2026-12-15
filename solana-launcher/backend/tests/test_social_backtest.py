@@ -283,12 +283,13 @@ def test_walk_forward_threshold_selected_on_train_then_applied_to_test() -> None
         for index, (value, hit) in enumerate(rows)
     ]
     report = evaluate_samples(samples, train_fraction=0.7)
-    assert report.feature_mode == "causal_core_v4_strict_cutoff"
+    assert report.feature_mode == "causal_core_v5_purged_holdout"
     assert report.selected_threshold is not None
     assert report.train is not None
     assert report.test is not None
-    assert report.train_samples == 7
+    assert report.train_samples == 4
     assert report.test_samples == 3
+    assert report.skipped["purged_overlapping_train_outcomes"] == 3
     assert report.test.threshold == report.selected_threshold
     assert report.date_start == NOW
     assert report.date_end == NOW + timedelta(days=9)
@@ -303,26 +304,28 @@ def test_small_training_set_does_not_overfit_threshold() -> None:
     ]
     report = evaluate_samples(samples, train_fraction=0.5)
     assert report.selected_threshold is None
+    assert report.train_samples == 0
     assert report.test is None
+    assert report.skipped["purged_overlapping_train_outcomes"] == 1
 
 
 def test_high_social_risk_blocks_winner_even_with_high_score() -> None:
     samples = [
         BacktestSample(MINT, NOW, 1, feature(90, risk=90), outcome(True, 3.0)),
         BacktestSample(
-            MINT[:-1] + "A", NOW + timedelta(days=1), 1, feature(80, risk=20), outcome(True, 2.5)
+            MINT[:-1] + "A", NOW + timedelta(days=3), 1, feature(80, risk=20), outcome(True, 2.5)
         ),
         BacktestSample(
-            MINT[:-1] + "B", NOW + timedelta(days=2), 1, feature(50), outcome(False, 1.1)
+            MINT[:-1] + "B", NOW + timedelta(days=6), 1, feature(50), outcome(False, 1.1)
         ),
         BacktestSample(
-            MINT[:-1] + "C", NOW + timedelta(days=3), 1, feature(45), outcome(False, 1.1)
+            MINT[:-1] + "C", NOW + timedelta(days=9), 1, feature(45), outcome(False, 1.1)
         ),
         BacktestSample(
-            MINT[:-1] + "D", NOW + timedelta(days=4), 1, feature(42), outcome(False, 1.1)
+            MINT[:-1] + "D", NOW + timedelta(days=12), 1, feature(42), outcome(False, 1.1)
         ),
         BacktestSample(
-            MINT[:-1] + "E", NOW + timedelta(days=5), 1, feature(40), outcome(False, 1.1)
+            MINT[:-1] + "E", NOW + timedelta(days=15), 1, feature(40), outcome(False, 1.1)
         ),
     ]
     report = evaluate_samples(samples, train_fraction=0.84)
