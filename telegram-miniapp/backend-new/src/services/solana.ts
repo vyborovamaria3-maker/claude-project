@@ -34,7 +34,7 @@ type TokenBalance = {
   };
 };
 
-type RpcTransaction = {
+export type RpcTransaction = {
   meta?: {
     err?: unknown;
     preTokenBalances?: TokenBalance[];
