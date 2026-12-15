@@ -5,7 +5,7 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -113,11 +113,34 @@ def _validate_order_shape(payload: SubscriptionOrderCreate) -> None:
         raise SubscriptionConflictError("Solana payment details are required")
 
 
+async def _expire_pending_orders(
+    session: AsyncSession,
+    *,
+    now: datetime | None = None,
+    payload: str | None = None,
+) -> int:
+    """Mark overdue pending orders as expired using a conditional database update."""
+    current = now or datetime.now(UTC)
+    statement = (
+        update(SubscriptionOrder)
+        .where(
+            SubscriptionOrder.status == "pending",
+            SubscriptionOrder.expires_at <= current,
+        )
+        .values(status="expired", updated_at=current)
+    )
+    if payload is not None:
+        statement = statement.where(SubscriptionOrder.payload == payload)
+    result = await session.execute(statement)
+    return int(result.rowcount or 0)
+
+
 async def create_subscription_order(
     session: AsyncSession,
     payload: SubscriptionOrderCreate,
 ) -> SubscriptionOrder:
     _validate_order_shape(payload)
+    await _expire_pending_orders(session)
 
     existing = await session.get(SubscriptionOrder, payload.payload)
     if existing is not None:
@@ -189,6 +212,8 @@ async def create_subscription_order(
 
 
 async def get_subscription_order(session: AsyncSession, payload: str) -> SubscriptionOrder | None:
+    await _expire_pending_orders(session, payload=payload)
+    await session.commit()
     return await session.get(SubscriptionOrder, payload)
 
 
@@ -227,6 +252,13 @@ async def complete_subscription_order(
     if order.status != "pending":
         raise SubscriptionConflictError("Subscription order is not payable")
 
+    now = datetime.now(UTC)
+    if _as_utc(order.expires_at) is None or _as_utc(order.expires_at) <= now:
+        order.status = "expired"
+        order.updated_at = now
+        await session.commit()
+        raise SubscriptionConflictError("Subscription order has expired")
+
     if order.currency == "DEMO":
         if completion.payment_signature:
             raise SubscriptionConflictError("Demo activation cannot contain a payment signature")
@@ -254,7 +286,6 @@ async def complete_subscription_order(
     )
     user = user_result.scalar_one_or_none()
 
-    now = datetime.now(UTC)
     if user is None:
         user = User(
             telegram_id=str(order.telegram_user_id),
