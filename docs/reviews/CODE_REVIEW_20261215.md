@@ -136,6 +136,17 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Add an explicit expires_at to the order schema and migration; set it at creation (for example 30 minutes), return it to the client, reject expired orders in both the read/verify and completion paths using a database-side conditional update, and mark expired pending orders as expired/cancelled through a scheduled cleanup. Add tests for exact expiry boundary, delayed RPC verification crossing expiry, and concurrent verify/complete attempts.
 - **Confidence:** High; model and lifecycle code contain no expiry field or age guard.
 
+## Telegram Mini App integration findings
+
+
+### CR-012 — Telegram Mini App frontend sends an authentication payload the subscription API does not accept
+- **Severity:** P1 — High (payment checkout and status flow unavailable in this workspace)
+- **Files:** telegram-miniapp/frontend/src/lib/api.ts:createPayment/getSubscriptionStatus; telegram-miniapp/frontend/src/components/PayButton.tsx:handlePay; telegram-miniapp/backend-new/src/controllers/subscriptionController.ts:createPaymentHandler/getSubscriptionStatus
+- **Evidence:** The frontend payment client sends `telegramId` and optional `username`, but the backend Zod schema requires a non-empty `initData` field and calls `verifyTelegramInitData(initData)`. The frontend never supplies `initData`, so the create endpoint rejects the request with HTTP 400 before creating a payment. The status client similarly sends a `userId` query parameter, while the backend reads Telegram init data only from the `x-telegram-init-data` header; the frontend request helper does not add that header. Thus both the payment creation and subscription-status UI paths are contract-incompatible.
+- **Impact:** In the checked-in frontend/backend pairing, users cannot create a payment through the PayButton and cannot retrieve their subscription status through the API client. This is a functional integration failure, not a speculative security concern.
+- **Recommendation:** Pass Telegram WebApp `initData` from the client (not the user ID as an authentication substitute) to the payment endpoint and as the required status header. Update API types and add an integration test that exercises the real frontend request shape against both backend handlers. Do not restore trust in caller-supplied `telegramId`; the backend must derive identity from verified initData.
+- **Confidence:** High; request and handler contracts were inspected directly.
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
