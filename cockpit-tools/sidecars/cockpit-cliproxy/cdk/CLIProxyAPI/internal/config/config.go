@@ -294,9 +294,9 @@ type AmpCode struct {
 	// is used for the upstream Amp request.
 	UpstreamAPIKeys []AmpUpstreamAPIKeyEntry `yaml:"upstream-api-keys,omitempty" json:"upstream-api-keys,omitempty"`
 
-	// RestrictManagementToLocalhost restricts Amp management routes (/api/user, /api/threads, etc.)
-	// to only accept connections from localhost (127.0.0.1, ::1). When true, prevents drive-by
-	// browser attacks and remote access to management endpoints. Default: false (API key auth is sufficient).
+	// RestrictManagementToLocalhost restricts API-prefixed Amp management routes (/api/user, /api/threads, etc.)
+	// to localhost (127.0.0.1, ::1). Root-level CLI compatibility routes that bypass API-key auth
+	// (/threads, /docs, /settings, /auth) are always loopback-only, independent of this setting.
 	RestrictManagementToLocalhost bool `yaml:"restrict-management-to-localhost" json:"restrict-management-to-localhost"`
 
 	// ModelMappings defines model name mappings for Amp CLI requests.
