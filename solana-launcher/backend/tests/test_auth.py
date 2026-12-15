@@ -67,8 +67,8 @@ def test_telegram_init_data_accepts_documented_clock_skew_boundary(monkeypatch):
     assert user_data["id"] == 1002
 
 
-@pytest.mark.parametrize("max_age_hours", [0, -1])
-def test_telegram_init_data_rejects_non_positive_max_age(max_age_hours):
+@pytest.mark.parametrize("max_age_hours", [0, -1, True, 1.5])
+def test_telegram_init_data_rejects_invalid_max_age(max_age_hours):
     from app.services.auth import verify_telegram_init_data
 
     with pytest.raises(ValueError, match="positive integer"):
@@ -76,6 +76,18 @@ def test_telegram_init_data_rejects_non_positive_max_age(max_age_hours):
             init_data="auth_date=1&hash=invalid",
             bot_token="123456:test-token",
             max_age_hours=max_age_hours,
+        )
+
+
+@pytest.mark.parametrize("auth_date", ["not-a-timestamp", str(10**1000)])
+def test_telegram_init_data_rejects_malformed_or_out_of_range_timestamp(auth_date):
+    from app.services.auth import verify_telegram_init_data
+
+    with pytest.raises(ValueError, match="Invalid auth_date"):
+        verify_telegram_init_data(
+            init_data=f"auth_date={auth_date}&hash=invalid",
+            bot_token="123456:test-token",
+            max_age_hours=24,
         )
 
 
