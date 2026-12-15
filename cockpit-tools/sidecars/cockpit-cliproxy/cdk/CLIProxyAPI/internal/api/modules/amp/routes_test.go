@@ -380,3 +380,68 @@ func TestLocalhostOnlyMiddleware_HotReload(t *testing.T) {
 		t.Errorf("Expected 403 after re-enabling restriction, got %d", w.Code)
 	}
 }
+
+func TestRootManagementRoutesAlwaysRequireLoopback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+
+	// The configurable /api restriction is disabled to reproduce the default
+	// deployment mode. Root compatibility routes must still reject remote clients.
+	m := &AmpModule{restrictToLocalhost: false}
+
+	proxyCalled := false
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		proxyCalled = true
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("proxied"))
+	}))
+	defer upstream.Close()
+
+	proxy, err := createReverseProxy(upstream.URL, NewStaticSecretSource(""))
+	if err != nil {
+		t.Fatalf("create reverse proxy: %v", err)
+	}
+	m.setProxy(proxy)
+	m.registerManagementRoutes(r, &handlers.BaseAPIHandler{}, nil)
+
+	rootPaths := []string{
+		"/threads",
+		"/threads/abc",
+		"/threads.rss",
+		"/news.rss",
+		"/docs",
+		"/settings",
+		"/auth",
+		"/auth/cli-login",
+		"/auth/callback",
+	}
+	for _, path := range rootPaths {
+		t.Run(path, func(t *testing.T) {
+			proxyCalled = false
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.RemoteAddr = "203.0.113.10:12345"
+			recorder := httptest.NewRecorder()
+
+			r.ServeHTTP(recorder, req)
+
+			if recorder.Code != http.StatusForbidden {
+				t.Fatalf("expected remote request to be forbidden, got %d", recorder.Code)
+			}
+			if proxyCalled {
+				t.Fatal("remote request reached the upstream proxy")
+			}
+		})
+	}
+
+	// The CLI OAuth flow remains available to a local process.
+	req := httptest.NewRequest(http.MethodGet, "/auth/cli-login", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	recorder := httptest.NewRecorder()
+	r.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected loopback request to reach proxy, got %d", recorder.Code)
+	}
+	if !proxyCalled {
+		t.Fatal("loopback CLI request did not reach the upstream proxy")
+	}
+}
