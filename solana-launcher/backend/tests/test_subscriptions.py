@@ -240,6 +240,37 @@ async def test_pending_order_expires_and_cannot_be_completed(client, test_app):
     assert "not payable" in complete.json()["detail"].lower()
 
 
+async def test_expired_order_payload_cannot_be_reopened(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    payload = order_payload("w")
+    body = paid_order_body(
+        payload=payload,
+        telegram_user_id=879,
+        login="expired_payload_login",
+        ref="ref-expired-payload",
+    )
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=body,
+    )
+    assert created.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    retry = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=body,
+    )
+    assert retry.status_code == 409
+    assert "create a new checkout" in retry.json()["detail"].lower()
+
+
 async def test_expired_pending_order_releases_login_reservation(client, test_app):
     from datetime import UTC, datetime, timedelta
 
