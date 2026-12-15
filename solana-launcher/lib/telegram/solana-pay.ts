@@ -163,34 +163,61 @@ export async function findVerifiedSolanaPayment(input: {
   }
 
   const connection = new Connection(input.rpcUrl, "finalized");
-  const signatures = await connection.getSignaturesForAddress(reference, { limit: 20 });
+  const pageSize = 100;
+  const maxPages = 20;
+  const seenCursors = new Set<string>();
+  let before: string | undefined;
 
-  for (const signatureInfo of signatures) {
-    if (signatureInfo.err || signatureInfo.confirmationStatus !== "finalized") continue;
-    if (signatureInfo.blockTime != null && signatureInfo.blockTime < createdAfter) continue;
-
-    const transaction = await connection.getParsedTransaction(signatureInfo.signature, {
-      commitment: "finalized",
-      maxSupportedTransactionVersion: 0,
+  for (let page = 0; page < maxPages; page += 1) {
+    const signatures = await connection.getSignaturesForAddress(reference, {
+      limit: pageSize,
+      before,
     });
-    if (!transaction || transaction.meta?.err) continue;
+    if (signatures.length === 0) return null;
 
-    const hasReference = transaction.transaction.message.accountKeys.some(
-      (key) => key.pubkey.toBase58() === reference.toBase58()
-    );
-    if (!hasReference) continue;
+    let reachedOrderWindow = false;
+    for (const signatureInfo of signatures) {
+      // getSignaturesForAddress returns newest-first. Once the order's
+      // allowed time window is crossed, every remaining page is older.
+      if (signatureInfo.blockTime != null && signatureInfo.blockTime < createdAfter) {
+        reachedOrderWindow = true;
+        break;
+      }
+      if (signatureInfo.err || signatureInfo.confirmationStatus !== "finalized") continue;
 
-    const valid =
-      input.currency === "SOL"
-        ? validateSolTransfer(
-            transaction.transaction.message.instructions,
-            recipient,
-            expectedAmount
-          )
-        : validateUsdtTransfer(transaction.meta, recipient, expectedAmount);
+      const transaction = await connection.getParsedTransaction(signatureInfo.signature, {
+        commitment: "finalized",
+        maxSupportedTransactionVersion: 0,
+      });
+      if (!transaction || transaction.meta?.err) continue;
+      if (transaction.blockTime != null && transaction.blockTime < createdAfter) continue;
 
-    if (valid) return signatureInfo.signature;
+      const hasReference = transaction.transaction.message.accountKeys.some(
+        (key) => key.pubkey.toBase58() === reference.toBase58()
+      );
+      if (!hasReference) continue;
+
+      const valid =
+        input.currency === "SOL"
+          ? validateSolTransfer(
+              transaction.transaction.message.instructions,
+              recipient,
+              expectedAmount
+            )
+          : validateUsdtTransfer(transaction.meta, recipient, expectedAmount);
+
+      if (valid) return signatureInfo.signature;
+    }
+
+    if (reachedOrderWindow || signatures.length < pageSize) return null;
+
+    const nextBefore = signatures[signatures.length - 1]?.signature;
+    if (!nextBefore || seenCursors.has(nextBefore)) return null;
+    seenCursors.add(nextBefore);
+    before = nextBefore;
   }
 
+  // Bound RPC work if a reference account has an unusually large history.
+  // Never claim a payment was absent merely because the newest page was full.
   return null;
 }
