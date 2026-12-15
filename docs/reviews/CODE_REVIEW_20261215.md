@@ -15,6 +15,22 @@ This is the **first high-risk review pass**, not a claim that all 4,213 files ha
 
 No production database, live service, external account, RPC payment, Telegram/X session, secret value, or production deployment was accessed. No tests were executed in a local checkout during this pass. Findings below are source-level findings; verify in isolated tests before remediation/merge.
 
+## Executive summary
+
+**9 distinct findings recorded:** 1 conditional P1, 8 P2. The report is source-level only; it is not a substitute for running regression tests or validating deployment configuration.
+
+| ID | Severity | Area | Main risk |
+|---|---|---|---|
+| CR-001 | P2 | Admin authentication | Per-process login throttling with multiple workers |
+| CR-002 | P2 | Telegram authentication | Callback endpoint lacks the sibling route's rate limit |
+| CR-003 | P2 | Telegram authentication | Future-dated initData accepted |
+| CR-004 | P2 | Backtest validity | Training labels overlap the holdout interval |
+| CR-005 | P2 | Solana payments | Memo is matched as an arbitrary transaction substring |
+| CR-006 | P2 | Authentication throttling | Redis failure silently downgrades sensitive auth limits to local memory |
+| CR-008 | P2 | Admin task queue | Worker thread can die on completion persistence failure |
+| CR-009 | P2 | Admin MFA | TOTP time-step can be replayed |
+| CR-010 | P1/P2 | AMP management API | Root management routes bypass API-key auth under unsafe defaults |
+
 ## Confirmed findings
 
 ### CR-001 — Admin login throttling is process-local while multi-worker mode is supported
