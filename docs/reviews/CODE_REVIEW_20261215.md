@@ -105,6 +105,18 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High; direct verifier and endpoint/store review.
 
 
+## Sixth-pass findings
+
+
+### CR-010 — Root AMP management proxy routes bypass API-key auth while the default server binds all interfaces
+- **Severity:** P1 — High when the service is reachable from an untrusted network; otherwise P2
+- **Files:** cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI/internal/api/modules/amp/routes.go:130-215; cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI/internal/config/config.go:28-34, 645-660
+- **Evidence:** Root-level AMP CLI routes are registered with authWithBypass. That middleware explicitly skips API-key authentication for /threads, /auth, /docs and /settings. The localhost-only middleware blocks remote callers only when RestrictManagementToLocalhost is true. Configuration defaults this restriction to false. Separately, the server's default Host is empty, which the config comments and initialization explicitly define as binding all IPv4/IPv6 interfaces.
+- **Impact:** On a deployment using the default bind and default AMP restriction, remote clients can reach selected root-level management proxy endpoints without the configured API key. The /threads route proxies upstream thread data, so this is a potential unauthorized management-data exposure. Disabling CORS does not protect non-browser clients and is not an authentication boundary.
+- **Recommendation:** Do not exempt /threads or other data-bearing management routes from API-key authentication. If the CLI OAuth flow genuinely requires unauthenticated root routes, bind them to loopback or enforce localhost-only independently of the optional setting. Make the safe default restrict management routes to localhost, and add tests asserting remote requests to every bypassed root path are denied with default configuration.
+- **Confidence:** High for the auth bypass/default configuration combination; actual external exploitability depends on deployment network reachability and whether the operator overrides either default.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
