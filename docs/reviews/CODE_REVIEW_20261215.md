@@ -223,6 +223,17 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High; directly observed from the Security Gates runner's `npm ci` error output.
 
 
+## Seventh-pass findings
+
+
+### CR-018 — Logout revokes the refresh token but leaves the access JWT valid until expiry
+- **Severity:** P2 — Medium (session revocation semantics)
+- **Files:** solana-subscription-service/apps/api/src/routes/auth.routes.ts:72-89; solana-subscription-service/apps/api/src/security/tokens.ts:39-48; solana-subscription-service/apps/api/src/middleware/auth.ts:7-26; solana-subscription-service/apps/api/src/config/env.ts:17-18
+- **Evidence:** The logout handler verifies and deletes only the refresh-token JTI from Redis, then clears browser cookies. Access tokens are signed JWTs with a default 900-second TTL. The requireAuth middleware verifies only JWT signature/expiry and user existence; it does not check an access-token denylist, session version, or revoked-session record. Therefore an already-issued access token remains accepted by protected routes until its expiry even after logout.
+- **Impact:** A copied/stolen access token can continue to access the account for up to the remaining access-token lifetime after the user logs out. Clearing cookies prevents the normal browser from sending it but does not invalidate a token held elsewhere.
+- **Recommendation:** Decide and document whether logout is intentionally best-effort with a 15-minute revocation window. If immediate revocation is required, add a session/version claim checked against a low-latency shared store, or a bounded access-token denylist keyed by jti; revoke all session state atomically on logout. Add a regression test proving a token issued before logout is rejected afterward. Preserve the short access-token TTL as defense in depth.
+- **Confidence:** High; direct route, middleware and TTL inspection.
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
