@@ -61,6 +61,18 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Confidence:** High for the missing Memo-program binding; exploitability is bounded by the independent finalized balance-delta checks.
 
 
+## Third-pass findings
+
+
+### CR-006 — Sensitive FastAPI auth routes silently fall back to per-process rate limiting when Redis fails
+- **Severity:** P2 — Medium
+- **Files:** `solana-launcher/backend/app/core/rate_limit.py:24-39`, `solana-launcher/backend/app/api/v1/auth.py:25-34`
+- **Evidence:** `RateLimiter.allow` explicitly supports `require_shared=True` and raises `RateLimiterUnavailable` when Redis is missing or fails. The shared `_rate_limit` helper used by password, wallet and Telegram authentication calls `limiter.allow(key, limit=..., window_seconds=...)` without setting `require_shared=True`. Consequently, Redis connection/eval failures silently switch authentication throttling to the process-local in-memory dictionary.
+- **Impact:** In production, a Redis outage or network partition weakens authentication throttling and makes limits independent per application worker. The code has a fail-closed mechanism, but the sensitive route helper does not use it.
+- **Recommendation:** Make the auth limiter require shared state in production (or split helpers into explicitly shared-sensitive and local-development variants). Convert `RateLimiterUnavailable` to a controlled 503 response, not an unhandled 500. Add tests for Redis missing, Redis eval failure, and multi-worker aggregate limits. Keep local fallback only for explicitly non-sensitive development endpoints.
+- **Confidence:** High; direct call-path confirmation.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
