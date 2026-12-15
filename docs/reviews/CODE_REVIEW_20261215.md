@@ -234,6 +234,41 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Decide and document whether logout is intentionally best-effort with a 15-minute revocation window. If immediate revocation is required, add a session/version claim checked against a low-latency shared store, or a bounded access-token denylist keyed by jti; revoke all session state atomically on logout. Add a regression test proving a token issued before logout is rejected afterward. Preserve the short access-token TTL as defense in depth.
 - **Confidence:** High; direct route, middleware and TTL inspection.
 
+## Seventh-pass findings
+
+
+### CR-017 — Mini-app SOL payment verification ignores inner System Program transfers
+- **Severity:** P2 — Medium (payment verification correctness)
+- **Files:** solana-launcher/lib/telegram/solana-pay.ts:105-128, 170-182
+- **Evidence:** validateSolTransfer receives only message.instructions, which contains top-level instructions. It never inspects meta.innerInstructions. A valid SOL payment executed by a CPI (for example, a program forwarding lamports to the configured merchant wallet) is therefore not counted even though the transaction is finalized and the merchant received the exact amount.
+- **Impact:** Legitimate paid orders can remain pending indefinitely or require manual intervention. This is a false-negative path, not a demonstrated false-positive payment grant.
+- **Recommendation:** Parse top-level and inner instructions with program-id validation; count only successful System Program transfer instructions whose destination is the configured merchant wallet. Add fixtures for top-level, CPI inner transfer, failed transaction and unrelated destination.
+- **Confidence:** High; direct code path.
+
+### CR-018 — Mini-app payment reference is only checked as a transaction account key, not bound to the transfer instruction
+- **Severity:** P2 — Medium (payment-to-order attribution)
+- **Files:** solana-launcher/lib/telegram/solana-pay.ts:165-188
+- **Evidence:** The verifier accepts a candidate when the reference public key appears anywhere in transaction.message.accountKeys. The SOL branch then checks only the aggregate top-level System Program transfer amount to the merchant. The USDT branch checks only the aggregate token balance increase for the merchant owner. Neither branch proves that the reference was used as a Solana Pay reference account for the matching transfer instruction.
+- **Impact:** An unrelated instruction can include the order reference as an account while a separate transfer in the same transaction satisfies the amount check. The verifier may then associate a payment with the wrong order. This requires a transaction deliberately constructed with both elements; it is not an arbitrary-string-only bypass.
+- **Recommendation:** Require the reference account meta to be present in the canonical matching transfer instruction (including inner instructions where applicable), and validate the exact recipient, mint, token account, raw integer amount and reference association in one instruction-level proof. Add adversarial fixtures with reference in an unrelated instruction and a separate payment transfer; reject them.
+- **Confidence:** High; direct verifier logic.
+
+### CR-019 — Mini-app payment scanner inspects only the newest 20 reference signatures
+- **Severity:** P2 — Medium (payment reconciliation availability)
+- **Files:** solana-launcher/lib/telegram/solana-pay.ts:159-160
+- **Evidence:** getSignaturesForAddress is called with limit: 20 and no before pagination. If more than 20 transactions reference the same public key before the order is checked, older signatures are never examined.
+- **Impact:** A valid payment can be missed indefinitely once it falls outside the newest 20 results, leaving the order pending despite a finalized on-chain transfer. Random per-order references make this less likely under normal use, but the API does not enforce one signature per reference and the scanner does not paginate.
+- **Recommendation:** Paginate until reaching createdAfter or a bounded maximum scan window, persist a cursor per order, and stop safely on provider rate limits. Add tests where the matching payment is the 21st result and where all older entries predate the order.
+- **Confidence:** High; direct API call and loop.
+
+### CR-020 — X Collector registration passes session cookies as child-process command-line arguments
+- **Severity:** P2 — Medium (credential exposure / process observability)
+- **Files:** solana-launcher/app/api/integrations/x-collector/register-session/route.ts:24-28
+- **Evidence:** The handler passes the raw cookies string as a positional argument to spawn("npx", ...). Process arguments can be visible to other processes running under the same OS account and may be captured by process-monitoring or crash diagnostics. The endpoint also returns the child stdout/stderr to the HTTP caller without redaction.
+- **Impact:** X session cookies are bearer credentials. Exposure through process listings, diagnostics or unredacted child output can permit account/session takeover until cookies are revoked.
+- **Recommendation:** Pass secrets over stdin or a short-lived permission-restricted file descriptor/file, never argv. Redact stdout/stderr and return only a structured success/error code. Bound request body and cookie length, kill the child on request abort, and ensure timeout cleanup clears its timer.
+- **Confidence:** High; direct spawn arguments and response handling.
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
