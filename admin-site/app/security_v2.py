@@ -87,15 +87,28 @@ def totp_code(secret: str, *, at: int | None = None, step: int = 30, digits: int
     return f"{value % (10 ** digits):0{digits}d}"
 
 
-def verify_totp(secret: str, code: str, *, at: int | None = None, window: int = 1) -> bool:
+def verify_totp_step(
+    secret: str, code: str, *, at: int | None = None, window: int = 1
+) -> int | None:
+    """Return the matching RFC 6238 time-step, or None for an invalid code."""
     candidate = "".join(ch for ch in str(code) if ch.isdigit())
     if len(candidate) != 6:
-        return False
+        return None
     now = int(time.time()) if at is None else int(at)
+    current_step = now // 30
     try:
-        return any(hmac.compare_digest(totp_code(secret, at=now + delta * 30), candidate) for delta in range(-window, window + 1))
+        for offset in range(-window, window + 1):
+            matched_step = current_step + offset
+            expected = totp_code(secret, at=matched_step * 30)
+            if hmac.compare_digest(expected, candidate):
+                return matched_step
     except ValueError:
-        return False
+        return None
+    return None
+
+
+def verify_totp(secret: str, code: str, *, at: int | None = None, window: int = 1) -> bool:
+    return verify_totp_step(secret, code, at=at, window=window) is not None
 
 
 @dataclass(frozen=True)
@@ -156,6 +169,11 @@ class AdminSessionStore:
                   user_agent_hash TEXT
                 );
                 CREATE INDEX IF NOT EXISTS ix_admin_security_sessions_expires ON admin_security_sessions(expires_at);
+                CREATE TABLE IF NOT EXISTS admin_totp_steps(
+                  username TEXT PRIMARY KEY,
+                  last_step INTEGER NOT NULL,
+                  accepted_at INTEGER NOT NULL
+                );
                 """
             )
             db.commit()
@@ -278,6 +296,31 @@ class AdminSessionStore:
                 raise KeyError("Unknown admin session")
         self._remember_activity(nonce, now)
 
+    def consume_totp_step(self, username: str, step: int) -> bool:
+        """Atomically accept a TOTP time-step once per admin authenticator.
+
+        The primary-key upsert serializes concurrent requests in SQLite. A
+        previously accepted or older step cannot be replayed, even from a
+        different browser session belonging to the same admin account.
+        """
+        now = int(time.time())
+        with contextlib.closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                """
+                INSERT INTO admin_totp_steps(username, last_step, accepted_at)
+                VALUES(?, ?, ?)
+                ON CONFLICT(username) DO UPDATE SET
+                  last_step=excluded.last_step,
+                  accepted_at=excluded.accepted_at
+                WHERE admin_totp_steps.last_step < excluded.last_step
+                """,
+                (username, int(step), now),
+            )
+            accepted = cursor.rowcount == 1
+            db.commit()
+            return accepted
+
     def delete(self, nonce: str) -> None:
         self._forget_activity(nonce)
         with contextlib.closing(self.connect()) as db:
@@ -355,9 +398,22 @@ def install_security(app: FastAPI) -> None:
                 details={"reason": "rate_limited"},
             )
             raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many attempts")
-        if policy.require_mfa and not verify_totp(policy.totp_secret, body.code):
+        matched_step = (
+            verify_totp_step(policy.totp_secret, body.code)
+            if policy.require_mfa
+            else None
+        )
+        if policy.require_mfa and (
+            matched_step is None or not store.consume_totp_step(payload["sub"], matched_step)
+        ):
             limiter.record_failure(key)
-            app.state.audit.record(action="mfa", success=False, username=payload["sub"], ip_address=_effective_client_ip(request))
+            app.state.audit.record(
+                action="mfa",
+                success=False,
+                username=payload["sub"],
+                ip_address=_effective_client_ip(request),
+                details={"reason": "invalid_or_replayed_totp"},
+            )
             raise HTTPException(status_code=401, detail="Invalid MFA code")
         limiter.clear(key)
         store.mark_mfa(str(payload["nonce"]))
@@ -387,14 +443,21 @@ def install_security(app: FastAPI) -> None:
             limiter.record_failure(key)
             app.state.audit.record(action="reauth", success=False, username=payload["sub"], ip_address=_effective_client_ip(request))
             raise HTTPException(status_code=401, detail="Invalid credentials")
-        if policy.require_mfa and not verify_totp(policy.totp_secret, body.code):
+        matched_step = (
+            verify_totp_step(policy.totp_secret, body.code)
+            if policy.require_mfa
+            else None
+        )
+        if policy.require_mfa and (
+            matched_step is None or not store.consume_totp_step(payload["sub"], matched_step)
+        ):
             limiter.record_failure(key)
             app.state.audit.record(
                 action="reauth",
                 success=False,
                 username=payload["sub"],
                 ip_address=_effective_client_ip(request),
-                details={"reason": "mfa"},
+                details={"reason": "invalid_or_replayed_totp"},
             )
             raise HTTPException(status_code=401, detail="Invalid MFA code")
         limiter.clear(key)
