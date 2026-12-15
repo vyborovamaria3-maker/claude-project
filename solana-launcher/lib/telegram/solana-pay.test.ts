@@ -99,6 +99,51 @@ describe("findVerifiedSolanaPayment signature pagination", () => {
     expect(signaturesSpy).toHaveBeenCalledTimes(1);
   });
 
+
+  it("accepts a finalized SOL transfer represented in inner instructions", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    vi.spyOn(Connection.prototype, "getSignaturesForAddress")
+      .mockResolvedValueOnce([signatureInfo(paymentSignature, now)] as never);
+    vi.spyOn(Connection.prototype, "getParsedTransaction").mockResolvedValue({
+      blockTime: now,
+      meta: {
+        err: null,
+        innerInstructions: [{
+          index: 0,
+          instructions: [{
+            program: "system",
+            programId: SystemProgram.programId,
+            parsed: {
+              type: "transfer",
+              info: { destination: recipient, lamports: 1_000_000_000 },
+            },
+          }],
+        }],
+      },
+      transaction: {
+        message: {
+          accountKeys: [{
+            pubkey: new PublicKey(reference),
+            signer: false,
+            writable: false,
+          }],
+          instructions: [],
+        },
+      },
+    } as never);
+
+    const result = await findVerifiedSolanaPayment({
+      rpcUrl: "https://rpc.example.invalid",
+      reference,
+      recipient,
+      currency: "SOL",
+      totalAmount: 1_000_000_000,
+      createdAt: new Date((now - 60) * 1000).toISOString(),
+    });
+
+    expect(result).toBe(paymentSignature);
+  });
+
   it("stops safely if an RPC provider repeats the same pagination cursor", async () => {
     const now = Math.floor(Date.now() / 1000);
     const page = Array.from({ length: 100 }, (_, index) =>
