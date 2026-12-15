@@ -49,7 +49,7 @@ describe('hasExpectedMemoInstruction', () => {
     assert.equal(hasExpectedMemoInstruction(tx, memo), true);
   });
 
-  it('accepts an exact memo parsed from the legacy Memo program', () => {
+  it('accepts an exact memo parsed from the legacy Memo v1 program', () => {
     const tx = transaction({
       transaction: {
         message: {
@@ -67,6 +67,20 @@ describe('hasExpectedMemoInstruction', () => {
           instructions: [{ programId: memoV2Program, program: 'spl-memo', parsed: memo }],
         }],
         logMessages: [],
+      },
+    });
+    assert.equal(hasExpectedMemoInstruction(tx, memo), true);
+  });
+
+  it('accepts exact UTF-8 memo data encoded as base58 for Memo v4', () => {
+    const tx = transaction({
+      transaction: {
+        message: {
+          instructions: [{
+            programId: memoV4Program,
+            data: encodeBase58(Buffer.from(memo, 'utf8')),
+          }],
+        },
       },
     });
     assert.equal(hasExpectedMemoInstruction(tx, memo), true);
@@ -122,19 +136,8 @@ describe('hasExpectedMemoInstruction', () => {
           instructions: [{ programId: memoV2Program, parsed: { memo } }],
         },
       },
-    
-  it('accepts exact UTF-8 memo data encoded as base58 for Memo v4', () => {
-    const tx = transaction({
-      transaction: {
-        message: {
-          instructions: [{
-            programId: memoV4Program,
-            data: encodeBase58(Buffer.from(memo, 'utf8')),
-          }],
-        },
-      },
     });
-    assert.equal(hasExpectedMemoInstruction(tx, memo), true);
+    assert.equal(hasExpectedMemoInstruction(tx, memo), false);
   });
 
   it('rejects invalid base58 data for a canonical Memo program', () => {
@@ -159,9 +162,6 @@ describe('hasExpectedMemoInstruction', () => {
         },
       },
     });
-    assert.equal(hasExpectedMemoInstruction(tx, memo), false);
-  });
-});
     assert.equal(hasExpectedMemoInstruction(tx, memo), false);
   });
 });
