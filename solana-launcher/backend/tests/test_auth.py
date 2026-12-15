@@ -120,6 +120,29 @@ async def test_auth_rate_limit_fails_closed_when_shared_backend_missing_in_produ
 
 
 @pytest.mark.asyncio
+async def test_auth_rate_limit_fails_closed_when_redis_is_offline_in_production(
+    client, test_app
+):
+    from app.core.rate_limit import RateLimiter
+
+    class BrokenRedis:
+        async def eval(self, *_args):
+            raise ConnectionError("redis offline")
+
+    test_app.state.settings.environment = " Production "
+    test_app.state.rate_limiter = RateLimiter(BrokenRedis())
+
+    response = await client.post(
+        "/api/v1/auth/telegram/verify",
+        json={"init_data": "auth_date=1&hash=invalid"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Authentication rate limiter unavailable"
+    assert response.headers["retry-after"] == "30"
+
+
+@pytest.mark.asyncio
 async def test_register_login_and_me(client, test_app):
     payload = {
         "email": "user@example.com",
