@@ -202,6 +202,19 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Paginate signatures with a strict maximum scan budget and stop once signatures are older than the order creation window. Apply per-order scan limits and caching/backoff to control RPC cost. Record scan truncation as a distinct state instead of treating it as a definitive no-payment result. Add a test with >20 newer non-payment reference transactions followed by a valid payment.
 - **Confidence:** High; direct fixed-limit source inspection.
 
+
+
+## Seventh-pass findings
+
+### CR-017 — Telegram Mini App frontend lockfile is out of sync with package.json
+- **Severity:** P2 — Medium (build reproducibility / CI reliability)
+- **Files:** telegram-miniapp/frontend/package.json, telegram-miniapp/frontend/package-lock.json
+- **Evidence:** A clean `npm ci` in the new frontend validation job fails before compilation because package.json and package-lock.json disagree. npm reports missing and incompatible locked versions across Babel, semver and picomatch packages. The same manifests existed before the API contract change; this is not introduced by the remediation patch.
+- **Impact:** Reproducible clean installs fail, so CI cannot reliably validate the frontend using its committed dependency graph. Falling back to an unlocked install is not a durable production fix.
+- **Recommendation:** Reconcile the lockfile with the intended package.json using the repository's approved Node/npm version, review the dependency diff and audit, then restore `npm ci` in CI. Do not treat an unlocked CI install as final lockfile remediation.
+- **Confidence:** High; directly observed from the Security Gates runner's `npm ci` error output.
+
+
 ## Reviewed areas with no finding recorded in this pass
 
 - `solana-subscription-service`: inspected webhook secret comparison and payment confirmation transaction. The confirmation path re-reads payment state under a per-user row lock and uses a conditional pending-to-confirmed update before extending entitlement. This is a positive control, not proof of all payment flows.
