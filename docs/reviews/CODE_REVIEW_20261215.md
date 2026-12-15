@@ -235,3 +235,20 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Review policy
 
 This report intentionally records findings separately from remediation. No production code or `main` branch files were modified by this review pass. Fixes should be made in dedicated branches/PRs with focused regression tests; do not merge solely because the report is present.
+
+## Remediation tracking (2026-12-15)
+
+Findings are being addressed in isolated pull requests. No fix has been merged to `main` or deployed to production in this remediation pass.
+
+| PR | Findings addressed | Change | Validation status |
+|---|---|---|---|
+| [#283](https://github.com/vyborovamaria3-maker/claude-project/pull/283) | CR-009 (AMP root management auth bypass) | Root-level AMP CLI compatibility routes are loopback-only even when the configurable `/api` localhost restriction is disabled; remote API-key access through authenticated `/api` routes remains available. | All required checks passed; ready for review. |
+| [#284](https://github.com/vyborovamaria3-maker/claude-project/pull/284) | CR-005 (Solana memo attribution) | Require an exact memo in a canonical Memo Program instruction, including inner instructions and parsed/base58 forms; add regression tests. | CI running; not yet approved. |
+| [#285](https://github.com/vyborovamaria3-maker/claude-project/pull/285) | CR-002, CR-003, CR-006 | Rate-limit Telegram callback, reject future Telegram auth dates, and require shared rate-limit state outside development/test. | CI running; not yet approved. |
+
+### Merge and deployment gate
+
+- Do not merge a remediation PR while any required CI check is pending or failing.
+- Review the diff for compatibility with the actual deployment topology and supported clients.
+- Run the service-specific tests, then verify migrations/configuration and rollback requirements.
+- Production deployment remains a separate, explicitly controlled operation.
