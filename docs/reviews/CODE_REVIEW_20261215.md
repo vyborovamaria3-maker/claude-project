@@ -2,6 +2,11 @@
 
 ## Scope and confidence
 
+## Finding index note
+
+Finding identifiers are unique and ordered by first appearance in this report. Similar observations about payment expiry and memo/reference binding are retained only where they describe distinct failure modes; see the individual evidence and impact statements. The report is source-level and some findings are conditional on deployment configuration.
+
+
 Review target: `main` at `9a69dcd2bcb9967519be108ea88c59a0f33f8911`.
 Repository tree: 4,213 tracked files across multiple independent applications and tooling workspaces.
 
@@ -92,7 +97,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Fourth-pass findings (duplicate auth_date observation consolidated into CR-003)
 
 
-### CR-008 — Admin PostgreSQL task worker permanently exits if task completion persistence fails
+### CR-007 — Admin PostgreSQL task worker permanently exits if task completion persistence fails
 - **Severity:** P2 — Medium (background-processing availability)
 - **Files:** admin-site/app/postgres_task_queue.py:304-353
 - **Evidence:** _worker_loop catches database errors around connection/claim, but calls _finish() after the handler in the handler's except/else branches without a surrounding database-error recovery boundary. If the completion/failure UPDATE fails (transient PostgreSQL outage, serialization error, connection loss), the exception escapes the thread. There is no worker supervisor/restart loop; ready() then sees fewer live workers than configured and the queue stops accepting work.
@@ -104,7 +109,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Fifth-pass findings
 
 
-### CR-009 — Admin TOTP verification has no one-time-step replay protection
+### CR-008 — Admin TOTP verification has no one-time-step replay protection
 - **Severity:** P2 — Medium (MFA replay resistance)
 - **Files:** admin-site/app/security_v2.py:73-90, 343-410
 - **Evidence:** verify_totp accepts a code if it matches any of the current, previous or next 30-second TOTP counters. Successful MFA and reauthentication persist only mfa_verified_at or reauth_until; the accepted TOTP counter is not recorded. The same six-digit code can therefore be accepted repeatedly during its validity window, including repeated calls to the reauth endpoint.
@@ -116,7 +121,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Sixth-pass findings
 
 
-### CR-010 — Root AMP management proxy routes bypass API-key auth while the default server binds all interfaces
+### CR-009 — Root AMP management proxy routes bypass API-key auth while the default server binds all interfaces
 - **Severity:** P1 — High when the service is reachable from an untrusted network; otherwise P2
 - **Files:** cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI/internal/api/modules/amp/routes.go:130-215; cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI/internal/config/config.go:28-34, 645-660
 - **Evidence:** Root-level AMP CLI routes are registered with authWithBypass. That middleware explicitly skips API-key authentication for /threads, /auth, /docs and /settings. The localhost-only middleware blocks remote callers only when RestrictManagementToLocalhost is true. Configuration defaults this restriction to false. Separately, the server's default Host is empty, which the config comments and initialization explicitly define as binding all IPv4/IPv6 interfaces.
@@ -128,7 +133,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Payment-subsystem findings
 
 
-### CR-011 — Solana subscription orders have no payment expiry and remain payable indefinitely
+### CR-010 — Solana subscription orders have no payment expiry and remain payable indefinitely
 - **Severity:** P2 — Medium (checkout integrity / stale-price acceptance)
 - **Files:** solana-launcher/backend/app/models/subscription_order.py; solana-launcher/backend/app/services/subscriptions.py:create_subscription_order/complete_subscription_order; solana-launcher/app/api/miniapp/verify-payment/route.ts:48-91
 - **Evidence:** The subscription order model has created_at but no expires_at. Paid orders are created with status pending and completion accepts any pending order; it checks no maximum age. The mini-app payment verifier also checks only pending status and searches the reference history without an expiry bound (created_at is used only to ignore transactions older than five minutes before order creation). Therefore a pending checkout can remain valid indefinitely, including after plan prices, wallet configuration or commercial terms have changed.
@@ -139,7 +144,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Telegram Mini App integration findings
 
 
-### CR-012 — Telegram Mini App frontend sends an authentication payload the subscription API does not accept
+### CR-011 — Telegram Mini App frontend sends an authentication payload the subscription API does not accept
 - **Severity:** P1 — High (payment checkout and status flow unavailable in this workspace)
 - **Files:** telegram-miniapp/frontend/src/lib/api.ts:createPayment/getSubscriptionStatus; telegram-miniapp/frontend/src/components/PayButton.tsx:handlePay; telegram-miniapp/backend-new/src/controllers/subscriptionController.ts:createPaymentHandler/getSubscriptionStatus
 - **Evidence:** The frontend payment client sends `telegramId` and optional `username`, but the backend Zod schema requires a non-empty `initData` field and calls `verifyTelegramInitData(initData)`. The frontend never supplies `initData`, so the create endpoint rejects the request with HTTP 400 before creating a payment. The status client similarly sends a `userId` query parameter, while the backend reads Telegram init data only from the `x-telegram-init-data` header; the frontend request helper does not add that header. Thus both the payment creation and subscription-status UI paths are contract-incompatible.
@@ -150,7 +155,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Additional payment and onboarding findings
 
 
-### CR-013 — Concurrent first-time Telegram Mini App requests can race user creation and fail checkout
+### CR-012 — Concurrent first-time Telegram Mini App requests can race user creation and fail checkout
 - **Severity:** P2 — Medium (availability / first-use reliability)
 - **Files:** telegram-miniapp/backend-new/src/services/db.ts:7-19; telegram-miniapp/backend-new/src/controllers/subscriptionController.ts:21-35
 - **Evidence:** getOrCreateUser performs findUnique followed by create as two separate database operations. The schema correctly makes telegramId unique, but the operation is not an atomic upsert and does not catch/re-read after a unique-constraint conflict. Two simultaneous first requests from the same Telegram account (for example, repeated taps/retries or parallel app initialization) can both observe no user; one insert succeeds and the other fails with a unique constraint error. createPaymentHandler catches this as a generic 500, so the losing request fails instead of reusing the newly created user.
@@ -161,7 +166,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Seventh-pass findings — payment attribution and amount handling
 
 
-### CR-011 — Solana Pay reference is not required to be part of the matching transfer instruction
+### CR-013 — Solana Pay reference is not required to be part of the matching transfer instruction
 - **Severity:** P2 — Medium (payment attribution / false-positive matching)
 - **Files:** solana-launcher/lib/telegram/solana-pay.ts:95-152
 - **Evidence:** findVerifiedSolanaPayment fetches signatures for the order's reference and checks only that the reference public key appears somewhere in transaction.message.accountKeys. It then independently validates that the transaction contains aggregate SOL transfers to the recipient, or an aggregate USDT token-balance increase for the merchant owner. It does not prove that the specific transfer instruction being counted includes the order reference account as a read-only account meta (the Solana Pay reference association).
@@ -169,7 +174,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Parse each candidate transfer instruction and require the reference public key to be present in that instruction's account metas, with the expected recipient and exact raw amount. For USDT, bind the reference to the relevant SPL Token transfer instruction and verify mint, destination token account, token-account owner and exact raw amount. Reject transactions where the reference appears only in unrelated instructions. Add adversarial tests for unrelated reference instruction plus a separate matching transfer, and for correct transfer with reference.
 - **Confidence:** High; directly follows from the account-key presence check and separate transfer/balance checks.
 
-### CR-012 — Telegram Mini App webhook uses floating-point amount and a tolerance before exact on-chain verification
+### CR-014 — Telegram Mini App webhook uses floating-point amount and a tolerance before exact on-chain verification
 - **Severity:** P3 — Low (data-contract robustness; not independently exploitable in the inspected flow)
 - **Files:** telegram-miniapp/backend-new/prisma/schema.prisma:Payment.amount; telegram-miniapp/backend-new/src/controllers/webhookController.ts:63-70; telegram-miniapp/backend-new/src/services/solana.ts:75-91
 - **Evidence:** Payment.amount is stored as Prisma Float and the Helius webhook compares the provider's tokenAmount using a 0.01 tolerance. The later RPC verifier converts the stored JS number to base units using toFixed(decimals), so the definitive check is still exact against raw token balances. However, the persisted Float representation and preliminary tolerance are weaker than an integer-base-unit contract.
@@ -181,7 +186,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 ## Payment-subsystem findings
 
 
-### CR-011 — SOL payment verifier ignores inner System Program transfers
+### CR-015 — SOL payment verifier ignores inner System Program transfers
 - **Severity:** P2 — Medium (payment verification reliability)
 - **Files:** solana-launcher/lib/telegram/solana-pay.ts — validateSolTransfer() and findVerifiedSolanaPayment()
 - **Evidence:** The verifier passes only transaction.message.instructions to validateSolTransfer(). Parsed transaction metadata also exposes meta.innerInstructions, but these are never inspected. validateSolTransfer() only counts parsed top-level System Program transfer instructions.
@@ -189,7 +194,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Parse top-level and inner instructions, and count only successful System Program transfer instructions whose destination is the configured recipient. Deduplicate instruction evidence carefully and retain exact lamport arithmetic. Add fixtures for direct transfer, CPI transfer, failed transaction, wrong destination and multiple transfers summing to the expected amount.
 - **Confidence:** High; direct call-path and omitted RPC metadata field.
 
-### CR-012 — Solana Pay reference lookup is capped at the newest 20 signatures without pagination
+### CR-016 — Solana Pay reference lookup is capped at the newest 20 signatures without pagination
 - **Severity:** P2 — Medium (payment confirmation availability / denial of service)
 - **Files:** solana-launcher/lib/telegram/solana-pay.ts — findVerifiedSolanaPayment()
 - **Evidence:** The verifier calls getSignaturesForAddress(reference, { limit: 20 }) once and scans only those results. It does not paginate with the before cursor. A payment can be pushed out of this window by 20 newer transactions that include the public reference account, including transactions that do not contain a valid payment.
@@ -197,7 +202,7 @@ No production database, live service, external account, RPC payment, Telegram/X 
 - **Recommendation:** Paginate signatures with a strict maximum scan budget and stop once signatures are older than the order creation window. Apply per-order scan limits and caching/backoff to control RPC cost. Record scan truncation as a distinct state instead of treating it as a definitive no-payment result. Add a test with >20 newer non-payment reference transactions followed by a valid payment.
 - **Confidence:** High; direct fixed-limit source inspection.
 
-### CR-013 — Pending paid subscription orders have no explicit payment expiry
+### CR-017 — Pending paid subscription orders have no explicit payment expiry
 - **Severity:** P2 — Medium (business-rule / stale payment handling)
 - **Files:** solana-launcher/backend/app/models/subscription_order.py; solana-launcher/backend/app/services/subscriptions.py — create_subscription_order(), complete_subscription_order(); solana-launcher/lib/telegram/solana-pay.ts — findVerifiedSolanaPayment()
 - **Evidence:** SubscriptionOrder stores created_at but no expires_at. The paid-order completion path accepts any pending order and requires a payment signature, but it does not enforce a payment deadline. The Solana verifier applies only a lower bound of created_at minus five minutes; there is no upper bound or maximum checkout age.
