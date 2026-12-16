@@ -98,7 +98,7 @@ describe("market overview database performance", () => {
 
     insertDiscovery.run("account", "alpha", "mint-social", now - 30_000, now - 30_000, 1, 1);
     insertDiscovery.run("account", "beta", "mint-social", now - 20_000, now - 20_000, 0, 0);
-    insertDiscovery.run("community", "group", null, now - 10_000, now - 10_000, 0, 0);
+    insertDiscovery.run("community", "group", null, now - 10_000, null, 0, 0);
 
     const stats = getTwitterSocialStats(now - 60_000, 60_000);
     expect(stats.totalAccounts).toBe(2);
