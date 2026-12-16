@@ -2,7 +2,7 @@ import {
   getMarketOverviewAggregate,
   getMarketEventSeries,
   getNewWalletSeries,
-  getMarketCollectorStatus,
+  hasMarketEvents,
 } from "./trade/db";
 import { getTwitterSocialStats, type TwitterSocialStats } from "./twitterSocialStats";
 
@@ -116,6 +116,10 @@ const PUMP_SWAP_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const cache = new Map<string, { data: MarketOverviewData; timestamp: number }>();
+const inFlight = new Map<string, Promise<MarketOverviewData>>();
+const SOL_PRICE_CACHE_TTL = 30_000;
+let solPriceCache: { price: number; timestamp: number } | null = null;
+let solPriceInFlight: Promise<number> | null = null;
 
 function emptyTwitterSocialStats(): TwitterSocialStats {
   return {
@@ -344,23 +348,38 @@ function bucketTimestamp(value: string | null | undefined) {
   return Number.isFinite(ts) ? ts : null;
 }
 
-async function fetchSolPriceUsd() {
-  try {
-    const response = await fetch("https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112", {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) return 150;
-    const payload = await response.json() as { pairs?: Array<{ chainId?: string; liquidity?: { usd?: number }; priceUsd?: string }> };
-    const best = (payload.pairs ?? [])
-      .filter((pair) => pair.chainId === "solana" && Number(pair.priceUsd) > 0)
-      .sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))[0];
-    const price = Number(best?.priceUsd);
-    return Number.isFinite(price) && price > 0 ? price : 150;
-  } catch {
-    return 150;
-  }
+async function fetchSolPriceUsd(): Promise<number> {
+  const cached = solPriceCache;
+  if (cached && Date.now() - cached.timestamp < SOL_PRICE_CACHE_TTL) return cached.price;
+  if (solPriceInFlight) return solPriceInFlight;
+
+  const request = (async () => {
+    try {
+      const response = await fetch("https://api.dexscreener.com/latest/dex/tokens/So11111111111111111111111111111111111111112", {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) return cached?.price ?? 150;
+      const payload = await response.json() as { pairs?: Array<{ chainId?: string; liquidity?: { usd?: number }; priceUsd?: string }> };
+      const best = (payload.pairs ?? [])
+        .filter((pair) => pair.chainId === "solana" && Number(pair.priceUsd) > 0)
+        .sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))[0];
+      const price = Number(best?.priceUsd);
+      if (Number.isFinite(price) && price > 0) {
+        solPriceCache = { price, timestamp: Date.now() };
+        return price;
+      }
+      return cached?.price ?? 150;
+    } catch {
+      return cached?.price ?? 150;
+    }
+  })().finally(() => {
+    solPriceInFlight = null;
+  });
+
+  solPriceInFlight = request;
+  return request;
 }
 
 function getBucketTimeline(timeframe: MarketOverviewTimeframe) {
@@ -728,56 +747,75 @@ async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe): 
   };
 }
 
-export async function getMarketOverview(timeframe: MarketOverviewTimeframe): Promise<MarketOverviewData> {
-  const cached = cache.get(timeframe);
-  const ttl = getCacheTtl(timeframe);
-  if (cached && Date.now() - cached.timestamp < ttl) {
-    return cached.data;
-  }
+async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promise<MarketOverviewData> {
+  const pending = inFlight.get(timeframe);
+  if (pending) return pending;
 
-  const solPrice = await fetchSolPriceUsd();
-  let hasCollectedData = false;
-  try {
-    hasCollectedData = getMarketCollectorStatus().events > 0;
-  } catch (error) {
-    console.warn("[market-overview] Collector status unavailable, using fallback:", error);
-  }
-
-  let data: MarketOverviewData;
-
-  // 1. Prefer locally-collected SQLite data if available
-  if (hasCollectedData) {
+  const request = (async () => {
+    const solPrice = await fetchSolPriceUsd();
+    let hasCollectedData = false;
     try {
-      data = buildSqliteData(timeframe, solPrice);
+      // EXISTS avoids counting the complete market_events table just to choose a source.
+      hasCollectedData = hasMarketEvents();
     } catch (error) {
-      console.error("[market-overview] SQLite build failed:", error);
-      // fall through to next source
-      data = buildFallbackData(timeframe, error instanceof Error ? error.message : "SQLite build failed");
+      console.warn("[market-overview] Collector availability check failed, using fallback:", error);
     }
-  }
 
-  // 2. Try Bitquery if configured and SQLite didn't produce data
-  if (!data! || data.meta.fallback) {
-    if (BITQUERY_KEY) {
+    let data: MarketOverviewData | null = null;
+
+    // 1. Prefer locally-collected SQLite data if available.
+    if (hasCollectedData) {
       try {
-        const bitqueryData = await fetchBitqueryMarketOverview(timeframe);
-        if (bitqueryData) {
-          data = bitqueryData;
-        }
+        data = buildSqliteData(timeframe, solPrice);
+      } catch (error) {
+        console.error("[market-overview] SQLite build failed:", error);
+        data = buildFallbackData(timeframe, error instanceof Error ? error.message : "SQLite build failed");
+      }
+    }
+
+    // 2. Try Bitquery if configured and SQLite did not produce live data.
+    if ((!data || data.meta.fallback) && BITQUERY_KEY) {
+      try {
+        data = await fetchBitqueryMarketOverview(timeframe) ?? data;
       } catch (error) {
         console.error("[market-overview] Bitquery failed:", error);
-        if (!data!) {
+        if (!data) {
           data = buildFallbackData(timeframe, error instanceof Error ? error.message : "Bitquery fetch failed");
         }
       }
     }
+
+    // 3. Final fallback keeps the existing response contract intact.
+    if (!data) data = buildFallbackData(timeframe, "No data source available");
+
+    cache.set(timeframe, { data, timestamp: Date.now() });
+    return data;
+  })();
+
+  inFlight.set(timeframe, request);
+  try {
+    return await request;
+  } finally {
+    if (inFlight.get(timeframe) === request) inFlight.delete(timeframe);
+  }
+}
+
+export async function getMarketOverview(timeframe: MarketOverviewTimeframe): Promise<MarketOverviewData> {
+  const cached = cache.get(timeframe);
+  const age = cached ? Date.now() - cached.timestamp : Number.POSITIVE_INFINITY;
+  const ttl = getCacheTtl(timeframe);
+
+  if (cached && age < ttl) return cached.data;
+
+  // Return a usable snapshot immediately while one request refreshes it.
+  // A hard refresh is only required when the snapshot is too old or missing.
+  const maxStaleMs = Math.max(ttl * 6, 2 * 60_000);
+  if (cached && age < maxStaleMs) {
+    void refreshMarketOverview(timeframe).catch((error) => {
+      console.warn("[market-overview] Background refresh failed:", error);
+    });
+    return cached.data;
   }
 
-  // 3. Final synthetic fallback
-  if (!data!) {
-    data = buildFallbackData(timeframe, "No data source available");
-  }
-
-  cache.set(timeframe, { data, timestamp: Date.now() });
-  return data;
+  return refreshMarketOverview(timeframe);
 }
