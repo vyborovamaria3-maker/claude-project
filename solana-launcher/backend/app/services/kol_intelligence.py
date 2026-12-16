@@ -95,6 +95,7 @@ async def build_kol_token_intelligence(
                 .where(
                     KOLTradeEvent.mint_address == mint_address,
                     KOLTradeEvent.chain == "solana",
+                    KOLTradeEvent.occurred_at >= now - timedelta(days=7),
                     KOLTradeEvent.occurred_at <= now,
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
