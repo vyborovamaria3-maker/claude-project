@@ -178,7 +178,11 @@ async def refresh_kol_metrics(session: AsyncSession) -> dict[str, int]:
             (
                 await session.execute(
                     select(KOLTradeEvent)
-                    .where(KOLTradeEvent.analytics_wallet_id.in_(wallet_ids))
+                    .where(
+                        KOLTradeEvent.analytics_wallet_id.in_(wallet_ids),
+                        KOLTradeEvent.chain == "solana",
+                        KOLTradeEvent.occurred_at <= now,
+                    )
                     .order_by(
                         KOLTradeEvent.analytics_wallet_id.asc(),
                         KOLTradeEvent.occurred_at.asc(),
