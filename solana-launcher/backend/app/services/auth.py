@@ -415,6 +415,43 @@ async def merge_account_owned_data(
     ):
         raise ValueError("Telegram invitation histories contain duplicate recipient attempts")
 
+    source_consents = list(
+        (
+            await session.execute(
+                select(TelegramInviteConsent)
+                .where(TelegramInviteConsent.owner_id == str(source.id))
+                .order_by(TelegramInviteConsent.id)
+                .with_for_update()
+            )
+        ).scalars().all()
+    )
+    active_consent_chats = {
+        consent.destination_chat_id
+        for consent in source_consents
+        if consent.revoked_at is None
+        and (_as_utc(consent.verified_at) or datetime.min.replace(tzinfo=UTC))
+        >= _utcnow() - timedelta(days=90)
+    }
+    if active_consent_chats:
+        from app.services.tginvite_webhook_verify import (
+            TelegramWebhookInvalid,
+            verify_operator_bindings,
+        )
+
+        try:
+            bindings = verify_operator_bindings(
+                settings.tginvite_consent_bot_id,
+                settings.tginvite_consent_chat_bindings,
+            )
+        except TelegramWebhookInvalid as exc:
+            raise ValueError(
+                "Telegram chat bindings must be configured for account migration"
+            ) from exc
+        if any(bindings.bindings.get(chat_id) != str(target.id) for chat_id in active_consent_chats):
+            raise ValueError(
+                "Update active Telegram chat bindings to the target account before linking"
+            )
+
     reencrypted_payload: str | None = None
     if source_session is not None and source_session.encrypted_payload is not None:
         encryption_key = settings.tginvite_session_encryption_key.strip()
@@ -438,16 +475,6 @@ async def merge_account_owned_data(
         except ValueError as exc:
             raise ValueError("Telegram session could not be safely migrated") from exc
 
-    source_consents = list(
-        (
-            await session.execute(
-                select(TelegramInviteConsent)
-                .where(TelegramInviteConsent.owner_id == str(source.id))
-                .order_by(TelegramInviteConsent.id)
-                .with_for_update()
-            )
-        ).scalars().all()
-    )
     for consent in source_consents:
         consent.owner_id = str(target.id)
 
