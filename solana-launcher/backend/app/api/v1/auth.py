@@ -360,7 +360,7 @@ async def link_identity(
         await _rate_limit(
             request,
             key=make_limit_key(
-                "link", "wallet", ip_address or "unknown", current_user.id, payload.wallet_address
+                "link", "wallet", ip_address or "unknown", current_user.id
             ),
             limit=settings.auth_verify_rate_limit,
             window_seconds=settings.auth_rate_limit_window_seconds,
@@ -479,7 +479,12 @@ async def link_identity(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
 
-        telegram_id = str(user_data["id"])
+        telegram_user_id = user_data.get("id") if isinstance(user_data, dict) else None
+        if type(telegram_user_id) is not int or telegram_user_id <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
+            ) from None
+        telegram_id = str(telegram_user_id)
         current_user, existing = await _lock_identity_users(
             session,
             current_user_id=str(current_user.id),
