@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 import base58
 import pytest
 from app.models.auth_log import AuthLog
+from app.models.subscription_order import SubscriptionOrder
 from app.models.telegram_invite_consent import TelegramInviteConsent, TelegramInviteJob
 from app.models.telegram_invite_session import TelegramInviteSession
 from app.models.user import User
@@ -683,3 +684,58 @@ async def test_merge_refuses_orphaning_future_telegram_webhooks(client, test_app
             )
         ).scalar_one()
         assert target.wallet_address is None
+
+
+@pytest.mark.asyncio
+async def test_merge_blocks_pending_order_from_overwriting_target_credentials(client, test_app):
+    headers = await _register_and_login(client, "pending-order-target@example.com")
+    bot_token = "123456:test-token"
+    test_app.state.settings.telegram_bot_token = bot_token
+    telegram_id = 606060
+    async with test_app.state.sessionmaker() as session:
+        source = User(telegram_id=str(telegram_id), is_active=True)
+        order = SubscriptionOrder(
+            payload="sub:pending-merge-order",
+            telegram_user_id=telegram_id,
+            login="pending_order_login",
+            currency="SOL",
+            total_amount=100_000_000,
+            access_days=30,
+            recipient_wallet="11111111111111111111111111111111",
+            payment_reference="pending-merge-reference",
+            payment_url=(
+                "solana:11111111111111111111111111111111"
+                "?reference=pending-merge-reference"
+            ),
+            status="pending",
+        )
+        session.add_all([source, order])
+        await session.commit()
+        source_id = source.id
+
+    init_data = _signed_telegram_init_data(
+        bot_token,
+        {"id": telegram_id, "username": "pending_order_user"},
+    )
+    response = await client.post(
+        "/api/v1/auth/link",
+        headers=headers,
+        json={"init_data": init_data},
+    )
+    assert response.status_code == 409
+    assert "pending Telegram subscription order" in response.json()["detail"]
+
+    async with test_app.state.sessionmaker() as session:
+        source = await session.get(User, source_id)
+        target = (
+            await session.execute(
+                select(User).where(User.email == "pending-order-target@example.com")
+            )
+        ).scalar_one()
+        pending = await session.get(SubscriptionOrder, "sub:pending-merge-order")
+        assert source is not None
+        assert source.telegram_id == str(telegram_id)
+        assert target.telegram_id is None
+        assert target.email == "pending-order-target@example.com"
+        assert pending is not None
+        assert pending.status == "pending"
