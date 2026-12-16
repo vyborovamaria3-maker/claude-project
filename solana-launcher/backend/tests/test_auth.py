@@ -49,6 +49,86 @@ async def test_register_login_and_me(client, test_app):
 
 
 @pytest.mark.asyncio
+async def test_inactive_user_cannot_login_with_password(client, test_app):
+    payload = {
+        "email": "inactive@example.com",
+        "full_name": "Inactive User",
+        "password": "supersecret123",
+    }
+    created = await client.post("/api/v1/auth/register", json=payload)
+    assert created.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        user = await session.scalar(
+            select(User).where(User.email == payload["email"])
+        )
+        user.is_active = False
+        await session.commit()
+
+    login = await client.post(
+        "/api/v1/auth/login-json",
+        json={"email": payload["email"], "password": payload["password"]},
+    )
+    assert login.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_inactive_wallet_user_cannot_authenticate(client, test_app):
+    signing_key = SigningKey(b"\\x03" * 32)
+    wallet_address = base58.b58encode(bytes(signing_key.verify_key)).decode("ascii")
+    nonce_response = await client.post(
+        "/api/v1/auth/phantom/nonce",
+        json={"wallet_address": wallet_address},
+    )
+    assert nonce_response.status_code == 200
+    nonce_body = nonce_response.json()
+
+    async with test_app.state.sessionmaker() as session:
+        user = await session.scalar(
+            select(User).where(User.wallet_address == wallet_address)
+        )
+        user.is_active = False
+        await session.commit()
+
+    signature = base58.b58encode(
+        signing_key.sign(nonce_body["message"].encode("utf-8")).signature
+    ).decode("ascii")
+    response = await client.post(
+        "/api/v1/auth/phantom/verify",
+        json={
+            "wallet_address": wallet_address,
+            "nonce": nonce_body["nonce"],
+            "signature": signature,
+        },
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid credentials"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["/api/v1/auth/telegram/verify", "/api/v1/auth/telegram/callback"])
+async def test_inactive_telegram_user_cannot_authenticate(client, test_app, endpoint):
+    test_app.state.settings.telegram_bot_token = "123456:test-token"
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                telegram_id="424242",
+                telegram_username="disabled",
+                is_active=False,
+            )
+        )
+        await session.commit()
+
+    init_data = signed_telegram_init_data(
+        test_app.state.settings.telegram_bot_token,
+        {"id": 424242, "username": "disabled"},
+    )
+    response = await client.post(endpoint, json={"init_data": init_data})
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid credentials"
+
+
+@pytest.mark.asyncio
 async def test_phantom_nonce_creates_wallet_user(client, test_app):
     wallet_address = "11111111111111111111111111111111"
 
