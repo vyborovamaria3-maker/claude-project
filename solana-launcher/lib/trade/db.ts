@@ -1733,7 +1733,7 @@ export function getMarketCollectorStatus(): { events: number; lastEventAt: numbe
        SUM(CASE WHEN kind = 'migration' THEN 1 ELSE 0 END) AS migrations,
        SUM(CASE WHEN kind = 'trade' THEN 1 ELSE 0 END) AS trades
      FROM market_events`
-  ).get() as { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number };
+  ).get() as { events: number; lastEventAt: number | null; launches: number | null; migrations: number | null; trades: number | null };
   return {
     events: row.events,
     lastEventAt: row.lastEventAt,
