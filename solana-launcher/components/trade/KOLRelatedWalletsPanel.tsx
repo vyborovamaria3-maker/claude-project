@@ -26,6 +26,7 @@ type RelatedResponse = {
 };
 
 type WalletScore = {
+  wallet: string;
   earlyEntryScore: number | null;
   earlyEntrySampleMints: number;
   medianLeadMinutesVsCohort: number | null;
@@ -52,8 +53,9 @@ function shortAddress(value: string) {
 
 export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
   const [data, setData] = useState<RelatedWallet[]>([]);
-  const [score, setScore] = useState<WalletScore | null>(null);
-  const [scoreNote, setScoreNote] = useState<string | null>(null);
+  const [scores, setScores] = useState<WalletScore[]>([]);
+  const [scoreError, setScoreError] = useState<string | null>(null);
+  const [scoreMethodology, setScoreMethodology] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,8 +64,10 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
     async function load() {
       setLoading(true);
       setError(null);
-      setScore(null);
-      setScoreNote(null);
+      setData([]);
+      setScores([]);
+      setScoreError(null);
+      setScoreMethodology(null);
       try {
         const response = await fetch(`/api/kols/related/${encodeURIComponent(handle)}`, { cache: "no-store" });
         const payload = (await response.json()) as RelatedResponse;
@@ -78,13 +82,13 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
           const scorePayload = (await scoreResponse.json()) as WalletScoreResponse;
           if (!scoreResponse.ok) throw new Error(scorePayload.error || `Score HTTP ${scoreResponse.status}`);
           if (!cancelled) {
-            setScore(scorePayload.items?.[0] ?? null);
-            setScoreNote(scorePayload.methodology?.lookaheadGuard ?? null);
+            setScores(scorePayload.items ?? []);
+            setScoreMethodology(scorePayload.methodology?.lookaheadGuard ?? null);
           }
         } catch (scoreError) {
           if (!cancelled) {
-            setScore(null);
-            setScoreNote(scoreError instanceof Error ? scoreError.message : "Wallet scores unavailable");
+            setScores([]);
+            setScoreError(scoreError instanceof Error ? scoreError.message : "Wallet scores unavailable");
           }
         }
       } catch (loadError) {
@@ -114,49 +118,68 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
         {error ? <div className="mt-4 flex items-center gap-2 text-xs text-danger"><AlertTriangle className="h-4 w-4" /> {error}</div> : null}
         {!loading && !error && data.length === 0 ? <div className="mt-4 text-xs text-content-muted">Связанные кандидаты пока не найдены.</div> : null}
 
-        {!score && scoreNote ? (
+        {scoreError ? (
           <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-[10px] leading-5 text-content-muted">
-            Wallet scores unavailable: {scoreNote}
+            Wallet scores unavailable: {scoreError}
+          </div>
+        ) : null}
+        {!loading && !error && !scoreError && scores.length === 0 ? (
+          <div className="mt-4 rounded-xl border border-bg-border bg-bg-elevated/30 p-3 text-[10px] leading-5 text-content-muted">
+            No eligible wallet-score sample is available for this KOL yet.
           </div>
         ) : null}
 
-        {score ? (
-          <div className="mt-4 rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
+        {scores.length ? (
+          <div className="mt-4 space-y-3">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-content-faint">
-              Historical wallet behaviour · 90 days
+              Historical wallet behaviour · 90 days · {scores.length} attributed wallet(s)
             </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <div>
-                <div className="text-[10px] text-content-muted">Early Entry Score</div>
-                <div className="mt-1 text-xl font-semibold text-content">
-                  {score.earlyEntryScore == null ? "—" : `${score.earlyEntryScore.toFixed(1)}/100`}
+            <div className="grid gap-3 md:grid-cols-2">
+              {scores.slice(0, 6).map((score) => (
+                <div key={score.wallet} className="rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
+                  <div className="mb-3 truncate font-mono text-[10px] text-content-faint">
+                    Wallet {shortAddress(score.wallet)}
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <div className="text-[10px] text-content-muted">Early Entry Score</div>
+                      <div className="mt-1 text-xl font-semibold text-content">
+                        {score.earlyEntryScore == null ? "—" : `${score.earlyEntryScore.toFixed(1)}/100`}
+                      </div>
+                      <div className="mt-1 text-[10px] text-content-faint">
+                        {score.earlyEntrySampleMints} comparable mints
+                        {score.medianLeadMinutesVsCohort == null ? "" : ` · ${score.medianLeadMinutesVsCohort > 0 ? "+" : ""}${score.medianLeadMinutesVsCohort.toFixed(1)} min vs cohort median`}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-content-muted">Consistency Score</div>
+                      <div className="mt-1 text-xl font-semibold text-content">
+                        {score.consistencyScore == null ? "—" : `${score.consistencyScore.toFixed(1)}/100`}
+                      </div>
+                      <div className="mt-1 text-[10px] text-content-faint">
+                        {score.historyComplete
+                          ? `${score.consistencySampleTrades} fully priced FIFO closes · ${score.sampleConfidence} sample`
+                          : "full wallet backfill not complete · score withheld"}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2 text-[10px] leading-4 text-content-faint">
+                    {score.lastSuccessfulSyncAt
+                      ? `Last successful wallet sync: ${new Date(score.lastSuccessfulSyncAt).toLocaleString()}`
+                      : "No successful wallet sync recorded"}
+                    {score.lastSyncStatus === "error" ? " · latest sync attempt failed" : ""}
+                  </div>
                 </div>
-                <div className="mt-1 text-[10px] text-content-faint">
-                  {score.earlyEntrySampleMints} comparable mints
-                  {score.medianLeadMinutesVsCohort == null ? "" : ` · ${score.medianLeadMinutesVsCohort > 0 ? "+" : ""}${score.medianLeadMinutesVsCohort.toFixed(1)} min vs cohort median`}
-                </div>
+              ))}
+            </div>
+            {scores.length > 6 ? (
+              <div className="text-[10px] text-content-faint">
+                Showing 6 of {scores.length} attributed wallets.
               </div>
-              <div>
-                <div className="text-[10px] text-content-muted">Consistency Score</div>
-                <div className="mt-1 text-xl font-semibold text-content">
-                  {score.consistencyScore == null ? "—" : `${score.consistencyScore.toFixed(1)}/100`}
-                </div>
-                <div className="mt-1 text-[10px] text-content-faint">
-                  {score.historyComplete
-                    ? `${score.consistencySampleTrades} fully priced FIFO closes · ${score.sampleConfidence} sample`
-                    : "full wallet backfill not complete · score withheld"}
-                </div>
-              </div>
-            </div>
-            <div className="mt-2 text-[10px] leading-4 text-content-faint">
-              {score.lastSuccessfulSyncAt
-                ? `Last successful wallet sync: ${new Date(score.lastSuccessfulSyncAt).toLocaleString()}`
-                : "No successful wallet sync recorded"}
-              {score.lastSyncStatus === "error" ? " · latest sync attempt failed" : ""}
-            </div>
-            <div className="mt-3 text-[10px] leading-5 text-content-faint">
+            ) : null}
+            <div className="text-[10px] leading-5 text-content-faint">
               Early entry compares only against other eligible KOL wallets seen trading the same mint. Consistency is sample-adjusted and based on closed, priced sells; low sample counts are not predictive.
-              {scoreNote ? ` ${scoreNote}` : ""}
+              {scoreMethodology ? ` ${scoreMethodology}` : ""}
             </div>
           </div>
         ) : null}
