@@ -82,7 +82,12 @@ async def get_subscription_settings(session: AsyncSession) -> SubscriptionSettin
 
 
 async def _login_owner(session: AsyncSession, login: str) -> User | None:
-    result = await session.execute(select(User).where(User.email == login))
+    result = await session.execute(
+        select(User)
+        .where(User.email == login)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
     return result.scalar_one_or_none()
 
 
@@ -150,6 +155,7 @@ async def create_subscription_order(
         select(User)
         .where(User.telegram_id == str(payload.telegram_user_id))
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     telegram_owner = telegram_owner_result.scalar_one_or_none()
     if telegram_owner is not None and not telegram_owner.is_active:
@@ -227,11 +233,16 @@ async def complete_subscription_order(
         if not password:
             raise SubscriptionPasswordError("Paid subscription has no recoverable password")
         user_result = await session.execute(
-            select(User).where(User.telegram_id == str(order.telegram_user_id))
+            select(User)
+            .where(User.telegram_id == str(order.telegram_user_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         user = user_result.scalar_one_or_none()
         if user is None or not user.is_active:
-            raise SubscriptionConflictError("Paid subscription belongs to a disabled or missing account")
+            raise SubscriptionConflictError(
+                "Paid subscription belongs to a disabled or missing account"
+            )
         expires_at = _as_utc(user.subscription_expires_at)
         if expires_at is None:
             raise SubscriptionPasswordError("Paid subscription has no active entitlement")
@@ -263,7 +274,10 @@ async def complete_subscription_order(
         raise SubscriptionConflictError("This login is already in use")
 
     user_result = await session.execute(
-        select(User).where(User.telegram_id == str(order.telegram_user_id)).with_for_update()
+        select(User)
+        .where(User.telegram_id == str(order.telegram_user_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     user = user_result.scalar_one_or_none()
 
