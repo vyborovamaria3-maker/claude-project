@@ -74,7 +74,7 @@ async def test_inactive_user_cannot_login_with_password(client, test_app):
 
 @pytest.mark.asyncio
 async def test_inactive_wallet_user_cannot_authenticate(client, test_app):
-    signing_key = SigningKey(b"\\x03" * 32)
+    signing_key = SigningKey(bytes([3]) * 32)
     wallet_address = base58.b58encode(bytes(signing_key.verify_key)).decode("ascii")
     nonce_response = await client.post(
         "/api/v1/auth/phantom/nonce",
