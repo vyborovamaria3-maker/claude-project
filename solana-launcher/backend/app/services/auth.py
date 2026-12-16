@@ -374,30 +374,6 @@ async def merge_account_owned_data(
 
     owner_ids = (str(target.id), str(source.id))
 
-    # Chat ownership is operator configuration, not database state. Moving
-    # consent rows while a chat is still bound to the source account would
-    # leave future webhook events attached to a deleted owner and make the
-    # migrated consent unusable by the target. Require the operator to rebind
-    # every source-owned chat before the account merge is attempted.
-    raw_bindings = getattr(settings, "tginvite_consent_chat_bindings", "") or "{}"
-    try:
-        chat_bindings = json.loads(raw_bindings)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Telegram chat bindings cannot be verified for account migration") from exc
-    if not isinstance(chat_bindings, dict):
-        raise ValueError("Telegram chat bindings cannot be verified for account migration")
-    source_id = str(source.id)
-    for owner_id in chat_bindings.values():
-        if not isinstance(owner_id, str):
-            raise ValueError("Telegram chat bindings contain an invalid owner")
-        try:
-            canonical_owner_id = str(UUID(owner_id))
-        except ValueError as exc:
-            raise ValueError("Telegram chat bindings contain an invalid owner") from exc
-        if canonical_owner_id == source_id:
-            raise ValueError(
-                "Reassign active Telegram chat bindings to the target account before linking"
-            )
     session_rows = list(
         (
             await session.execute(
