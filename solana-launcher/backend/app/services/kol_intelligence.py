@@ -173,15 +173,19 @@ async def build_kol_token_intelligence(
                     valued_sells += 1
 
         totals_finite = isfinite(buy_value) and isfinite(sell_value)
+        event_count = buy_event_count + sell_event_count
         buy_valuation_complete = valued_buys == buy_event_count
         sell_valuation_complete = valued_sells == sell_event_count
-        valuation_complete = buy_valuation_complete and sell_valuation_complete
+        valuation_complete = (
+            event_count > 0
+            and buy_valuation_complete
+            and sell_valuation_complete
+        )
         # A partial sum is not a trustworthy net-flow estimate: missing values
         # on either side can reverse the apparent direction of KOL activity.
         net_flow = (
             buy_value - sell_value
-            if (buy_event_count or sell_event_count)
-            and valuation_complete
+            if event_count > 0 and valuation_complete
             and totals_finite
             else None
         )
@@ -208,6 +212,7 @@ async def build_kol_token_intelligence(
             "valuation_coverage": {
                 "buy_events": valued_buys,
                 "sell_events": valued_sells,
+                "event_count": event_count,
                 "buy_event_count": buy_event_count,
                 "sell_event_count": sell_event_count,
                 "unvalued_buy_events": buy_event_count - valued_buys,
