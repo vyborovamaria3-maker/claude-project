@@ -416,6 +416,11 @@ async def link_identity(
         if wallet_user.id != current_user.id:
             try:
                 current_user = merge_user_records(current_user, wallet_user)
+                # Release the unique wallet key before flushing the target's
+                # copied identity; both changes remain in this transaction.
+                wallet_user.wallet_address = None
+                wallet_user.nonce = None
+                wallet_user.nonce_expires_at = None
                 await merge_account_owned_data(
                     session, target=current_user, source=wallet_user, settings=settings
                 )
@@ -504,6 +509,8 @@ async def link_identity(
         if existing is not None and existing.id != current_user.id:
             try:
                 current_user = merge_user_records(current_user, existing)
+                # Release the unique Telegram key before flushing the target.
+                existing.telegram_id = None
                 await merge_account_owned_data(
                     session, target=current_user, source=existing, settings=settings
                 )
