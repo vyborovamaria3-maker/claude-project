@@ -60,6 +60,11 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const uniqueScores = scores.filter(
+    (score, index, all) =>
+      all.findIndex((candidate) => candidate.wallet === score.wallet) === index,
+  );
+
   useEffect(() => {
     let cancelled = false;
     async function load() {
@@ -133,11 +138,11 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
         {scores.length ? (
           <div className="mt-4 space-y-3">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-content-faint">
-              Historical wallet behaviour · 90 days · {scores.length} attributed wallet(s)
+              Historical wallet behaviour · 90 days · {uniqueScores.length} attributed wallet(s)
             </div>
             <div className="grid gap-3 md:grid-cols-2">
-              {scores.slice(0, 6).map((score) => (
-                <div key={`${score.wallet}:${score.handle ?? ""}`} className="rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
+              {uniqueScores.slice(0, 6).map((score) => (
+                <div key={score.wallet} className="rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
                   <div className="mb-3 truncate font-mono text-[10px] text-content-faint">
                     Wallet {shortAddress(score.wallet)}
                   </div>
@@ -173,9 +178,9 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
                 </div>
               ))}
             </div>
-            {scores.length > 6 ? (
+            {uniqueScores.length > 6 ? (
               <div className="text-[10px] text-content-faint">
-                Showing 6 of {scores.length} attributed wallets.
+                Showing 6 of {uniqueScores.length} attributed wallets.
               </div>
             ) : null}
             <div className="text-[10px] leading-5 text-content-faint">
