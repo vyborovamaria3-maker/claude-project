@@ -210,6 +210,7 @@ async def authenticate_user(session: AsyncSession, email: str, password: str) ->
     user = await get_user_by_email(session, email)
     if (
         user is None
+        or not user.is_active
         or not user.hashed_password
         or not verify_password(password, user.hashed_password)
     ):
