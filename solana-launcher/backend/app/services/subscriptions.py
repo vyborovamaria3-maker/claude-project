@@ -131,8 +131,8 @@ async def _expire_pending_orders(
     )
     if payload is not None:
         statement = statement.where(SubscriptionOrder.payload == payload)
-    result = await session.execute(statement)
-    return int(result.rowcount or 0)
+    result = await session.execute(statement.returning(SubscriptionOrder.payload))
+    return len(result.scalars().all())
 
 
 async def create_subscription_order(
@@ -261,7 +261,8 @@ async def complete_subscription_order(
         raise SubscriptionConflictError("Subscription order is not payable")
 
     now = datetime.now(UTC)
-    if _as_utc(order.expires_at) is None or _as_utc(order.expires_at) <= now:
+    order_expires_at = _as_utc(order.expires_at)
+    if order_expires_at is None or order_expires_at <= now:
         order.status = "expired"
         order.updated_at = now
         await session.commit()
