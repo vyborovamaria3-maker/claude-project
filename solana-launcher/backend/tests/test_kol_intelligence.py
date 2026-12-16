@@ -797,6 +797,7 @@ async def test_partial_usd_valuation_cannot_create_directional_accumulation(test
     one_hour = result["windows"]["1h"]
     assert one_hour["buyers"] == 3
     assert one_hour["valuation_coverage"]["buy_events"] == 2
+    assert one_hour["valuation_coverage"]["event_count"] == 3
     assert one_hour["valuation_coverage"]["buy_event_count"] == 3
     assert one_hour["valuation_coverage"]["unvalued_buy_events"] == 1
     assert one_hour["valuation_coverage"]["complete"] is False
