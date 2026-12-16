@@ -484,3 +484,39 @@ async def test_telegram_link_rejects_boolean_user_id(client, test_app):
             )
         ).scalar_one()
         assert target.telegram_id is None
+
+
+@pytest.mark.asyncio
+async def test_telegram_account_merge_preserves_subscription_entitlement(client, test_app):
+    headers = await _register_and_login(client, "telegram-merge-target@example.com")
+    bot_token = "123456:test-token"
+    test_app.state.settings.telegram_bot_token = bot_token
+    source_expiry = datetime.now(UTC) + timedelta(days=45)
+
+    async with test_app.state.sessionmaker() as session:
+        source = User(
+            telegram_id="818181",
+            subscription_expires_at=source_expiry,
+            is_active=True,
+        )
+        session.add(source)
+        await session.commit()
+        source_id = source.id
+
+    init_data = _signed_telegram_init_data(
+        bot_token, {"id": 818181, "username": "linked_user"}
+    )
+    response = await client.post(
+        "/api/v1/auth/link",
+        headers=headers,
+        json={"init_data": init_data},
+    )
+    assert response.status_code == 200, response.text
+    target_id = response.json()["id"]
+
+    async with test_app.state.sessionmaker() as session:
+        assert await session.get(User, source_id) is None
+        target = await session.get(User, target_id)
+        assert target is not None
+        assert target.telegram_id == "818181"
+        assert target.subscription_expires_at.replace(tzinfo=UTC) == source_expiry
