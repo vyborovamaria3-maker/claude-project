@@ -119,8 +119,21 @@ async def build_kol_token_intelligence(
     ]
     rows = canonical_kol_event_rows(eligible_rows)
     if not rows:
+        historical_event_count = await session.scalar(
+            select(func.count(KOLTradeEvent.id)).where(
+                KOLTradeEvent.mint_address == mint_address,
+                KOLTradeEvent.chain == "solana",
+                KOLTradeEvent.occurred_at < now - timedelta(days=7),
+                KOLTradeEvent.occurred_at <= now,
+            )
+        )
         return {
-            "status": "no_local_trade_history",
+            "status": (
+                "no_recent_local_trade_history"
+                if historical_event_count
+                else "no_local_trade_history"
+            ),
+            "historical_event_count": int(historical_event_count or 0),
             "mint": mint_address,
             "ownership_claim": False,
             "windows": {},
