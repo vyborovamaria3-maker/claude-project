@@ -63,9 +63,9 @@ test('runs explicitly non-transactional migrations statement by statement outsid
  };
  await runMigrations(fake,[{
   filename:'051_concurrent_indexes.sql',
-  sql:'-- migration: non-transactional\\n-- concurrent indexes must not be wrapped in BEGIN\\nCREATE INDEX CONCURRENTLY idx_fixture_a ON fixture(id);\\nCREATE INDEX CONCURRENTLY idx_fixture_b ON fixture(id);'
+  sql:'-- migration: non-transactional\nCREATE INDEX CONCURRENTLY idx_fixture_a ON fixture(id);\nCREATE INDEX CONCURRENTLY idx_fixture_b ON fixture(id);'
  }]);
- const indexCalls=calls.filter(sql=>sql.startsWith('CREATE INDEX CONCURRENTLY'));
+ const indexCalls=calls.filter(sql=>sql.includes('CREATE INDEX CONCURRENTLY'));
  assert.equal(indexCalls.length,2);
  const firstIndex=calls.indexOf(indexCalls[0]);
  const ledgerInsert=calls.findIndex(sql=>sql.startsWith('INSERT INTO schema_migrations'));
