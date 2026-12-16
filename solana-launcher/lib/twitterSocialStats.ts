@@ -1,4 +1,4 @@
-import { getDb, getReadOnlyDb } from "./trade/db";
+import { getReadOnlyDb } from "./trade/db";
 
 export type TwitterSocialSeriesPoint = {
   timestamp: number;
@@ -38,8 +38,6 @@ export type TwitterSocialStats = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function getTwitterSocialStats(sinceMs: number, intervalMs: number): TwitterSocialStats {
-  // Initialize schema once, then use the shared read-only handle for dashboard queries.
-  getDb();
   const db = getReadOnlyDb();
   const now = Date.now();
   const startOfToday = new Date(new Date(now).toDateString()).getTime();
@@ -128,7 +126,6 @@ export function getTwitterSocialStats(sinceMs: number, intervalMs: number): Twit
 }
 
 export function getTokenTwitterSocialStats(mint: string) {
-  getDb();
   const db = getReadOnlyDb();
   const row = db.prepare(
     `SELECT
