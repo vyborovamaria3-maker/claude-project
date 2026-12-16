@@ -30,6 +30,9 @@ type TradeEvent = {
 
 type FeedResponse = { items?: TradeEvent[]; source?: string; error?: string };
 
+const LIVE_FEED_CACHE_TTL_MS = 30_000;
+let liveTradeFeedCache: { payload: FeedResponse; cachedAt: number } | null = null;
+
 function money(value?: number | null) {
   if (value == null || !Number.isFinite(value)) return "—";
   if (Math.abs(value) >= 1_000_000) return `$${(value / 1_000_000).toFixed(2)}m`;
@@ -49,22 +52,32 @@ function since(value: string) {
 }
 
 export default function KOLLiveTradeFeed() {
-  const [items, setItems] = useState<TradeEvent[]>([]);
-  const [source, setSource] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState<TradeEvent[]>(() => liveTradeFeedCache?.payload.items ?? []);
+  const [source, setSource] = useState<string | null>(() => liveTradeFeedCache?.payload.source ?? null);
+  const [loading, setLoading] = useState(() => !liveTradeFeedCache);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (force = false) => {
+    const cached = liveTradeFeedCache;
+    if (cached) {
+      setItems(cached.payload.items ?? []);
+      setSource(cached.payload.source ?? null);
+      setLoading(false);
+      if (!force && Date.now() - cached.cachedAt < LIVE_FEED_CACHE_TTL_MS) return;
+    } else {
+      setLoading(true);
+    }
     setError(null);
+
     try {
       const response = await fetch("/api/kols/live-trades?limit=40", { cache: "no-store" });
       const payload = (await response.json()) as FeedResponse;
       if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      liveTradeFeedCache = { payload, cachedAt: Date.now() };
       setItems(payload.items ?? []);
       setSource(payload.source ?? null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Live feed unavailable");
+      if (!cached) setError(loadError instanceof Error ? loadError.message : "Live feed unavailable");
     } finally {
       setLoading(false);
     }
@@ -94,7 +107,7 @@ export default function KOLLiveTradeFeed() {
               On-chain KOL event ledger · обновление раз в минуту{source ? ` · ${source}` : ""}.
             </div>
           </div>
-          <button type="button" onClick={() => void load()} className={siteDesign.controls.iconButtonClassName} aria-label="Refresh KOL trades">
+          <button type="button" onClick={() => void load(true)} className={siteDesign.controls.iconButtonClassName} aria-label="Refresh KOL trades">
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           </button>
         </div>
