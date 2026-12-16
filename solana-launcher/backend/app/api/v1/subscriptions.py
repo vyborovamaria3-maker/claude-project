@@ -93,12 +93,24 @@ async def _as_response(
     already_paid: bool = False,
     password: str | None = None,
 ) -> SubscriptionOrderRead:
-    if password is None and order.status == "paid":
-        password = decrypt_order_password(
-            order.password_ciphertext,
-            _password_encryption_key(settings),
-            legacy_encryption_key=settings.secret_key,
+    if order.status == "paid":
+        owner_result = await session.execute(
+            select(User)
+            .where(User.telegram_id == str(order.telegram_user_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
+        owner = owner_result.scalar_one_or_none()
+        if owner is None or not owner.is_active:
+            raise SubscriptionConflictError(
+                "Paid subscription belongs to a disabled or missing account"
+            )
+        if password is None:
+            password = decrypt_order_password(
+                order.password_ciphertext,
+                _password_encryption_key(settings),
+                legacy_encryption_key=settings.secret_key,
+            )
     return SubscriptionOrderRead(
         payload=order.payload,
         telegram_user_id=order.telegram_user_id,
@@ -175,7 +187,14 @@ async def create_order(
         order = await create_subscription_order(session, payload)
     except SubscriptionConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    return await _as_response(session, order, settings=settings)
+    try:
+        return await _as_response(session, order, settings=settings)
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SubscriptionPasswordError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)
+        ) from exc
 
 
 @router.get("/orders/{payload}", response_model=SubscriptionOrderRead)
@@ -193,6 +212,8 @@ async def read_order(
         )
     try:
         return await _as_response(session, order, settings=settings)
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except SubscriptionPasswordError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -225,10 +246,18 @@ async def complete_order(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc
-    return await _as_response(
-        session,
-        order,
-        settings=settings,
-        already_paid=already_paid,
-        password=password,
-    )
+    try:
+        return await _as_response(
+            session,
+            order,
+            settings=settings,
+            already_paid=already_paid,
+            password=password,
+        )
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SubscriptionPasswordError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
