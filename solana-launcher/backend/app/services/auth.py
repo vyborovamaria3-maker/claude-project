@@ -361,6 +361,7 @@ async def merge_account_owned_data(
     target: User,
     source: User,
     settings: Settings,
+    source_telegram_id: str | None = None,
 ) -> None:
     """Move every user-owned record before deleting the source account.
 
@@ -378,15 +379,16 @@ async def merge_account_owned_data(
     # A pending Telegram checkout can later set email/password on the Telegram
     # owner. If that identity is merged into an account that already has login
     # credentials, completing the old order would overwrite those credentials.
-    if source.telegram_id and (target.email or target.hashed_password):
+    telegram_id_for_orders = source_telegram_id or source.telegram_id
+    if telegram_id_for_orders and (target.email or target.hashed_password):
         try:
-            source_telegram_id = int(source.telegram_id)
+            telegram_user_id_for_orders = int(telegram_id_for_orders)
         except (TypeError, ValueError):
-            source_telegram_id = None
-        if source_telegram_id is not None:
+            telegram_user_id_for_orders = None
+        if telegram_user_id_for_orders is not None:
             pending_order = await session.scalar(
                 select(SubscriptionOrder.payload)
-                .where(SubscriptionOrder.telegram_user_id == source_telegram_id)
+                .where(SubscriptionOrder.telegram_user_id == telegram_user_id_for_orders)
                 .where(SubscriptionOrder.status == "pending")
                 .limit(1)
             )
