@@ -7,6 +7,7 @@ from urllib.parse import urlencode, urlsplit
 import base58
 import pytest
 from app.models.user import User
+from app.services.auth import parse_telegram_init_data, verify_telegram_init_data
 from nacl.signing import SigningKey
 from sqlalchemy import select
 
@@ -23,6 +24,74 @@ def signed_telegram_init_data(bot_token: str, user: dict) -> str:
         secret, data_check_string.encode("utf-8"), hashlib.sha256
     ).hexdigest()
     return urlencode(payload)
+
+
+def signed_telegram_init_data_at(
+    bot_token: str, user: dict, auth_timestamp: int
+) -> str:
+    payload = {
+        "auth_date": str(auth_timestamp),
+        "query_id": "test-query",
+        "user": json.dumps(user, separators=(",", ":")),
+    }
+    data_check_string = "\\n".join(
+        f"{key}={value}" for key, value in sorted(payload.items())
+    )
+    secret = hmac.new(
+        b"WebAppData", bot_token.encode("utf-8"), hashlib.sha256
+    ).digest()
+    payload["hash"] = hmac.new(
+        secret, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return urlencode(payload)
+
+
+def test_telegram_init_data_rejects_duplicate_fields():
+    with pytest.raises(ValueError, match="duplicate"):
+        parse_telegram_init_data("auth_date=1&auth_date=2&hash=abc")
+
+
+def test_telegram_init_data_rejects_oversized_and_malformed_payloads():
+    with pytest.raises(ValueError, match="length"):
+        parse_telegram_init_data("a" * 4097)
+    with pytest.raises(ValueError):
+        parse_telegram_init_data("auth_date")
+
+
+def test_telegram_init_data_rejects_future_auth_date():
+    token = "123456:test-token"
+    init_data = signed_telegram_init_data_at(
+        token,
+        {"id": 42, "username": "future"},
+        int(time.time()) + 120,
+    )
+    with pytest.raises(ValueError, match="future"):
+        verify_telegram_init_data(
+            init_data=init_data,
+            bot_token=token,
+            max_age_hours=24,
+        )
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        [],
+        {"id": 0},
+        {"id": -1},
+        {"id": "42"},
+        {"id": True},
+    ],
+)
+def test_telegram_init_data_rejects_invalid_user_identity(user):
+    token = "123456:test-token"
+    init_data = signed_telegram_init_data_at(token, user, int(time.time()))
+    with pytest.raises(ValueError, match="user"):
+        verify_telegram_init_data(
+            init_data=init_data,
+            bot_token=token,
+            max_age_hours=24,
+        )
 
 
 @pytest.mark.asyncio
