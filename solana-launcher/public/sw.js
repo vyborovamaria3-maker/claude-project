@@ -1,10 +1,19 @@
 /* eslint-disable no-undef */
 importScripts("https://storage.googleapis.com/workbox-cdn/releases/7.1.0/workbox-sw.js");
 
-const CACHE_PREFIX = "potapoff-v3";
+const CACHE_PREFIX = "potapoff-v4";
 const STATIC_CACHE = `${CACHE_PREFIX}-static`;
-const API_CACHE = `${CACHE_PREFIX}-api`;
-const ACTIVE_CACHES = new Set([STATIC_CACHE, API_CACHE]);
+const PUBLIC_API_CACHE = `${CACHE_PREFIX}-public-api`;
+const ACTIVE_CACHES = new Set([STATIC_CACHE, PUBLIC_API_CACHE]);
+
+// Only these endpoints return shared, non-user-specific market data.
+// Authenticated, admin, account, wallet and intelligence APIs stay NetworkOnly.
+const PUBLIC_API_PATHS = new Set([
+  "/api/trending",
+  "/api/market-overview",
+  "/api/market/solana",
+  "/api/x-analysis/trends",
+]);
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
@@ -49,21 +58,32 @@ if (workbox) {
     }),
   );
 
+  // Public market data is served stale immediately and refreshed in the
+  // background. This avoids making a tab wait on a slow upstream provider.
   workbox.routing.registerRoute(
     ({ url, request }) =>
       request.method === "GET" &&
       url.origin === self.location.origin &&
-      url.pathname.startsWith("/api/"),
-    new workbox.strategies.NetworkFirst({
-      cacheName: API_CACHE,
-      networkTimeoutSeconds: 3,
+      PUBLIC_API_PATHS.has(url.pathname),
+    new workbox.strategies.StaleWhileRevalidate({
+      cacheName: PUBLIC_API_CACHE,
       plugins: [
         new workbox.expiration.ExpirationPlugin({
-          maxEntries: 80,
+          maxEntries: 40,
           maxAgeSeconds: 5 * 60,
           purgeOnQuotaError: true,
         }),
       ],
     }),
+  );
+
+  // Never persist arbitrary API GET responses in the shared service-worker
+  // cache: many routes are authenticated or can return account-specific data.
+  workbox.routing.registerRoute(
+    ({ url, request }) =>
+      request.method === "GET" &&
+      url.origin === self.location.origin &&
+      url.pathname.startsWith("/api/"),
+    new workbox.strategies.NetworkOnly(),
   );
 }
