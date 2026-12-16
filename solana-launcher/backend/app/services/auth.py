@@ -369,10 +369,31 @@ async def merge_account_owned_data(
     Conflicting owner-scoped invitation histories fail closed instead of being
     silently discarded or weakening their uniqueness guarantees.
     """
+    from app.models.subscription_order import SubscriptionOrder
     from app.models.telegram_invite_consent import TelegramInviteConsent, TelegramInviteJob
     from app.models.telegram_invite_session import TelegramInviteSession
 
     owner_ids = (str(target.id), str(source.id))
+
+    # A pending Telegram checkout can later set email/password on the Telegram
+    # owner. If that identity is merged into an account that already has login
+    # credentials, completing the old order would overwrite those credentials.
+    if source.telegram_id and (target.email or target.hashed_password):
+        try:
+            source_telegram_id = int(source.telegram_id)
+        except (TypeError, ValueError):
+            source_telegram_id = None
+        if source_telegram_id is not None:
+            pending_order = await session.scalar(
+                select(SubscriptionOrder.payload)
+                .where(SubscriptionOrder.telegram_user_id == source_telegram_id)
+                .where(SubscriptionOrder.status == "pending")
+                .limit(1)
+            )
+            if pending_order is not None:
+                raise ValueError(
+                    "Complete or cancel the pending Telegram subscription order before linking"
+                )
 
     # Even without existing consent rows, an active operator binding would
     # keep routing future webhook events to the source UUID after it is deleted.
