@@ -125,8 +125,13 @@ async def build_kol_wallet_scores(
             )
         ).scalars().all()
     ) if analytics_wallet_ids else []
+    sync_state_by_wallet = {
+        int(state.analytics_wallet_id): state for state in sync_states
+    }
     complete_wallet_ids = {
-        int(state.analytics_wallet_id) for state in sync_states if state.backfill_complete
+        wallet_id
+        for wallet_id, state in sync_state_by_wallet.items()
+        if state.backfill_complete
     }
 
     history_events_by_wallet: dict[int, list[KOLTradeEvent]] = defaultdict(list)
@@ -176,8 +181,9 @@ async def build_kol_wallet_scores(
     scores: list[dict[str, Any]] = []
     consistency_coverage = 0
     for attribution_id, info in attribution_info.items():
-        history_complete = int(info["analyticsWalletId"]) in complete_wallet_ids
         analytics_wallet_id = int(info["analyticsWalletId"])
+        sync_state = sync_state_by_wallet.get(analytics_wallet_id)
+        history_complete = analytics_wallet_id in complete_wallet_ids
         first_seen_at = info["firstSeenAt"]
         events = sorted(
             history_events_by_wallet.get(analytics_wallet_id, []),
@@ -244,6 +250,17 @@ async def build_kol_wallet_scores(
                 ),
                 "consistencySampleTrades": closed,
                 "historyComplete": history_complete,
+                "lastSuccessfulSyncAt": (
+                    _as_utc(sync_state.last_success_at).isoformat()
+                    if sync_state and sync_state.last_success_at
+                    else None
+                ),
+                "lastSyncStatus": sync_state.status if sync_state else None,
+                "lastSyncAttemptAt": (
+                    _as_utc(sync_state.last_attempt_at).isoformat()
+                    if sync_state and sync_state.last_attempt_at
+                    else None
+                ),
                 "winRatePct": round(win_rate, 2) if win_rate is not None else None,
                 "profitableDaysPct": (
                     round(profitable_day_rate, 2)
