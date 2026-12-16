@@ -71,9 +71,17 @@ export default function KOLLiveTradeFeed() {
   }, []);
 
   useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 60_000);
-    return () => window.clearInterval(timer);
+    const loadWhenVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const initialTimer = window.setTimeout(loadWhenVisible, 350);
+    const timer = window.setInterval(loadWhenVisible, 60_000);
+    document.addEventListener("visibilitychange", loadWhenVisible);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", loadWhenVisible);
+    };
   }, [load]);
 
   return (
