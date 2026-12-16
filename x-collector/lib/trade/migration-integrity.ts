@@ -45,11 +45,11 @@ export async function runMigrations(c:MigrationConnection,files:MigrationFile[],
     // PostgreSQL forbids CREATE/DROP INDEX CONCURRENTLY inside a transaction.
     // Mark these migrations explicitly and execute each statement separately;
     // the session advisory lock in migrate.ts still serializes migration runs.
-    const nonTransactional=/^\\s*--\\s*migration:\\s*non-transactional\\s*$/m.test(file.sql);
+    const nonTransactional=/^\s*--\s*migration:\s*non-transactional\s*$/m.test(file.sql);
     if(nonTransactional){
-      const sql=file.sql.replace(/^\\s*--\\s*migration:\\s*non-transactional\\s*$/m,'');
+      const sql=file.sql.replace(/^\s*--\s*migration:\s*non-transactional\s*$/m,'');
       const statements=sql.split(';').map(statement=>statement.trim()).filter(statement=>
-        statement.length>0&&!statement.split(/\\r?\\n/).every(line=>!line.trim()||line.trim().startsWith('--'))
+        statement.length>0&&!statement.split(/\r?\n/).every(line=>!line.trim()||line.trim().startsWith('--'))
       );
       if(!statements.length)throw Error('Non-transactional migration has no SQL statements: '+file.filename);
       for(const statement of statements)await c.query(statement);
