@@ -178,8 +178,8 @@ export function useQuery<TData>({
   queryKey,
   queryFn,
   initialData,
-  staleTime = 0,
-  refetchOnMount = "always",
+  staleTime = 15_000,
+  refetchOnMount = true,
   refetchOnWindowFocus = false,
 }: UseQueryOptions<TData>): UseQueryResult<TData> {
   const client = useQueryClient();
