@@ -739,3 +739,67 @@ async def test_wallet_consistency_is_withheld_until_full_trade_backfill(test_app
     assert item["consistencyScore"] is None
     assert item["consistencySampleTrades"] == 0
     assert result["coverage"]["walletsWithCompleteBackfill"] == 0
+
+
+@pytest.mark.asyncio
+async def test_partial_usd_valuation_cannot_create_directional_accumulation(test_app):
+    now = datetime.now(UTC)
+    mint = "PartialValuationMint111111111111111111111111111111"
+    wallet_specs = [
+        ("partial-value-wallet-a", "partial_value_a", 100.0),
+        ("partial-value-wallet-b", "partial_value_b", 50.0),
+        ("partial-value-wallet-c", "partial_value_c", None),
+    ]
+
+    async with test_app.state.sessionmaker() as session:
+        for index, (address, handle, value_usd) in enumerate(wallet_specs):
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=1),
+                tags=["kol"],
+            )
+            profile = KOLProfile(twitter_handle=handle, confidence=95, verified=True)
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add(
+                KOLWalletAttribution(
+                    kol_id=profile.id,
+                    analytics_wallet_id=wallet.id,
+                    address=address,
+                    chain="solana",
+                    confidence=95,
+                    verified=True,
+                    source_count=1,
+                    first_seen_at=now - timedelta(days=1),
+                    last_seen_at=now,
+                )
+            )
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature=f"partial-valuation-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=1,
+                    price_usd=None,
+                    value_usd=value_usd,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5 + index),
+                )
+            )
+
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    assert one_hour["buyers"] == 3
+    assert one_hour["valuation_coverage"]["buy_events"] == 2
+    assert one_hour["valuation_coverage"]["buy_event_count"] == 3
+    assert one_hour["valuation_coverage"]["unvalued_buy_events"] == 1
+    assert one_hour["valuation_coverage"]["complete"] is False
+    assert one_hour["gross_buy_value_usd"] is None
+    assert one_hour["net_flow_usd"] is None
+    assert result["signal"] == "mixed_kol_activity"
