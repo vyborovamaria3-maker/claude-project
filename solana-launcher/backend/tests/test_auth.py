@@ -270,3 +270,72 @@ async def test_register_password_accepts_only_subscription_internal_key(client, 
 
     assert response.status_code == 200
     assert response.json()["status"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_inactive_user_cannot_login_with_legacy_password_endpoint(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.security import get_password_hash
+
+    password = "A" * 32
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                email="inactive_legacy_login",
+                hashed_password=get_password_hash(password),
+                subscription_expires_at=datetime.now(UTC) + timedelta(days=30),
+                is_active=False,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/auth/login-password",
+        json={"login": "inactive_legacy_login", "password": password},
+    )
+    assert response.status_code == 401
+    assert response.json()["detail"] == "Invalid password"
+
+
+@pytest.mark.asyncio
+async def test_register_password_cannot_modify_inactive_account(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.security import get_password_hash
+
+    old_password_hash = get_password_hash("B" * 32)
+    old_expiry = datetime.now(UTC) + timedelta(days=5)
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                telegram_id="454545",
+                email="disabled_legacy",
+                hashed_password=old_password_hash,
+                subscription_expires_at=old_expiry,
+                is_active=False,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/auth/register-password",
+        headers={"X-API-Key": test_app.state.settings.subscription_internal_key},
+        json={
+            "telegram_id": 454545,
+            "login": "disabled_legacy",
+            "password": "C" * 32,
+            "telegram_username": "disabled_legacy",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "Account is inactive"
+
+    async with test_app.state.sessionmaker() as session:
+        user = await session.scalar(
+            select(User).where(User.telegram_id == "454545")
+        )
+        assert user is not None
+        assert user.hashed_password == old_password_hash
+        assert user.subscription_expires_at.replace(tzinfo=UTC) == old_expiry
+        assert user.is_active is False
