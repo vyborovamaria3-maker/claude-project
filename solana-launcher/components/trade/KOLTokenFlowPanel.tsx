@@ -135,7 +135,7 @@ export default function KOLTokenFlowPanel() {
         {data?.status === "no_local_trade_history" ||
         data?.status === "no_recent_local_trade_history" ? (
           <div className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-content-muted">
-            {data.status === "no_recent_local_trade_history"
+            {data?.status === "no_recent_local_trade_history"
               ? "Локальная история есть, но сделок KOL за последние 7 дней не обнаружено. Недавний сигнал не формируется."
               : "Для этого mint пока нет локальной истории KOL-сделок. Сигнал появится после того, как collector увидит сделки отслеживаемых wallets."}
           </div>
