@@ -203,12 +203,19 @@ async def refresh_kol_metrics(session: AsyncSession) -> dict[str, int]:
             continue
         events = events_by_wallet.get(int(analytics_wallet_id), [])
         realized_map = realized_by_wallet.get(int(analytics_wallet_id), {})
+        first_seen_at = _as_utc(attribution.first_seen_at)
         for days in (1, 7, 30):
             start = now - timedelta(days=days)
+            # Use the complete wallet ledger above for FIFO cost basis, but
+            # attribute metric events only from the first observed KOL link.
             recent = [
                 event
                 for event in events
-                if (_as_utc(event.occurred_at) or datetime.min.replace(tzinfo=UTC)) >= start
+                if (
+                    (occurred_at := _as_utc(event.occurred_at)) is not None
+                    and occurred_at >= start
+                    and (first_seen_at is None or occurred_at >= first_seen_at)
+                )
             ]
             realized_total = 0.0
             realized_sell_events = 0
