@@ -288,7 +288,7 @@ async def test_phantom_wallet_link_consumes_nonce_and_rejects_replay(client, tes
     from app.core.security import create_access_token
     from app.services.auth import build_phantom_message
 
-    signing_key = SigningKey(b"\\x03" * 32)
+    signing_key = SigningKey(bytes([3]) * 32)
     wallet_address = base58.b58encode(bytes(signing_key.verify_key)).decode("ascii")
     nonce = 76543210
     expires_at = datetime.now(UTC) + timedelta(minutes=5)
