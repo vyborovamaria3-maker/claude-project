@@ -19,14 +19,14 @@ export interface RecentPostInput {
 
 export interface ProfileInput {
   followers: number;
-  following: number;
-  postsCount: number;
+  following: number | null;
+  postsCount: number | null;
   createdAt: string | null;
   verified: boolean;
   blueVerified: boolean;
-  listedCount: number;
-  favouritesCount: number;
-  mediaCount: number;
+  listedCount: number | null;
+  favouritesCount: number | null;
+  mediaCount: number | null;
   recentPosts: RecentPostInput[];
 }
 
@@ -49,6 +49,7 @@ export interface AQSResult {
     spikeRatio: number;
     viewsSampleCount: number;
     viewsCoverage: number;
+    profileMetadataCoverage: number;
   };
   flags: string[];
 }
@@ -114,29 +115,59 @@ function accountAgeYears(createdAt: string | null, nowMs: number): number | null
 }
 
 /** Profile Health signal S1. */
-function computeS1(input: ProfileInput, ageYears: number | null): number {
+function computeS1(
+  input: ProfileInput,
+  ageYears: number | null,
+): { score: number; metadataCoverage: number } {
   const followers = nonNegative(input.followers);
-  const following = nonNegative(input.following);
-  const postsCount = nonNegative(input.postsCount);
-  const listedCount = nonNegative(input.listedCount);
+  const knownFollowing =
+    input.following != null && Number.isFinite(input.following)
+      ? nonNegative(input.following)
+      : null;
+  const knownPosts =
+    input.postsCount != null && Number.isFinite(input.postsCount)
+      ? nonNegative(input.postsCount)
+      : null;
+  const knownListed =
+    input.listedCount != null && Number.isFinite(input.listedCount)
+      ? nonNegative(input.listedCount)
+      : null;
 
-  const ratio = followers / Math.max(following, 1);
-  const scoreRatio = clamp(ratio / 10, 0, 1) * 100;
-  const scoreAge = ageYears == null ? 0 : clamp(ageYears / 5, 0, 1) * 100;
-  const scorePosts = clamp(postsCount / 5000, 0, 1) * 100;
-  const scoreListed = clamp(listedCount / 500, 0, 1) * 100;
+  // Unknown profile counters use a neutral midpoint rather than being treated
+  // as zero (a false penalty) or as a zero following count (a false bonus).
+  const scoreRatio =
+    knownFollowing == null
+      ? 50
+      : clamp(followers / Math.max(knownFollowing, 1) / 10, 0, 1) * 100;
+  const scoreAge =
+    ageYears == null ? 50 : clamp(ageYears / 5, 0, 1) * 100;
+  const scorePosts =
+    knownPosts == null ? 50 : clamp(knownPosts / 5000, 0, 1) * 100;
+  const scoreListed =
+    knownListed == null ? 50 : clamp(knownListed / 500, 0, 1) * 100;
+
+  const knownWeight =
+    (knownFollowing == null ? 0 : 0.30) +
+    (ageYears == null ? 0 : 0.25) +
+    (knownPosts == null ? 0 : 0.15) +
+    (knownListed == null ? 0 : 0.20);
+  const metadataCoverage = clamp(knownWeight / 0.90, 0, 1);
+
   // X Blue is a paid subscription badge, not proof of identity or audience authenticity.
   const bonusVerified = input.verified ? 10 : 0;
 
-  return clamp(
-    0.30 * scoreRatio +
-      0.25 * scoreAge +
-      0.15 * scorePosts +
-      0.20 * scoreListed +
-      bonusVerified,
-    0,
-    100,
-  );
+  return {
+    score: clamp(
+      0.30 * scoreRatio +
+        0.25 * scoreAge +
+        0.15 * scorePosts +
+        0.20 * scoreListed +
+        bonusVerified,
+      0,
+      100,
+    ),
+    metadataCoverage,
+  };
 }
 
 /** Reach signal S2. */
@@ -184,11 +215,22 @@ function computeConfidence(
   postCount: number,
   followers: number,
   viewsCoverage: number,
+  profileMetadataCoverage: number,
 ): AQSConfidence {
-  if (postCount >= 20 && followers >= 10_000 && viewsCoverage >= 0.8) {
+  if (
+    postCount >= 20 &&
+    followers >= 10_000 &&
+    viewsCoverage >= 0.8 &&
+    profileMetadataCoverage >= 0.75
+  ) {
     return "High";
   }
-  if (postCount >= 8 && followers >= 1_000 && viewsCoverage >= 0.5) {
+  if (
+    postCount >= 8 &&
+    followers >= 1_000 &&
+    viewsCoverage >= 0.5 &&
+    profileMetadataCoverage >= 0.5
+  ) {
     return "Medium";
   }
   return "Low";
@@ -200,7 +242,10 @@ export function computeAQS(
   nowMs: number = Date.now(),
 ): AQSResult {
   const followers = nonNegative(input.followers);
-  const following = nonNegative(input.following);
+  const following =
+    input.following != null && Number.isFinite(input.following)
+      ? nonNegative(input.following)
+      : null;
   const recentPosts = Array.isArray(input.recentPosts) ? input.recentPosts : [];
 
   // Missing view counts are unknown observations, not zero-view posts.
@@ -232,7 +277,9 @@ export function computeAQS(
 
   const ageYears = accountAgeYears(input.createdAt, nowMs);
 
-  const s1 = computeS1(input, ageYears);
+  const s1Result = computeS1(input, ageYears);
+  const s1 = s1Result.score;
+  const profileMetadataCoverage = s1Result.metadataCoverage;
   const s2 = computeS2(avgViews, followers, postCount);
   const s3 = computeS3(avgViewLikes, avgRetweets, avgViews, postCount);
   const s4 = computeS4(coefficientOfVariation, spikeRatio, postCount);
@@ -254,7 +301,8 @@ export function computeAQS(
   const spread =
     followers * (1 - confidenceFactor) * 0.25 +
     followers * (1 - aqs / 100) * 0.15 +
-    followers * (1 - viewsCoverage) * 0.25;
+    followers * (1 - viewsCoverage) * 0.25 +
+    followers * (1 - profileMetadataCoverage) * 0.15;
 
   // With no observed reach data, do not present a fabricated organic-follower estimate.
   const organicLow = postCount === 0
@@ -270,7 +318,12 @@ export function computeAQS(
   else if (viewsCoverage < 0.5) flags.push("low view-count coverage");
   if (s5 < 30) flags.push("low engagement per follower");
   if (s2 < 30) flags.push("views far below follower count");
-  if (following > followers * 0.5) flags.push("follow-for-follow pattern");
+  if (following != null && following > followers * 0.5) {
+    flags.push("follow-for-follow pattern");
+  }
+  if (profileMetadataCoverage < 0.75) {
+    flags.push("incomplete profile metadata");
+  }
   if (ageYears != null && ageYears < 1) flags.push("very young account");
   if (postCount > 0 && spikeRatio > 5) flags.push("viral spike distortion");
   if (postCount > 0 && coefficientOfVariation > 1.2) flags.push("unstable reach");
@@ -279,7 +332,12 @@ export function computeAQS(
   return {
     aqs,
     organicRange: { low: organicLow, high: organicHigh },
-    confidence: computeConfidence(postCount, followers, viewsCoverage),
+    confidence: computeConfidence(
+      postCount,
+      followers,
+      viewsCoverage,
+      profileMetadataCoverage,
+    ),
     signals: { s1, s2, s3, s4, s5 },
     metrics: {
       avgViews,
@@ -293,6 +351,7 @@ export function computeAQS(
       spikeRatio,
       viewsSampleCount: postCount,
       viewsCoverage,
+      profileMetadataCoverage,
     },
     flags,
   };
