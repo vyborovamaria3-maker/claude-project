@@ -66,17 +66,13 @@ export default function PumpFeed({ onPickMint }: { onPickMint?: (mint: string) =
 
     let pending = feedInFlight.get(tab);
     if (!pending) {
-      const request = fetch(`/api/trade/pumpfun-feed?type=${tab}&limit=50`, { cache: "no-store" })
+      pending = fetch(`/api/trade/pumpfun-feed?type=${tab}&limit=50`, { cache: "no-store" })
         .then(async (response) => {
           if (!response.ok) throw new Error(`Pump feed HTTP ${response.status}`);
           const payload = await response.json() as { tokens?: PumpToken[] };
           return Array.isArray(payload.tokens) ? payload.tokens : [];
-        })
-        .finally(() => {
-          if (feedInFlight.get(tab) === request) feedInFlight.delete(tab);
         });
-      pending = request;
-      feedInFlight.set(tab, request);
+      feedInFlight.set(tab, pending);
     }
 
     try {
@@ -86,6 +82,7 @@ export default function PumpFeed({ onPickMint }: { onPickMint?: (mint: string) =
     } catch {
       if (!cached && activeTabRef.current === tab) setTokens([]);
     } finally {
+      if (feedInFlight.get(tab) === pending) feedInFlight.delete(tab);
       if (activeTabRef.current === tab) setLoading(false);
     }
   }, [tab]);
