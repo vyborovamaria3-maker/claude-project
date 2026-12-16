@@ -1,7 +1,7 @@
 // data-tag: page.trade.history
 "use client";
 
-import { Fragment, useEffect, useState, useCallback } from "react";
+import { Fragment, useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { History as HistoryIcon, Coins, Wallet as WalletIcon, ExternalLink, Search } from "lucide-react";
 import clsx from "clsx";
@@ -56,6 +56,12 @@ export default function HistoryPage() {
   const [openWallet, setOpenWallet] = useState<string | null>(null);
   const [walletDetail, setWalletDetail] = useState<WalletDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const activeTabRef = useRef(tab);
+  const activeWalletOrderRef = useRef(walletOrder);
+  const openWalletRef = useRef(openWallet);
+  activeTabRef.current = tab;
+  activeWalletOrderRef.current = walletOrder;
+  openWalletRef.current = openWallet;
 
   const loadMints = useCallback(async () => {
     const cached = historyMintsCache.current;
@@ -73,11 +79,11 @@ export default function HistoryPage() {
       const j = await r.json();
       const nextData = (j.mints ?? []) as MintRow[];
       historyMintsCache.current = { data: nextData, cachedAt: Date.now() };
-      setMints(nextData);
+      if (activeTabRef.current === "mints") setMints(nextData);
     } catch {
-      if (!cached) setMints([]);
+      if (!cached && activeTabRef.current === "mints") setMints([]);
     } finally {
-      setLoading(false);
+      if (activeTabRef.current === "mints") setLoading(false);
     }
   }, []);
 
@@ -98,11 +104,17 @@ export default function HistoryPage() {
       const j = await r.json();
       const nextData = (j.wallets ?? []) as WalletRow[];
       historyWalletsCache.set(cacheKey, { data: nextData, cachedAt: Date.now() });
-      setWallets(nextData);
+      if (activeTabRef.current === "wallets" && activeWalletOrderRef.current === cacheKey) {
+        setWallets(nextData);
+      }
     } catch {
-      if (!cached) setWallets([]);
+      if (!cached && activeTabRef.current === "wallets" && activeWalletOrderRef.current === cacheKey) {
+        setWallets([]);
+      }
     } finally {
-      setLoading(false);
+      if (activeTabRef.current === "wallets" && activeWalletOrderRef.current === cacheKey) {
+        setLoading(false);
+      }
     }
   }, [walletOrder]);
 
@@ -112,11 +124,13 @@ export default function HistoryPage() {
   }, [tab, walletOrder, loadMints, loadWallets]);
 
   const toggleWallet = async (addr: string) => {
-    if (openWallet === addr) {
+    if (openWalletRef.current === addr) {
+      openWalletRef.current = null;
       setOpenWallet(null);
       setWalletDetail(null);
       return;
     }
+    openWalletRef.current = addr;
     setOpenWallet(addr);
     const cached = historyWalletDetailsCache.get(addr);
     if (cached) setWalletDetail(cached.data);
@@ -128,7 +142,7 @@ export default function HistoryPage() {
       if (!r.ok) throw new Error("Failed to load wallet details");
       const j = await r.json() as WalletDetail;
       historyWalletDetailsCache.set(addr, { data: j, cachedAt: Date.now() });
-      setWalletDetail(j);
+      if (openWalletRef.current === addr) setWalletDetail(j);
     } catch {
       if (!cached) setWalletDetail(null);
     }
