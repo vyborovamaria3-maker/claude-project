@@ -81,6 +81,7 @@ async def build_kol_token_intelligence(
     session: AsyncSession,
     mint_address: str,
 ) -> dict[str, Any]:
+    now = utcnow()
     raw_rows = list(
         (
             await session.execute(
@@ -93,6 +94,8 @@ async def build_kol_token_intelligence(
                 .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
                 .where(
                     KOLTradeEvent.mint_address == mint_address,
+                    KOLTradeEvent.chain == "solana",
+                    KOLTradeEvent.occurred_at <= now,
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
                 )
@@ -123,7 +126,6 @@ async def build_kol_token_intelligence(
             "actors": [],
         }
 
-    now = utcnow()
     windows: dict[str, Any] = {}
     for label, delta in (
         ("1h", timedelta(hours=1)),
@@ -309,15 +311,22 @@ async def build_kol_token_intelligence(
 async def _token_participation(
     session: AsyncSession,
     wallet_ids: set[int],
+    *,
+    as_of: datetime | None = None,
 ) -> dict[int, set[str]]:
     token_sets: dict[int, set[str]] = {wallet_id: set() for wallet_id in wallet_ids}
+    as_of = as_of or utcnow()
     if not wallet_ids:
         return token_sets
 
     event_rows = (
         await session.execute(
             select(KOLTradeEvent.analytics_wallet_id, KOLTradeEvent.mint_address)
-            .where(KOLTradeEvent.analytics_wallet_id.in_(wallet_ids))
+            .where(
+                KOLTradeEvent.analytics_wallet_id.in_(wallet_ids),
+                KOLTradeEvent.chain == "solana",
+                KOLTradeEvent.occurred_at <= as_of,
+            )
             .distinct()
         )
     ).all()
@@ -361,7 +370,10 @@ async def related_wallet_candidates(
 
     requested_limit = max(1, min(limit, 100))
     candidate_limit = min(500, max(50, requested_limit * 8))
-    source_tokens = (await _token_participation(session, {wallet.id})).get(wallet.id, set())
+    now = utcnow()
+    source_tokens = (
+        await _token_participation(session, {wallet.id}, as_of=now)
+    ).get(wallet.id, set())
     if not source_tokens:
         return []
 
@@ -373,6 +385,8 @@ async def related_wallet_candidates(
             )
             .where(
                 KOLTradeEvent.analytics_wallet_id != wallet.id,
+                KOLTradeEvent.chain == "solana",
+                KOLTradeEvent.occurred_at <= now,
                 KOLTradeEvent.mint_address.in_(source_tokens),
             )
             .group_by(KOLTradeEvent.analytics_wallet_id)
@@ -410,11 +424,13 @@ async def related_wallet_candidates(
             await session.execute(select(Wallet).where(Wallet.id.in_(candidate_ids)))
         ).scalars().all()
     }
-    token_sets = await _token_participation(session, {wallet.id, *candidate_ids})
+    token_sets = await _token_participation(
+        session, {wallet.id, *candidate_ids}, as_of=now
+    )
 
     # Jaccard overlap says two wallets traded the same assets, not that they
     # coordinated. Add a separate, bounded temporal-co-activity evidence signal.
-    temporal_cutoff = utcnow() - timedelta(days=90)
+    temporal_cutoff = now - timedelta(days=90)
     temporal_rows = (
         await session.execute(
             select(
@@ -425,7 +441,9 @@ async def related_wallet_candidates(
             .where(
                 KOLTradeEvent.analytics_wallet_id.in_({wallet.id, *candidate_ids}),
                 KOLTradeEvent.mint_address.in_(source_tokens),
+                KOLTradeEvent.chain == "solana",
                 KOLTradeEvent.occurred_at >= temporal_cutoff,
+                KOLTradeEvent.occurred_at <= now,
             )
             .order_by(KOLTradeEvent.occurred_at.desc())
             .limit(20_000)
