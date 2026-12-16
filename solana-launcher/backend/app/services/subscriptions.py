@@ -227,13 +227,6 @@ async def complete_subscription_order(
         raise LookupError("Subscription order not found")
 
     if order.status == "paid":
-        password = decrypt_order_password(
-            order.password_ciphertext,
-            encryption_key,
-            legacy_encryption_key=legacy_encryption_key,
-        )
-        if not password:
-            raise SubscriptionPasswordError("Paid subscription has no recoverable password")
         user_result = await session.execute(
             select(User)
             .where(User.telegram_id == str(order.telegram_user_id))
@@ -245,6 +238,13 @@ async def complete_subscription_order(
             raise SubscriptionConflictError(
                 "Paid subscription belongs to a disabled or missing account"
             )
+        password = decrypt_order_password(
+            order.password_ciphertext,
+            encryption_key,
+            legacy_encryption_key=legacy_encryption_key,
+        )
+        if not password:
+            raise SubscriptionPasswordError("Paid subscription has no recoverable password")
         expires_at = _as_utc(user.subscription_expires_at)
         if expires_at is None:
             raise SubscriptionPasswordError("Paid subscription has no active entitlement")
