@@ -178,6 +178,20 @@ async def test_wallet_account_merge_preserves_entitlement_audit_and_telegram_dat
         ).scalar_one()
         assert moved_log.user_id == target_id
 
+        link_event = (
+            await session.execute(
+                select(AuthLog)
+                .where(
+                    AuthLog.event_type == "link_wallet",
+                    AuthLog.wallet_address == wallet_address,
+                )
+                .order_by(AuthLog.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one()
+        assert link_event.user_id == target_id
+        assert link_event.meta["merged_source_user_id"] == source_id
+
         moved_consent = (
             await session.execute(
                 select(TelegramInviteConsent).where(
