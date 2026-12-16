@@ -597,3 +597,45 @@ async def test_merge_requires_active_telegram_chat_binding_to_follow_target(clie
             )
         ).scalar_one()
         assert consent.owner_id == source_id
+
+
+@pytest.mark.asyncio
+async def test_wallet_link_nonce_is_single_use_across_retries(client, test_app):
+    headers = await _register_and_login(client, "wallet-replay-target@example.com")
+    signing_key = SigningKey(bytes([17]) * 32)
+    wallet_address, nonce_expires, signature = _wallet_proof(
+        test_app, signing_key, 78901234
+    )
+
+    async with test_app.state.sessionmaker() as session:
+        source = User(
+            wallet_address=wallet_address,
+            nonce=78901234,
+            nonce_expires_at=nonce_expires,
+            is_active=True,
+        )
+        session.add(source)
+        await session.commit()
+        source_id = source.id
+
+    payload = {
+        "wallet_address": wallet_address,
+        "nonce": 78901234,
+        "signature": signature,
+    }
+    first = await client.post("/api/v1/auth/link", headers=headers, json=payload)
+    assert first.status_code == 200, first.text
+
+    replay = await client.post("/api/v1/auth/link", headers=headers, json=payload)
+    assert replay.status_code == 401
+
+    async with test_app.state.sessionmaker() as session:
+        assert await session.get(User, source_id) is None
+        target = (
+            await session.execute(
+                select(User).where(User.email == "wallet-replay-target@example.com")
+            )
+        ).scalar_one()
+        assert target.wallet_address == wallet_address
+        assert target.nonce is None
+        assert target.nonce_expires_at is None
