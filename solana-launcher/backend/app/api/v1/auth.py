@@ -413,7 +413,9 @@ async def link_identity(
                 status_code=status.HTTP_409_CONFLICT, detail="A different wallet is already linked"
             )
 
+        merged_source_user_id = None
         if wallet_user.id != current_user.id:
+            merged_source_user_id = str(wallet_user.id)
             try:
                 current_user = merge_user_records(current_user, wallet_user)
                 # Release the unique wallet key before flushing the target's
@@ -450,7 +452,10 @@ async def link_identity(
             user_id=current_user.id,
             wallet_address=payload.wallet_address,
             ip_address=ip_address,
-            metadata={"linked_to": "user"},
+            metadata={
+                "linked_to": "user",
+                "merged_source_user_id": merged_source_user_id,
+            },
             commit=False,
         )
         try:
@@ -506,7 +511,9 @@ async def link_identity(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
 
+        merged_source_user_id = None
         if existing is not None and existing.id != current_user.id:
+            merged_source_user_id = str(existing.id)
             try:
                 current_user = merge_user_records(current_user, existing)
                 # Preserve the source ID for pending-order checks before releasing
