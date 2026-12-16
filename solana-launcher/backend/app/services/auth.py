@@ -465,7 +465,10 @@ async def merge_account_owned_data(
             raise ValueError(
                 "Telegram chat bindings must be configured for account migration"
             ) from exc
-        if any(bindings.bindings.get(chat_id) != str(target.id) for chat_id in active_consent_chats):
+        if any(
+            bindings.bindings.get(chat_id) != str(target.id)
+            for chat_id in active_consent_chats
+        ):
             raise ValueError(
                 "Update active Telegram chat bindings to the target account before linking"
             )
