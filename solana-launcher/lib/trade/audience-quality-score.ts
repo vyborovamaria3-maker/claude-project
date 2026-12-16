@@ -208,8 +208,8 @@ function computeS5(avgLikes: number, followers: number, postCount: number): numb
 }
 
 /**
- * Confidence requires both a sufficiently large sample and adequate view coverage.
- * A large sample with mostly missing reach data must not be labelled high-confidence.
+ * Confidence requires a sufficiently large post sample, adequate view coverage
+ * and enough known profile metadata. Missing counters must not imply certainty.
  */
 function computeConfidence(
   postCount: number,
