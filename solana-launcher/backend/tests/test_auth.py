@@ -106,7 +106,9 @@ async def test_inactive_wallet_user_cannot_authenticate(client, test_app):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("endpoint", ["/api/v1/auth/telegram/verify", "/api/v1/auth/telegram/callback"])
+@pytest.mark.parametrize(
+    "endpoint", ["/api/v1/auth/telegram/verify", "/api/v1/auth/telegram/callback"]
+)
 async def test_inactive_telegram_user_cannot_authenticate(client, test_app, endpoint):
     test_app.state.settings.telegram_bot_token = "123456:test-token"
     async with test_app.state.sessionmaker() as session:
