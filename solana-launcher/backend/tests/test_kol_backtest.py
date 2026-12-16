@@ -345,3 +345,73 @@ def test_backtest_summary_even_median_does_not_overflow():
     assert summary["medianDirectionalReturnPct"] == 1e308
     assert summary["avgDirectionalReturnPct"] == 1e308
     assert summary["risk"]["volatilityStdDevPct"] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_backtest_counts_all_kols_with_the_same_trigger_timestamp(test_app):
+    start = await _seed_accumulation_case(test_app)
+
+    async with test_app.state.sessionmaker() as session:
+        token = (
+            await session.execute(
+                select(Token).where(
+                    Token.mint_address == "BacktestToken111111111111111111111111111111"
+                )
+            )
+        ).scalar_one()
+        wallet = Wallet(
+            wallet_address="test-wallet-simultaneous-fourth",
+            first_seen_date=start - timedelta(days=1),
+            tags=["kol"],
+        )
+        profile = KOLProfile(
+            twitter_handle="kol_3",
+            display_name="KOL 3",
+            confidence=95,
+            verified=True,
+        )
+        session.add_all([wallet, profile])
+        await session.flush()
+        session.add_all([
+            KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet.wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=start - timedelta(hours=1),
+                last_seen_at=datetime.now(UTC),
+            ),
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet.wallet_address,
+                tx_signature="backtest-simultaneous-fourth",
+                event_index=1,
+                side="buy",
+                mint_address=token.mint_address,
+                token_symbol=token.symbol,
+                token_name=token.name,
+                amount=100,
+                price_usd=99.0,
+                value_usd=9900.0,
+                source="test",
+                occurred_at=start + timedelta(minutes=20),
+            ),
+        ])
+        await session.commit()
+
+        payload = await backtest_kol_signals(
+            session,
+            lookback_days=7,
+            min_kols=3,
+            strict_attribution_time=True,
+        )
+
+    assert payload["coverage"]["rawSignalTriggers"] == 1
+    assert payload["coverage"]["signals"] == 1
+    signal = payload["signals"][0]
+    assert signal["kolCount"] == 4
+    assert signal["handles"] == ["kol_0", "kol_1", "kol_2", "kol_3"]
