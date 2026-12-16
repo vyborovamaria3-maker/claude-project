@@ -13,7 +13,7 @@ import {
   Twitter,
   Wallet,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { siteDesign } from "@/lib/siteDesign";
 import type { KolListResponse, KolProfile, KolWallet } from "@/lib/kols/types";
 
@@ -141,8 +141,9 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
   const [data, setData] = useState<KolListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestControllerRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (nextQuery: string, signal: AbortSignal) => {
+  const load = useCallback(async (nextQuery: string, signal: AbortSignal, force = false) => {
     const params = new URLSearchParams({
       query: nextQuery.trim(),
       timeframe: String(timeframe),
@@ -157,7 +158,7 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
       setData(cached.payload);
       setError(null);
       setLoading(false);
-      if (Date.now() - cached.cachedAt < KOLS_CLIENT_CACHE_TTL_MS) return;
+      if (!force && Date.now() - cached.cachedAt < KOLS_CLIENT_CACHE_TTL_MS) return;
     } else {
       setData(null);
       setError(null);
@@ -191,8 +192,22 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
 
   useEffect(() => {
     const controller = new AbortController();
+    requestControllerRef.current = controller;
     void load(submittedQuery, controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (requestControllerRef.current && requestControllerRef.current !== controller) {
+        requestControllerRef.current.abort();
+      }
+      if (requestControllerRef.current === controller) requestControllerRef.current = null;
+    };
+  }, [load, submittedQuery]);
+
+  const refresh = useCallback(() => {
+    requestControllerRef.current?.abort();
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
+    void load(submittedQuery, controller.signal, true);
   }, [load, submittedQuery]);
 
   const submit = (event: FormEvent) => {
@@ -304,7 +319,7 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
             </button>
             <button
               type="button"
-              onClick={() => { const controller = new AbortController(); void load(submittedQuery, controller.signal); }}
+              onClick={refresh}
               className={siteDesign.controls.iconButtonClassName}
               aria-label="Refresh"
               title="Обновить"
