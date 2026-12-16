@@ -8,18 +8,17 @@ export type EntityRow=Record<string,unknown>&{id:string};
 export async function listEntities(db:Db,filter:{type:string|null;q:string},page:{limit:number;offset:number}):Promise<EntityRow[]>{
  const conditions:string[]=[];
  const params:unknown[]=[];
- if(filter.type!==null){params.push(filter.type);conditions.push(`e.type=${params.length}`);}
- if(filter.q!==""){params.push(filter.q);conditions.push(`e.name ILIKE '%'||${params.length}||'%'`);}
+ if(filter.type!==null){params.push(filter.type);conditions.push(`e.type=$${params.length}`);}
+ if(filter.q!==""){params.push(filter.q);conditions.push(`e.name ILIKE '%'||$${params.length}||'%'`);}
  params.push(page.limit);const limitParam=params.length;
  params.push(page.offset);const offsetParam=params.length;
  const where=conditions.length?`WHERE ${conditions.join(" AND ")}`:"";
  const result=await db.query(
   `SELECT e.*,p.influence_score,p.risk_score FROM ip_entities e LEFT JOIN ip_entity_profiles p ON p.entity_id=e.id
-   ${where} ORDER BY e.id LIMIT ${limitParam} OFFSET ${offsetParam}`,
+   ${where} ORDER BY e.id LIMIT $${limitParam} OFFSET $${offsetParam}`,
   params);
  return result.rows as EntityRow[];
 }
-
 export async function getEntity(db:Db,id:string):Promise<EntityRow|undefined>{
  const result=await db.query('SELECT * FROM ip_entities WHERE id=$1',[id]);
  return result.rows[0] as EntityRow|undefined;
@@ -39,11 +38,11 @@ export async function getEntityBundle(db:Db,id:string,limit:number):Promise<Reco
 export async function listRelations(db:Db,filter:{entity:string|null;at:string|null},page:{limit:number;offset:number}):Promise<Record<string,unknown>[]>{
  const conditions:string[]=[];
  const params:unknown[]=[];
- if(filter.entity!==null){params.push(filter.entity);conditions.push(`(source_entity_id=${params.length} OR target_entity_id=${params.length})`);}
+ if(filter.entity!==null){params.push(filter.entity);conditions.push(`(source_entity_id=$${params.length} OR target_entity_id=$${params.length})`);}
  if(filter.at!==null){
   params.push(filter.at);
   const atParam=params.length;
-  conditions.push(`valid_from<=${atParam}::timestamptz AND (valid_to IS NULL OR valid_to>${atParam}::timestamptz)`);
+  conditions.push(`valid_from<=$${atParam}::timestamptz AND (valid_to IS NULL OR valid_to>$${atParam}::timestamptz)`);
  }else conditions.push("valid_to IS NULL");
  params.push(page.limit);const limitParam=params.length;
  params.push(page.offset);const offsetParam=params.length;
@@ -51,11 +50,10 @@ export async function listRelations(db:Db,filter:{entity:string|null;at:string|n
   `SELECT r.*,e.evidence_count FROM ip_entity_relations r
    CROSS JOIN LATERAL (SELECT count(*)::int evidence_count FROM ip_relation_evidence WHERE relation_id=r.id) e
    WHERE ${conditions.join(" AND ")}
-   ORDER BY r.id LIMIT ${limitParam} OFFSET ${offsetParam}`,
+   ORDER BY r.id LIMIT $${limitParam} OFFSET $${offsetParam}`,
   params);
  return result.rows as Record<string,unknown>[];
 }
-
 export async function getAnalytics(db:Db,entity:string,limit:number):Promise<Record<string,unknown>>{
  const [neighbors,shared,leaders]=await Promise.all([
   db.query(`SELECT e.*,r.relation_type,r.weight,r.confidence,r.id relation_id FROM ip_entity_relations r JOIN ip_entities e
