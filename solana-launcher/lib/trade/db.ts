@@ -1601,8 +1601,7 @@ export function persistMarketEvent(event: MarketEventInsert): boolean {
 }
 
 export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggregateRow {
-  // Ensure the schema exists once, then keep dashboard reads off the writer handle.
-  getDb();
+  // Dashboard requests must never run schema migrations or write-capable initialization.
   const db = getReadOnlyDb();
   const row = db.prepare(
     `WITH market_caps AS (
@@ -1677,7 +1676,6 @@ export function getMarketEventSeries(sinceMs: number, intervalMs: number): Array
   traders: number;
   activeTokens: number;
 }> {
-  getDb();
   const db = getReadOnlyDb();
   const rows = db.prepare(
     `SELECT
@@ -1706,7 +1704,6 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
   bucket: number;
   wallets: number;
 }> {
-  getDb();
   const db = getReadOnlyDb();
   const rows = db.prepare(
     `SELECT
@@ -1724,7 +1721,6 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
 }
 
 export function getMarketCollectorStatus(): { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number } {
-  getDb();
   const row = getReadOnlyDb().prepare(
     `SELECT
        COUNT(*) AS events,
@@ -1744,7 +1740,6 @@ export function getMarketCollectorStatus(): { events: number; lastEventAt: numbe
 }
 
 export function hasMarketEvents(): boolean {
-  getDb();
   return Boolean(getReadOnlyDb().prepare("SELECT 1 FROM market_events LIMIT 1").get());
 }
 
