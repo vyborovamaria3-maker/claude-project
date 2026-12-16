@@ -19,7 +19,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const CACHE = new Map<string, { data: TwitterStats; ts: number }>();
-const CACHE_TTL = 5 * 60 * 1000;
+const CACHE_TTL = 10_000;
 const CACHE_MAX_ENTRIES = 256;
 
 function pruneTwitterStatsCache(now: number): void {
@@ -440,7 +440,8 @@ export async function POST(req: NextRequest) {
   const cacheNow = Date.now();
   pruneTwitterStatsCache(cacheNow);
   const cached = CACHE.get(cacheKey);
-  if (cached && cacheNow - cached.ts < CACHE_TTL) {
+  const forceRefresh = req.nextUrl.searchParams.get("force") === "1";
+  if (!forceRefresh && cached && cacheNow - cached.ts < CACHE_TTL) {
     CACHE.delete(cacheKey);
     CACHE.set(cacheKey, cached);
     return NextResponse.json({
