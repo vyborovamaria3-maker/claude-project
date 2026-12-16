@@ -414,3 +414,21 @@ async def test_paid_order_replay_does_not_disclose_password_for_disabled_account
     )
     assert replay.status_code == 409
     assert replay.json()["detail"] == "Paid subscription belongs to a disabled or missing account"
+
+    read = await client.get(
+        f"/api/v1/subscriptions/orders/{payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert read.status_code == 409
+
+    retry_create = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=8803,
+            login="disable_after_paid",
+            ref="ref-disable-after-paid",
+        ),
+    )
+    assert retry_create.status_code == 409
