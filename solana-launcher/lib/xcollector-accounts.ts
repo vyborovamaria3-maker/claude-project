@@ -58,7 +58,7 @@ function settings() {
   return cachedSettings;
 }
 let pool: Pool | undefined, poolUrl: string | undefined;
-let roleColumnPromise: Promise<boolean> | undefined;
+let roleColumnCache: { promise: Promise<boolean>; checkedAt: number } | null = null;
 export function collectorDatabase() {
   const { url } = settings();
   if (!url) throw new AccountError('Укажите DATABASE_URL в x-collector/.env', 503);
@@ -96,16 +96,22 @@ function encryptedSession(session: string) {
   } finally { key.fill(0); }
 }
 async function hasRole() {
-  if (!roleColumnPromise) {
-    roleColumnPromise = database()
-      .query("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='x_accounts' AND column_name='role'")
-      .then((result) => result.rows.length > 0)
-      .catch((error) => {
-        roleColumnPromise = undefined;
-        throw error;
-      });
+  const now = Date.now();
+  if (roleColumnCache && now - roleColumnCache.checkedAt < 60_000) {
+    return roleColumnCache.promise;
   }
-  return roleColumnPromise;
+
+  const promise = database()
+    .query("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='x_accounts' AND column_name='role'")
+    .then((result) => result.rows.length > 0);
+  roleColumnCache = { promise, checkedAt: now };
+
+  try {
+    return await promise;
+  } catch (error) {
+    if (roleColumnCache?.promise === promise) roleColumnCache = null;
+    throw error;
+  }
 }
 
 function publicProxy(raw:unknown) {
