@@ -415,3 +415,55 @@ async def test_backtest_counts_all_kols_with_the_same_trigger_timestamp(test_app
     signal = payload["signals"][0]
     assert signal["kolCount"] == 4
     assert signal["handles"] == ["kol_0", "kol_1", "kol_2", "kol_3"]
+
+
+@pytest.mark.asyncio
+async def test_backtest_does_not_use_future_market_prices(test_app):
+    await _seed_accumulation_case(test_app)
+    now = datetime.now(UTC)
+    signal_at = now - timedelta(hours=1)
+
+    async with test_app.state.sessionmaker() as session:
+        token = (
+            await session.execute(
+                select(Token).where(
+                    Token.mint_address == "BacktestToken111111111111111111111111111111"
+                )
+            )
+        ).scalar_one()
+        events = list(
+            (
+                await session.execute(
+                    select(KOLTradeEvent).where(
+                        KOLTradeEvent.mint_address == token.mint_address
+                    )
+                )
+            ).scalars().all()
+        )
+        for event in events:
+            event.occurred_at = signal_at
+
+        await session.execute(delete(TokenMetric).where(TokenMetric.token_id == token.id))
+        session.add_all([
+            TokenMetric(
+                token_id=token.id,
+                timestamp=signal_at - timedelta(minutes=1),
+                price_usd=1.0,
+            ),
+            TokenMetric(
+                token_id=token.id,
+                timestamp=now + timedelta(minutes=30),
+                price_usd=10.0,
+            ),
+        ])
+        await session.commit()
+
+        payload = await backtest_kol_signals(
+            session,
+            lookback_days=7,
+            min_kols=3,
+            strict_attribution_time=True,
+        )
+
+    assert payload["coverage"]["signals"] == 1
+    assert payload["signals"][0]["returns"]["1h"] is None
