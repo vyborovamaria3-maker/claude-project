@@ -326,24 +326,22 @@ async def link_identity(
         )
 
         wallet_user = await get_user_by_wallet(session, payload.wallet_address)
-        if wallet_user is None or wallet_user.nonce is None or wallet_user.nonce_expires_at is None:
+        now = datetime.now(UTC)
+        if (
+            wallet_user is None
+            or wallet_user.nonce is None
+            or wallet_user.nonce != payload.nonce
+            or wallet_user.nonce_expires_at is None
+            or _as_utc(wallet_user.nonce_expires_at) < now
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
 
-        if wallet_user.id != current_user.id:
-            if not current_user.wallet_address:
-                try:
-                    current_user = merge_user_records(current_user, wallet_user)
-                except ValueError:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT, detail="Wallet already linked"
-                    ) from None
-                await session.delete(wallet_user)
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT, detail="Wallet already linked"
-                )
+        if wallet_user.id != current_user.id and current_user.wallet_address:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Wallet already linked"
+            ) from None
 
         wallet_message = build_phantom_message(
             app_name=settings.app_name,
@@ -362,18 +360,36 @@ async def link_identity(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
 
-        if wallet_user.nonce != payload.nonce or wallet_user.nonce_expires_at < datetime.now(UTC):
+        # A signed nonce is still replayable until it is consumed. The conditional
+        # UPDATE is the single-use boundary for both wallet login and account linking.
+        consumed = await consume_phantom_nonce(
+            session,
+            user_id=wallet_user.id,
+            nonce=payload.nonce,
+            now=now,
+        )
+        if not consumed:
+            await session.rollback()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
+        wallet_user.nonce = None
+        wallet_user.nonce_expires_at = None
+
+        if wallet_user.id != current_user.id:
+            try:
+                current_user = merge_user_records(current_user, wallet_user)
+            except ValueError:
+                await session.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail="Wallet already linked"
+                ) from None
+            await session.delete(wallet_user)
 
         current_user.wallet_address = payload.wallet_address
         current_user.nonce = None
         current_user.nonce_expires_at = None
         session.add(current_user)
-        await session.flush()
-        await session.commit()
-        await session.refresh(current_user)
         await create_auth_log(
             session,
             event_type="link_wallet",
@@ -383,7 +399,10 @@ async def link_identity(
             wallet_address=payload.wallet_address,
             ip_address=ip_address,
             metadata={"linked_to": "user"},
+            commit=False,
         )
+        await session.commit()
+        await session.refresh(current_user)
         return UserRead.model_validate(current_user)
 
     if payload.init_data:
