@@ -165,12 +165,20 @@ export default function KOLTokenFlowPanel() {
                           <div className="flex justify-between gap-3">
                             <span>USD valuation</span>
                             <span className="font-mono text-content">
-                              {row.valuation_coverage.buy_events + row.valuation_coverage.sell_events}/{row.valuation_coverage.event_count}
+                              {row.valuation_coverage.event_count > 0
+                                ? `${row.valuation_coverage.buy_events + row.valuation_coverage.sell_events}/${row.valuation_coverage.event_count}`
+                                : "—"}
                             </span>
                           </div>
-                          {row.valuation_coverage.event_count > 0 && !row.valuation_coverage.complete ? (
+                          {row.valuation_coverage.event_count > 0 &&
+                          (!row.valuation_coverage.complete || !row.valuation_coverage.totals_finite) ? (
                             <div className="pt-1 text-[9px] leading-4 text-amber-300">
-                              Directional flow withheld: {row.valuation_coverage.unvalued_buy_events + row.valuation_coverage.unvalued_sell_events} event(s) lack valid USD valuation.
+                              Directional flow withheld: {
+                                row.valuation_coverage.unvalued_buy_events +
+                                row.valuation_coverage.unvalued_sell_events > 0
+                                  ? `${row.valuation_coverage.unvalued_buy_events + row.valuation_coverage.unvalued_sell_events} event(s) lack valid USD valuation`
+                                  : "the USD total exceeded the finite numeric range"
+                              }.
                             </div>
                           ) : null}
                         </>
