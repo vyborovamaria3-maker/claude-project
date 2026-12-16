@@ -639,3 +639,47 @@ async def test_wallet_link_nonce_is_single_use_across_retries(client, test_app):
         assert target.wallet_address == wallet_address
         assert target.nonce is None
         assert target.nonce_expires_at is None
+
+
+@pytest.mark.asyncio
+async def test_merge_refuses_orphaning_future_telegram_webhooks(client, test_app):
+    headers = await _register_and_login(client, "orphan-binding-target@example.com")
+    signing_key = SigningKey(bytes([18]) * 32)
+    wallet_address, nonce_expires, signature = _wallet_proof(
+        test_app, signing_key, 89012345
+    )
+
+    async with test_app.state.sessionmaker() as session:
+        source = User(
+            wallet_address=wallet_address,
+            nonce=89012345,
+            nonce_expires_at=nonce_expires,
+            is_active=True,
+        )
+        session.add(source)
+        await session.commit()
+        source_id = source.id
+
+    test_app.state.settings.tginvite_consent_bot_id = "123456789"
+    test_app.state.settings.tginvite_consent_chat_bindings = json.dumps(
+        {"-100123456": source_id}
+    )
+    response = await client.post(
+        "/api/v1/auth/link",
+        headers=headers,
+        json={
+            "wallet_address": wallet_address,
+            "nonce": 89012345,
+            "signature": signature,
+        },
+    )
+    assert response.status_code == 409
+
+    async with test_app.state.sessionmaker() as session:
+        assert await session.get(User, source_id) is not None
+        target = (
+            await session.execute(
+                select(User).where(User.email == "orphan-binding-target@example.com")
+            )
+        ).scalar_one()
+        assert target.wallet_address is None
