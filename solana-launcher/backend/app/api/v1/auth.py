@@ -3,6 +3,8 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -11,6 +13,7 @@ from app.core.rate_limit import RateLimitResult, make_limit_key
 from app.core.security import get_password_hash, verify_password
 from app.db.session import get_db
 from app.middleware.client_ip import get_client_ip
+from app.models.user import User
 from app.schemas.auth import (
     LinkRequest,
     LoginPasswordRequest,
@@ -33,6 +36,7 @@ from app.services.auth import (
     get_user_by_telegram_id,
     get_user_by_wallet,
     issue_token_for_user,
+    merge_account_owned_data,
     merge_user_records,
     sync_login_metadata,
     verify_phantom_signature,
@@ -290,6 +294,57 @@ async def telegram_verify(
     return _token_response(result)
 
 
+async def _lock_identity_users(
+    session: AsyncSession,
+    *,
+    current_user_id: str,
+    identity_field: str,
+    identity_value: str,
+) -> tuple[User, User | None]:
+    """Lock the current and identity-owning rows in deterministic order."""
+    identity_column = getattr(User, identity_field)
+    candidate_id = await session.scalar(
+        select(User.id).where(identity_column == identity_value)
+    )
+    user_ids = {str(current_user_id)}
+    if candidate_id is not None:
+        user_ids.add(str(candidate_id))
+
+    locked_users = list(
+        (
+            await session.execute(
+                select(User)
+                .where(User.id.in_(sorted(user_ids)))
+                .order_by(User.id)
+                .with_for_update()
+            )
+        ).scalars().all()
+    )
+    users_by_id = {str(user.id): user for user in locked_users}
+    current = users_by_id.get(str(current_user_id))
+    if current is None or not current.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Re-check after acquiring locks. A concurrent link may have moved or
+    # deleted the candidate between the initial lookup and the row lock.
+    latest_owner_id = await session.scalar(
+        select(User.id).where(identity_column == identity_value)
+    )
+    if latest_owner_id is None:
+        return current, None
+    identity_owner = users_by_id.get(str(latest_owner_id))
+    if identity_owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Identity changed concurrently; retry linking",
+        )
+    return current, identity_owner
+
+
 @router.post("/link", response_model=UserRead)
 async def link_identity(
     request: Request,
@@ -304,31 +359,32 @@ async def link_identity(
         await _rate_limit(
             request,
             key=make_limit_key(
-                "link", "wallet", ip_address, current_user.id, payload.wallet_address
+                "link", "wallet", ip_address or "unknown", current_user.id, payload.wallet_address
             ),
             limit=settings.auth_verify_rate_limit,
             window_seconds=settings.auth_rate_limit_window_seconds,
         )
-
-        wallet_user = await get_user_by_wallet(session, payload.wallet_address)
-        if wallet_user is None or wallet_user.nonce is None or wallet_user.nonce_expires_at is None:
+        current_user, wallet_user = await _lock_identity_users(
+            session,
+            current_user_id=str(current_user.id),
+            identity_field="wallet_address",
+            identity_value=payload.wallet_address,
+        )
+        if (
+            wallet_user is None
+            or wallet_user.nonce is None
+            or wallet_user.nonce_expires_at is None
+            or not wallet_user.is_active
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
 
-        if wallet_user.id != current_user.id:
-            if not current_user.wallet_address:
-                try:
-                    current_user = merge_user_records(current_user, wallet_user)
-                except ValueError:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT, detail="Wallet already linked"
-                    ) from None
-                await session.delete(wallet_user)
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT, detail="Wallet already linked"
-                )
+        expires_at = _as_utc(wallet_user.nonce_expires_at)
+        if wallet_user.nonce != payload.nonce or expires_at is None or expires_at <= datetime.now(UTC):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
+            ) from None
 
         wallet_message = build_phantom_message(
             app_name=settings.app_name,
@@ -347,18 +403,29 @@ async def link_identity(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
 
-        if wallet_user.nonce != payload.nonce or wallet_user.nonce_expires_at < datetime.now(UTC):
+        if current_user.wallet_address and current_user.wallet_address != payload.wallet_address:
             raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
-            ) from None
+                status_code=status.HTTP_409_CONFLICT, detail="A different wallet is already linked"
+            )
+
+        if wallet_user.id != current_user.id:
+            try:
+                current_user = merge_user_records(current_user, wallet_user)
+                await merge_account_owned_data(
+                    session, target=current_user, source=wallet_user, settings=settings
+                )
+            except ValueError:
+                await session.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Account cannot be linked safely; resolve account data conflicts first",
+                ) from None
+            await session.delete(wallet_user)
 
         current_user.wallet_address = payload.wallet_address
         current_user.nonce = None
         current_user.nonce_expires_at = None
         session.add(current_user)
-        await session.flush()
-        await session.commit()
-        await session.refresh(current_user)
         await create_auth_log(
             session,
             event_type="link_wallet",
@@ -368,37 +435,69 @@ async def link_identity(
             wallet_address=payload.wallet_address,
             ip_address=ip_address,
             metadata={"linked_to": "user"},
+            commit=False,
         )
+        try:
+            await session.flush()
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Wallet is already linked"
+            ) from None
+        await session.refresh(current_user)
         return UserRead.model_validate(current_user)
 
     if payload.init_data:
+        await _rate_limit(
+            request,
+            key=make_limit_key(
+                "link", "telegram", ip_address or "unknown", current_user.id
+            ),
+            limit=settings.auth_verify_rate_limit,
+            window_seconds=settings.auth_rate_limit_window_seconds,
+        )
         try:
             user_data, _ = verify_telegram_init_data(
                 init_data=payload.init_data,
                 bot_token=settings.telegram_bot_token,
                 max_age_hours=settings.telegram_auth_max_age_hours,
             )
-        except ValueError:
+        except (ValueError, TypeError):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
 
         telegram_id = str(user_data["id"])
-        existing = await get_user_by_telegram_id(session, telegram_id)
+        current_user, existing = await _lock_identity_users(
+            session,
+            current_user_id=str(current_user.id),
+            identity_field="telegram_id",
+            identity_value=telegram_id,
+        )
+        if current_user.telegram_id and current_user.telegram_id != telegram_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A different Telegram account is already linked",
+            )
+        if existing is not None and not existing.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
+            ) from None
+
         if existing is not None and existing.id != current_user.id:
-            if not current_user.telegram_id:
-                try:
-                    current_user = merge_user_records(current_user, existing)
-                except ValueError:
-                    raise HTTPException(
-                        status_code=status.HTTP_409_CONFLICT,
-                        detail="Telegram account already linked",
-                    ) from None
-                await session.delete(existing)
-            else:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT, detail="Telegram account already linked"
+            try:
+                current_user = merge_user_records(current_user, existing)
+                await merge_account_owned_data(
+                    session, target=current_user, source=existing, settings=settings
                 )
+            except ValueError:
+                await session.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Account cannot be linked safely; resolve account data conflicts first",
+                ) from None
+            await session.delete(existing)
 
         current_user.telegram_id = telegram_id
         current_user.telegram_username = user_data.get("username")
@@ -406,9 +505,6 @@ async def link_identity(
         current_user.last_name = user_data.get("last_name")
         current_user.photo_url = user_data.get("photo_url")
         session.add(current_user)
-        await session.flush()
-        await session.commit()
-        await session.refresh(current_user)
         await create_auth_log(
             session,
             event_type="link_telegram",
@@ -418,7 +514,17 @@ async def link_identity(
             telegram_id=telegram_id,
             ip_address=ip_address,
             metadata={"linked_to": "user"},
+            commit=False,
         )
+        try:
+            await session.flush()
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Telegram account is already linked"
+            ) from None
+        await session.refresh(current_user)
         return UserRead.model_validate(current_user)
 
     raise HTTPException(
