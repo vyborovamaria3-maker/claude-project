@@ -885,3 +885,68 @@ async def test_wallet_metrics_keep_pre_attribution_buys_only_for_fifo_basis(test
     assert metric.volume_usd == 20.0
     assert metric.raw_payload["event_count"] == 1
     assert metric.raw_payload["history_event_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_wallet_scores_disclose_stale_incremental_sync_after_complete_backfill(test_app):
+    now = datetime.now(UTC)
+    wallet_address = "stale-sync-score-wallet"
+    mint = "StaleSyncScoreMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=wallet_address,
+            first_seen_date=now - timedelta(days=5),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="stale_sync_kol", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=wallet_address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(days=4),
+            last_seen_at=now,
+        )
+        session.add(attribution)
+        session.add(
+            KOLTradeSyncState(
+                analytics_wallet_id=wallet.id,
+                source="solana_tracker",
+                status="error",
+                backfill_complete=True,
+                last_success_at=now - timedelta(days=3),
+                last_attempt_at=now - timedelta(hours=1),
+                last_error_at=now - timedelta(hours=1),
+            )
+        )
+        session.add(
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="stale-sync-recent-event",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=1,
+                price_usd=1.0,
+                value_usd=1.0,
+                source="test",
+                occurred_at=now - timedelta(hours=2),
+            )
+        )
+        await session.commit()
+
+        result = await build_kol_wallet_scores(session, lookback_days=7, handle="stale_sync_kol")
+
+    item = result["items"][0]
+    assert item["historyComplete"] is True
+    assert item["lastSyncStatus"] == "error"
+    assert item["lastSuccessfulSyncAt"] is not None
+    assert datetime.fromisoformat(item["lastSuccessfulSyncAt"]) < now - timedelta(days=2)
