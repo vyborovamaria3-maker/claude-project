@@ -284,7 +284,7 @@ export async function GET(request: NextRequest) {
     ) || posts[0];
 
   const followers = Number(profilePost.authorFollowers || 0);
-  const following = Number(profilePost.authorFollowing || 0);
+  const following = profilePost.authorFollowing;
   const postsCount = Number(profilePost.authorPostsCount || 0);
   const listedCount = Number(profilePost.authorListedCount || 0);
   const favouritesCount = Number(

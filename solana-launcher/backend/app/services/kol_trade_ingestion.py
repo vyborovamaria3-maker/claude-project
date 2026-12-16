@@ -181,6 +181,40 @@ def normalize_solana_tracker_trade(
     return legs
 
 
+def _parse_solana_tracker_page(payload: Any) -> dict[str, Any]:
+    """Parse a provider page without turning malformed responses into completed backfills."""
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid Solana Tracker wallet-trades response: expected an object")
+
+    raw_trades = payload.get("trades")
+    if not isinstance(raw_trades, list) or any(
+        not isinstance(item, dict) for item in raw_trades
+    ):
+        raise ValueError("Invalid Solana Tracker wallet-trades response: trades must be an object list")
+
+    raw_cursor = payload.get("nextCursor")
+    if raw_cursor in (None, ""):
+        next_cursor = None
+    elif isinstance(raw_cursor, (str, int, float)) and not isinstance(raw_cursor, bool):
+        next_cursor = str(raw_cursor)
+    else:
+        raise ValueError("Invalid Solana Tracker wallet-trades response: invalid nextCursor")
+
+    raw_has_next = payload.get("hasNextPage")
+    if not isinstance(raw_has_next, bool):
+        raise ValueError("Invalid Solana Tracker wallet-trades response: hasNextPage must be boolean")
+    if raw_has_next is True and next_cursor is None:
+        raise ValueError("Invalid Solana Tracker wallet-trades response: next page has no cursor")
+    if raw_has_next is False and next_cursor is not None:
+        raise ValueError("Invalid Solana Tracker wallet-trades response: cursor present when hasNextPage is false")
+
+    return {
+        "trades": raw_trades,
+        "nextCursor": next_cursor,
+        "hasNextPage": raw_has_next,
+    }
+
+
 async def fetch_solana_tracker_wallet_trades(
     address: str,
     *,
@@ -199,21 +233,7 @@ async def fetch_solana_tracker_wallet_trades(
         )
         response.raise_for_status()
         payload = response.json()
-    if not isinstance(payload, dict):
-        return {"trades": [], "nextCursor": None, "hasNextPage": False}
-    raw_trades = payload.get("trades")
-    trades = (
-        [item for item in raw_trades if isinstance(item, dict)]
-        if isinstance(raw_trades, list)
-        else []
-    )
-    raw_cursor = payload.get("nextCursor")
-    next_cursor = str(raw_cursor) if raw_cursor not in (None, "") else None
-    return {
-        "trades": trades,
-        "nextCursor": next_cursor,
-        "hasNextPage": bool(payload.get("hasNextPage")) and next_cursor is not None,
-    }
+    return _parse_solana_tracker_page(payload)
 
 
 async def _source_sync(session: AsyncSession) -> KOLSourceSync:

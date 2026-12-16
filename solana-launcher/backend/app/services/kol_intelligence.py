@@ -136,6 +136,8 @@ async def build_kol_token_intelligence(
         handles_by_identity: dict[str, str] = {}
         buy_value = 0.0
         sell_value = 0.0
+        total_buys = 0
+        total_sells = 0
         valued_buys = 0
         valued_sells = 0
         high_confidence_buyers: set[str] = set()
@@ -156,6 +158,7 @@ async def build_kol_token_intelligence(
             if value is not None and (not isfinite(value) or value < 0):
                 value = None
             if event.side == "buy":
+                total_buys += 1
                 buyers.add(identity)
                 if attribution.confidence >= 90:
                     high_confidence_buyers.add(identity)
@@ -163,15 +166,19 @@ async def build_kol_token_intelligence(
                     buy_value += value
                     valued_buys += 1
             elif event.side == "sell":
+                total_sells += 1
                 sellers.add(identity)
                 if value is not None and value >= 0:
                     sell_value += value
                     valued_sells += 1
 
+        valuation_complete = (
+            valued_buys == total_buys and valued_sells == total_sells
+        )
         totals_finite = isfinite(buy_value) and isfinite(sell_value)
         net_flow = (
             buy_value - sell_value
-            if (valued_buys or valued_sells) and totals_finite
+            if (total_buys or total_sells) and valuation_complete and totals_finite
             else None
         )
         if net_flow is not None and not isfinite(net_flow):
@@ -183,16 +190,23 @@ async def build_kol_token_intelligence(
             "buyer_seller_ratio": round(ratio, 3),
             "high_confidence_buyers": len(high_confidence_buyers),
             "gross_buy_value_usd": (
-                round(buy_value, 2) if valued_buys and isfinite(buy_value) else None
+                round(buy_value, 2)
+                if total_buys and valued_buys == total_buys and isfinite(buy_value)
+                else None
             ),
             "gross_sell_value_usd": (
-                round(sell_value, 2) if valued_sells and isfinite(sell_value) else None
+                round(sell_value, 2)
+                if total_sells and valued_sells == total_sells and isfinite(sell_value)
+                else None
             ),
             "net_flow_usd": round(net_flow, 2) if net_flow is not None else None,
             "handles": sorted(handles_by_identity[key] for key in (buyers | sellers))[:50],
             "valuation_coverage": {
                 "buy_events": valued_buys,
                 "sell_events": valued_sells,
+                "total_buy_events": total_buys,
+                "total_sell_events": total_sells,
+                "complete": valuation_complete,
                 "totals_finite": totals_finite,
             },
         }

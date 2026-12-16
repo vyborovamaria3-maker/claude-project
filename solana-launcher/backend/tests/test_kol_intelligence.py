@@ -229,6 +229,32 @@ async def test_shared_wallet_event_is_counted_once(client, test_app):
         wallet = (
             await session.execute(select(Wallet).where(Wallet.wallet_address == SOL_ADDRESS))
         ).scalar_one()
+        attributions = (
+            await session.execute(
+                select(KOLWalletAttribution).where(
+                    KOLWalletAttribution.analytics_wallet_id == wallet.id
+                )
+            )
+        ).scalars().all()
+        first_attribution_seen = min(item.first_seen_at for item in attributions)
+        session.add(
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet.wallet_address,
+                tx_signature="pre-attribution-event-signature",
+                event_index=2,
+                side="buy",
+                mint_address=MINT,
+                token_symbol="SOL",
+                token_name="Wrapped SOL",
+                amount=10,
+                price_usd=2,
+                value_usd=20,
+                source="test",
+                occurred_at=first_attribution_seen - timedelta(minutes=1),
+            )
+        )
         session.add(
             KOLTradeEvent(
                 analytics_wallet_id=wallet.id,
@@ -263,6 +289,7 @@ async def test_shared_wallet_event_is_counted_once(client, test_app):
     assert feed.json()["items"][0]["eventId"].startswith("kol-event:")
     assert feed.json()["items"][0]["side"] == "buy"
     assert feed.json()["items"][0]["handle"] == "strong_kol"
+    assert feed.json()["items"][0]["txSignature"] == "shared-wallet-event-signature"
 
 
 @pytest.mark.asyncio
@@ -309,8 +336,114 @@ async def test_refresh_clears_stale_internal_event_metric(client, test_app):
         assert refreshed.wins is None
         assert refreshed.losses is None
         assert refreshed.volume_usd is None
-        assert refreshed.trade_count == 0
+        assert refreshed.trade_count is None
         assert refreshed.last_trade_at is None
+
+
+@pytest.mark.asyncio
+async def test_internal_wallet_metrics_wait_for_complete_backfill(test_app):
+    now = datetime.now(UTC)
+    address = "complete-metrics-wallet"
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=address,
+            first_seen_date=now - timedelta(days=2),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="complete_metrics_kol", confidence=95)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(minutes=7),
+            last_seen_at=now,
+        )
+        sync_state = KOLTradeSyncState(
+            analytics_wallet_id=wallet.id,
+            status="backfilling",
+            backfill_complete=False,
+            events_seen=2,
+        )
+        session.add_all(
+            [
+                attribution,
+                sync_state,
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature="complete-metrics-buy",
+                    event_index=1,
+                    side="buy",
+                    mint_address=MINT,
+                    amount=1,
+                    price_usd=1.0,
+                    value_usd=1.0,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=10),
+                ),
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature="complete-metrics-sell",
+                    event_index=1,
+                    side="sell",
+                    mint_address=MINT,
+                    amount=1,
+                    price_usd=2.0,
+                    value_usd=2.0,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5),
+                ),
+            ]
+        )
+        await session.commit()
+
+        await refresh_kol_metrics(session)
+        await session.commit()
+        metric = (
+            await session.execute(
+                select(KOLWalletMetric).where(
+                    KOLWalletMetric.wallet_id == attribution.id,
+                    KOLWalletMetric.timeframe_days == 1,
+                    KOLWalletMetric.source == "internal_kol_events",
+                )
+            )
+        ).scalar_one()
+        assert metric.realized_pnl_usd is None
+        assert metric.win_rate is None
+        assert metric.wins is None
+        assert metric.losses is None
+        assert metric.volume_usd is None
+        assert metric.trade_count is None
+
+        sync_state.backfill_complete = True
+        sync_state.status = "complete"
+        await session.commit()
+        await refresh_kol_metrics(session)
+        await session.commit()
+        metric = (
+            await session.execute(
+                select(KOLWalletMetric).where(
+                    KOLWalletMetric.wallet_id == attribution.id,
+                    KOLWalletMetric.timeframe_days == 1,
+                    KOLWalletMetric.source == "internal_kol_events",
+                )
+            )
+        ).scalar_one()
+        assert metric.realized_pnl_usd == 1.0
+        assert metric.win_rate == 100.0
+        assert metric.wins == 1
+        assert metric.losses == 0
+        assert metric.volume_usd == 2.0
+        assert metric.trade_count == 1
 
 
 @pytest.mark.asyncio
@@ -400,6 +533,76 @@ async def test_token_intelligence_uses_point_in_time_unique_identities_and_requi
     assert result["signal"] == "mixed_kol_activity"
     assert result["ownership_claim"] is False
 
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_withholds_signal_when_usd_valuation_is_partial(test_app):
+    now = datetime.now(UTC)
+    mint = "PartialValuationMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        events = [
+            ("buy", 100.0),
+            ("buy", 100.0),
+            ("buy", None),
+            ("sell", 10.0),
+        ]
+        for index, (side, value) in enumerate(events):
+            address = f"partial-valuation-wallet-{index}"
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=1),
+                tags=[],
+            )
+            profile = KOLProfile(
+                twitter_handle=f"partial_valuation_{index}",
+                confidence=95,
+                verified=True,
+            )
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add_all(
+                [
+                    KOLWalletAttribution(
+                        kol_id=profile.id,
+                        analytics_wallet_id=wallet.id,
+                        address=address,
+                        chain="solana",
+                        confidence=95,
+                        verified=True,
+                        source_count=1,
+                        first_seen_at=now - timedelta(hours=1),
+                        last_seen_at=now,
+                    ),
+                    KOLTradeEvent(
+                        analytics_wallet_id=wallet.id,
+                        chain="solana",
+                        address=address,
+                        tx_signature=f"partial-valuation-signature-{index}",
+                        event_index=1,
+                        side=side,
+                        mint_address=mint,
+                        amount=1,
+                        price_usd=1.0,
+                        value_usd=value,
+                        source="test",
+                        occurred_at=now - timedelta(minutes=5),
+                    ),
+                ]
+            )
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    assert one_hour["buyers"] == 3
+    assert one_hour["sellers"] == 1
+    assert one_hour["gross_buy_value_usd"] is None
+    assert one_hour["gross_sell_value_usd"] == 10.0
+    assert one_hour["net_flow_usd"] is None
+    assert one_hour["valuation_coverage"]["buy_events"] == 2
+    assert one_hour["valuation_coverage"]["total_buy_events"] == 3
+    assert one_hour["valuation_coverage"]["complete"] is False
+    assert result["signal"] == "mixed_kol_activity"
 
 
 @pytest.mark.asyncio

@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
 
     const audience = computeAQS({
       followers: profilePost.authorFollowers,
-      following: profilePost.authorFollowing ?? 0,
+      following: profilePost.authorFollowing,
       postsCount: profilePost.authorPostsCount ?? 0,
       createdAt,
       verified: Boolean(profilePost.isVerified),

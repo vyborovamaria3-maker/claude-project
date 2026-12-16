@@ -68,6 +68,7 @@ type BacktestResponse = {
   methodology?: {
     attributionBias?: string;
     lookaheadGuard?: string;
+    attributionConfidenceCaveat?: string;
     transactionCost?: string;
     eventGranularity?: string;
   };
@@ -239,6 +240,7 @@ export default function KOLBacktestPanel() {
               <span className="font-semibold text-amber-300">Bias note:</span>{" "}
               {data.methodology?.attributionBias || "Current attribution can bias historical coverage."}
               {data.methodology?.lookaheadGuard ? ` ${data.methodology.lookaheadGuard}.` : ""}
+              {data.methodology?.attributionConfidenceCaveat ? ` ${data.methodology.attributionConfidenceCaveat}.` : ""}
             </div>
 
             {signals.length ? (

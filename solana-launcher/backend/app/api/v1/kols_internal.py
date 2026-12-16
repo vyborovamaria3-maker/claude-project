@@ -276,6 +276,8 @@ async def internal_live_trades(
                 )
                 .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
                 .where(
+                    KOLTradeEvent.chain == "solana",
+                    KOLTradeEvent.occurred_at >= KOLWalletAttribution.first_seen_at,
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
                 )

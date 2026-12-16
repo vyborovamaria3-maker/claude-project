@@ -137,6 +137,15 @@ describe("AQS evidence semantics", () => {
     const result=computeAQS({...profile,recentPosts:profile.recentPosts.map(p=>({...p,views:null}))});
     expect(result.aqs).toBeNull();expect(result.metricCoverage).toBe(0);expect(result.organicRange).toBeNull();expect(result.organicFollowersEstimate).toBeNull();
   });
+  it("withholds estimates when following count is unknown",()=>{
+    const result=computeAQS({...profile,following:null});
+    const knownZero=computeAQS({...profile,following:0});
+    expect(result.aqs).toBeNull();
+    expect(result.organicRange).toBeNull();
+    expect(result.blockers).toContain("invalid_following");
+    expect(result.flags).toContain("missing following count");
+    expect(result.signals.s1).toBeLessThan(knownZero.signals.s1);
+  });
   it("uses robust reach and engagement proxies",()=>{
     const first=computeAQS(profile);
     const second=computeAQS({...profile,recentPosts:[...profile.recentPosts.slice(0,19),post(500000,20000,5000)]});

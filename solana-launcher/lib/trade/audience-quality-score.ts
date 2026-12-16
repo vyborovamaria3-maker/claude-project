@@ -19,7 +19,7 @@ export interface RecentPostInput {
 
 export interface ProfileInput {
   followers: number;
-  following: number;
+  following: number | null;
   postsCount: number;
   createdAt: string | null;
   verified: boolean;
@@ -32,7 +32,7 @@ export interface ProfileInput {
 
 export type AQSConfidence = "Low" | "Medium" | "High";
 
-export type AQSBlocker = "invalid_followers" | "too_few_posts" | "low_coverage";
+export type AQSBlocker = "invalid_followers" | "invalid_following" | "too_few_posts" | "low_coverage";
 
 export interface AQSResult {
   version: "aqs-v3-organic-estimate";
@@ -134,12 +134,13 @@ function accountAgeYears(createdAt: string | null, nowMs: number): number | null
 /** Profile Health signal S1. */
 function computeS1(input: ProfileInput, ageYears: number | null): number {
   const followers = nonNegative(input.followers);
-  const following = nonNegative(input.following);
+  const followingKnown = knownMetric(input.following);
+  const following: number = followingKnown ? (input.following as number) : 0;
   const postsCount = nonNegative(input.postsCount);
   const listedCount = nonNegative(input.listedCount);
 
-  const ratio = followers / Math.max(following, 1);
-  const scoreRatio = clamp(ratio / 10, 0, 1) * 100;
+  const ratio = followingKnown ? followers / Math.max(following, 1) : 0;
+  const scoreRatio = followingKnown ? clamp(ratio / 10, 0, 1) * 100 : 0;
   const scoreAge = ageYears == null ? 0 : clamp(ageYears / 5, 0, 1) * 100;
   const scorePosts = clamp(postsCount / 5000, 0, 1) * 100;
   const scoreListed = clamp(listedCount / 500, 0, 1) * 100;
@@ -206,7 +207,8 @@ export function computeAQS(
   nowMs: number = Date.now(),
 ): AQSResult {
   const followers = nonNegative(input.followers);
-  const following = nonNegative(input.following);
+  const followingKnown = knownMetric(input.following);
+  const following: number = followingKnown ? (input.following as number) : 0;
   const recentPosts = Array.isArray(input.recentPosts) ? input.recentPosts : [];
 
   // Missing view counts are unknown. Explicit zero is an observed count.
@@ -257,6 +259,7 @@ export function computeAQS(
 
   const blockers: AQSBlocker[] = [];
   if (!knownMetric(input.followers) || followers === 0) blockers.push("invalid_followers");
+  if (!followingKnown) blockers.push("invalid_following");
   if (postCount < 8) blockers.push("too_few_posts");
   if (metricCoverage < 0.5) blockers.push("low_coverage");
 
@@ -285,10 +288,11 @@ export function computeAQS(
 
   const flags: string[] = [];
 
+  if (!followingKnown) flags.push("missing following count");
   if (postCount < 8 || metricCoverage < 0.5) flags.push("insufficient usable sample");
   if (aqs !== null && s5 < 30) flags.push("low engagement per follower");
   if (aqs !== null && s2 < 30) flags.push("views far below follower count");
-  if (!blockers.includes("invalid_followers") && following > followers * 0.5) flags.push("follow-for-follow pattern");
+  if (followingKnown && !blockers.includes("invalid_followers") && following > followers * 0.5) flags.push("follow-for-follow pattern");
   if (ageYears != null && ageYears < 1) flags.push("very young account");
   if (postCount > 0 && spikeRatio > 5) flags.push("viral spike distortion");
   if (postCount > 0 && coefficientOfVariation > 1.2) flags.push("unstable reach");

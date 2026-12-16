@@ -10,10 +10,14 @@ type RelatedWallet = {
   similarity_score: number;
   shared_tokens_count: number;
   co_activity_shared_tokens_30m?: number;
-  co_activity_ratio_30m?: number;
+  co_activity_ratio_30m?: number | null;
   co_activity_min_gap_minutes?: number | null;
-  co_activity_score?: number;
+  co_activity_score?: number | null;
   co_activity_level?: string;
+  temporal_evidence?: {
+    sample_truncated?: boolean;
+    events_scanned?: number;
+  };
   first_interaction_date?: string | null;
   classification: string;
   ownership_claim: boolean;
@@ -26,6 +30,7 @@ type RelatedResponse = {
 };
 
 type WalletScore = {
+  wallet: string;
   earlyEntryScore: number | null;
   earlyEntrySampleMints: number;
   medianLeadMinutesVsCohort: number | null;
@@ -50,6 +55,7 @@ function shortAddress(value: string) {
 export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
   const [data, setData] = useState<RelatedWallet[]>([]);
   const [score, setScore] = useState<WalletScore | null>(null);
+  const [scoreCount, setScoreCount] = useState(0);
   const [scoreNote, setScoreNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,6 +66,7 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
       setLoading(true);
       setError(null);
       setScore(null);
+      setScoreCount(0);
       setScoreNote(null);
       try {
         const response = await fetch(`/api/kols/related/${encodeURIComponent(handle)}`, { cache: "no-store" });
@@ -76,11 +83,13 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
           if (!scoreResponse.ok) throw new Error(scorePayload.error || `Score HTTP ${scoreResponse.status}`);
           if (!cancelled) {
             setScore(scorePayload.items?.[0] ?? null);
+            setScoreCount(scorePayload.items?.length ?? 0);
             setScoreNote(scorePayload.methodology?.lookaheadGuard ?? null);
           }
         } catch (scoreError) {
           if (!cancelled) {
             setScore(null);
+            setScoreCount(0);
             setScoreNote(scoreError instanceof Error ? scoreError.message : "Wallet scores unavailable");
           }
         }
@@ -122,6 +131,10 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
             <div className="text-[10px] font-semibold uppercase tracking-wider text-content-faint">
               Historical wallet behaviour · 90 days
             </div>
+            <div className="mt-1 text-[10px] text-content-faint">
+              Top-scoring attributed wallet: <span className="font-mono text-content">{shortAddress(score.wallet)}</span>
+              {scoreCount > 1 ? ` · ${scoreCount} wallet records returned` : ""}
+            </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <div>
                 <div className="text-[10px] text-content-muted">Early Entry Score</div>
@@ -146,7 +159,7 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
               </div>
             </div>
             <div className="mt-3 text-[10px] leading-5 text-content-faint">
-              Early entry compares only against other eligible KOL wallets seen trading the same mint. Consistency is sample-adjusted and based on closed, priced sells; low sample counts are not predictive.
+              Scores are per attributed wallet, not an aggregate for the whole X profile. Early entry compares only against other eligible KOL wallets seen trading the same mint. Consistency is sample-adjusted and based on closed, priced sells; low sample counts are not predictive.
               {scoreNote ? ` ${scoreNote}` : ""}
             </div>
           </div>
@@ -170,6 +183,11 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
                   {wallet.co_activity_level?.replaceAll("_", " ") || "no temporal classification"}
                   {wallet.co_activity_min_gap_minutes == null ? "" : ` · nearest gap ${wallet.co_activity_min_gap_minutes.toFixed(1)} min`}
                 </div>
+                {wallet.temporal_evidence?.sample_truncated ? (
+                  <div className="mt-1 text-[9px] leading-4 text-amber-300">
+                    Co-activity count may be incomplete: temporal sample capped at 20,000 events.
+                  </div>
+                ) : null}
                 <div className="mt-2 truncate font-mono text-[9px] text-content-faint">via {shortAddress(wallet.sourceWallet)}</div>
               </div>
             ))}

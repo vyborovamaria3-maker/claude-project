@@ -20,6 +20,9 @@ const coverageApi = read("backend/app/api/v1/kols_coverage.py");
 const ingestion = read("backend/app/services/kol_trade_ingestion.py");
 const metrics = read("backend/app/services/kol_metrics.py");
 const intelligence = read("backend/app/services/kol_intelligence.py");
+const kolMetrics = read("backend/app/services/kol_metrics.py");
+const kolTradeIngestion = read("backend/app/services/kol_trade_ingestion.py");
+const kolsInternal = read("backend/app/api/v1/kols_internal.py");
 const backtest = read("backend/app/services/kol_backtest.py");
 const advanced = read("backend/app/api/v1/advanced_intelligence.py");
 const tasks = read("backend/app/tasks/kols.py");
@@ -31,6 +34,10 @@ const audiencePanel = read("components/trade/KOLAudienceQualityPanel.tsx");
 const audiencePage = read("app/trade/kols-twitter/[handle]/page.tsx");
 const audienceScore = read("lib/trade/audience-quality-score.ts");
 const twitterScraper = read("lib/trade/twitter-scraper.ts");
+const authorImpactRoute = read("app/api/trade/twitter-author-impact/route.ts");
+const backtestPanel = read("components/trade/KOLBacktestPanel.tsx");
+const relatedWalletPanel = read("components/trade/KOLRelatedWalletsPanel.tsx");
+const tokenFlowPanel = read("components/trade/KOLTokenFlowPanel.tsx");
 
 assert(proxy.includes('"/api/kols"'), "KOL API must remain protected and rate limited");
 assert(
@@ -96,6 +103,35 @@ assert(
   "KOL intelligence must deduplicate events and avoid ownership claims",
 );
 assert(
+  intelligence.includes("valuation_complete") &&
+    intelligence.includes("total_buy_events") &&
+    intelligence.includes("total_sell_events"),
+  "KOL directional signals must require complete finite USD valuation coverage",
+);
+assert(
+  tokenFlowPanel.includes("valuation_coverage") &&
+    tokenFlowPanel.includes("Net flow withheld: USD valuation incomplete"),
+  "Token flow UI must explain when directional USD flow is withheld for incomplete coverage",
+);
+assert(
+  kolMetrics.includes("KOLTradeSyncState") &&
+    kolMetrics.includes("realized_metrics_complete") &&
+    kolMetrics.includes("history_complete") &&
+    kolMetrics.includes("first_seen_at = _as_utc(attribution.first_seen_at)"),
+  "Internal wallet aggregates must be withheld until the full backfill is complete",
+);
+assert(
+  kolTradeIngestion.includes("_parse_solana_tracker_page") &&
+    kolTradeIngestion.includes("hasNextPage must be boolean") &&
+    kolTradeIngestion.includes("next page has no cursor"),
+  "KOL trade pagination must fail closed on malformed or incomplete cursors",
+);
+assert(
+  kolsInternal.includes('KOLTradeEvent.chain == "solana"') &&
+    kolsInternal.includes("KOLTradeEvent.occurred_at >= KOLWalletAttribution.first_seen_at"),
+  "KOL live feed must exclude cross-chain and pre-attribution events",
+);
+assert(
   backtest.includes("KOLTradeEvent") &&
     backtest.includes('"baselineSource": "token_metric_before_signal"') &&
     !backtest.includes("trigger_trade_fallback"),
@@ -138,6 +174,11 @@ assert(
   "KOL profile must display the organic-audience estimate and explain its limitations",
 );
 assert(
+  audiencePanel.includes("Confidence describes sample quality, not probability") &&
+    audiencePanel.includes("not a measured follower count or statistical confidence interval"),
+  "Audience-quality UI must explain confidence and organic-range semantics",
+);
+assert(
   audiencePage.includes("<KOLAudienceQualityPanel handle={decodedHandle} />"),
   "Audience-quality panel must be mounted on each KOL profile detail page",
 );
@@ -147,12 +188,43 @@ assert(
     audienceScore.includes("viewsSampleCount"),
   "AQS must expose missing-view-aware coverage and sample size",
 );
+assert(
+  audienceScore.includes("invalid_following") &&
+    audienceRoute.includes("following: profilePost.authorFollowing") &&
+    !audienceRoute.includes("authorFollowing ?? 0") &&
+    authorImpactRoute.includes("const following = profilePost.authorFollowing;") &&
+    !authorImpactRoute.includes("Number(profilePost.authorFollowing || 0)"),
+  "AQS must not treat a missing following count as zero",
+);
+assert(
+  !audienceScore.includes("bonusVerified") && !audienceScore.includes("input.verified ?"),
+  "AQS must not reward a verification badge as audience-authenticity evidence",
+);
 
 assert(
   twitterScraper.includes("viewsKnown: Boolean(viewsCandidate)") &&
     twitterScraper.includes("viewsKnown: tweet.viewsKnown") &&
     twitterScraper.includes("viewsKnown: false"),
   "X timeline must distinguish an explicitly observed zero-view count from missing view data",
+);
+assert(
+  authorImpactRoute.includes("new Date(profilePost.authorCreatedAt).getTime()") &&
+    !authorImpactRoute.includes("Date.parse(String(profilePost.authorCreatedAt))"),
+  "X account creation time must correctly accept numeric Unix-millisecond values",
+);
+assert(
+  backtestPanel.includes("attributionConfidenceCaveat"),
+  "Backtest UI must surface historical confidence and verification look-ahead",
+);
+assert(
+  relatedWalletPanel.includes("sample_truncated") &&
+    relatedWalletPanel.includes("Co-activity count may be incomplete"),
+  "Related-wallet UI must disclose truncated temporal evidence",
+);
+assert(
+  relatedWalletPanel.includes("Top-scoring attributed wallet") &&
+    relatedWalletPanel.includes("Scores are per attributed wallet"),
+  "Wallet-score UI must identify the selected wallet and avoid implying profile-wide aggregation",
 );
 
 for (const path of [

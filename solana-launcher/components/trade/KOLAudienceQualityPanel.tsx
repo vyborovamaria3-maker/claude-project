@@ -14,6 +14,8 @@ type AudienceQualityResponse = {
     aqs: number | null;
     organicRange: { low: number; high: number } | null;
     confidence: "Low" | "Medium" | "High";
+    confidenceInterpretation?: string;
+    organicEstimateInterpretation?: string;
     flags: string[];
     metrics: {
       viewsSampleCount: number;
@@ -128,6 +130,17 @@ export default function KOLAudienceQualityPanel({ handle }: { handle: string }) 
               </div>
             </div>
           </div>
+          {audience.confidenceInterpretation === "sample_quality_not_calibrated_probability" ||
+          audience.organicEstimateInterpretation === "scenario_not_measured_real_followers_or_confidence_interval" ? (
+            <div className="mt-3 text-[10px] leading-5 text-content-faint">
+              {audience.confidenceInterpretation === "sample_quality_not_calibrated_probability"
+                ? "Confidence describes sample quality, not probability. "
+                : ""}
+              {audience.organicEstimateInterpretation === "scenario_not_measured_real_followers_or_confidence_interval"
+                ? "The organic range is a heuristic scenario band, not a measured follower count or statistical confidence interval."
+                : ""}
+            </div>
+          ) : null}
           {audience.flags.length ? (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {audience.flags.map((flag) => (
