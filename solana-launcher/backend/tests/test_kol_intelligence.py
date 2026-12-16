@@ -804,3 +804,84 @@ async def test_partial_usd_valuation_cannot_create_directional_accumulation(test
     assert one_hour["gross_buy_value_usd"] is None
     assert one_hour["net_flow_usd"] is None
     assert result["signal"] == "mixed_kol_activity"
+
+
+@pytest.mark.asyncio
+async def test_wallet_metrics_keep_pre_attribution_buys_only_for_fifo_basis(test_app):
+    now = datetime.now(UTC)
+    wallet_address = "pre-attribution-metric-wallet"
+    mint = "PreAttributionMetricMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=wallet_address,
+            first_seen_date=now - timedelta(days=3),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="post_attribution_kol", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=wallet_address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(days=1),
+            last_seen_at=now,
+        )
+        session.add(attribution)
+        session.add_all([
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="pre-attribution-buy",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=10,
+                price_usd=1.0,
+                value_usd=10.0,
+                source="test",
+                occurred_at=now - timedelta(days=2),
+            ),
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="post-attribution-sell",
+                event_index=1,
+                side="sell",
+                mint_address=mint,
+                amount=10,
+                price_usd=2.0,
+                value_usd=20.0,
+                source="test",
+                occurred_at=now - timedelta(hours=12),
+            ),
+        ])
+        await session.commit()
+
+        await refresh_kol_metrics(session)
+        await session.commit()
+
+        metric = (
+            await session.execute(
+                select(KOLWalletMetric).where(
+                    KOLWalletMetric.wallet_id == attribution.id,
+                    KOLWalletMetric.timeframe_days == 7,
+                    KOLWalletMetric.source == "internal_kol_events",
+                )
+            )
+        ).scalar_one()
+
+    # The earlier buy remains in the FIFO ledger so the post-attribution sell
+    # has a valid $10 cost basis, but it is not counted as KOL activity.
+    assert metric.realized_pnl_usd == 10.0
+    assert metric.trade_count == 1
+    assert metric.volume_usd == 20.0
+    assert metric.raw_payload["event_count"] == 1
+    assert metric.raw_payload["history_event_count"] == 2
