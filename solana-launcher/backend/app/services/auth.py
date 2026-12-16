@@ -465,6 +465,9 @@ async def merge_account_owned_data(
         .where(AuthLog.user_id == str(source.id))
         .values(user_id=str(target.id))
     )
+    # Persist owner changes before the source user is deleted; otherwise
+    # ON DELETE CASCADE could erase data that is still pending in the unit of work.
+    await session.flush()
 
 
 async def issue_token_for_user(
