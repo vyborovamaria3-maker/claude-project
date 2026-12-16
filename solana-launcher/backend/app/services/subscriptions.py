@@ -142,6 +142,23 @@ async def create_subscription_order(
     _validate_order_shape(payload)
     await _expire_pending_orders(session)
 
+    # Disabled accounts must not reuse checkout payloads or reserve new orders.
+    login_owner = await _login_owner(session, payload.login)
+    if login_owner is not None and not login_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
+    if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
+        raise SubscriptionConflictError("This login is already in use")
+
+    telegram_owner_result = await session.execute(
+        select(User)
+        .where(User.telegram_id == str(payload.telegram_user_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    telegram_owner = telegram_owner_result.scalar_one_or_none()
+    if telegram_owner is not None and not telegram_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
+
     existing = await session.get(SubscriptionOrder, payload.payload)
     if existing is not None:
         same_order = (
@@ -166,10 +183,6 @@ async def create_subscription_order(
             if demo_order.status == "pending" and demo_order.login == payload.login:
                 return demo_order
             raise SubscriptionConflictError("Free demo access has already been used")
-
-    login_owner = await _login_owner(session, payload.login)
-    if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
-        raise SubscriptionConflictError("This login is already in use")
 
     pending_result = await session.execute(
         select(SubscriptionOrder)
@@ -241,6 +254,17 @@ async def complete_subscription_order(
             raise SubscriptionConflictError(
                 "Subscription order was already completed with a different payment signature"
             )
+        user_result = await session.execute(
+            select(User)
+            .where(User.telegram_id == str(order.telegram_user_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        user = user_result.scalar_one_or_none()
+        if user is None or not user.is_active:
+            raise SubscriptionConflictError(
+                "Paid subscription belongs to a disabled or missing account"
+            )
         password = decrypt_order_password(
             order.password_ciphertext,
             encryption_key,
@@ -248,13 +272,9 @@ async def complete_subscription_order(
         )
         if not password:
             raise SubscriptionPasswordError("Paid subscription has no recoverable password")
-        user_result = await session.execute(
-            select(User).where(User.telegram_id == str(order.telegram_user_id))
-        )
-        user = user_result.scalar_one_or_none()
-        expires_at = _as_utc(user.subscription_expires_at) if user else None
+        expires_at = _as_utc(user.subscription_expires_at)
         if expires_at is None:
-            raise SubscriptionPasswordError("Paid subscription has no active user")
+            raise SubscriptionPasswordError("Paid subscription has no active entitlement")
         return order, password, expires_at, True
 
     if order.status != "pending":
@@ -287,11 +307,16 @@ async def complete_subscription_order(
             )
 
     login_owner = await _login_owner(session, order.login)
+    if login_owner is not None and not login_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
     if login_owner is not None and login_owner.telegram_id != str(order.telegram_user_id):
         raise SubscriptionConflictError("This login is already in use")
 
     user_result = await session.execute(
-        select(User).where(User.telegram_id == str(order.telegram_user_id)).with_for_update()
+        select(User)
+        .where(User.telegram_id == str(order.telegram_user_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     user = user_result.scalar_one_or_none()
 
@@ -305,10 +330,11 @@ async def complete_subscription_order(
         session.add(user)
         current_expiry = None
     else:
+        if not user.is_active:
+            raise SubscriptionConflictError("This account is disabled")
         current_expiry = _as_utc(user.subscription_expires_at)
         user.telegram_username = order.username
         user.email = order.login
-        user.is_active = True
 
     base_expiry = current_expiry if current_expiry and current_expiry > now else now
     expires_at = base_expiry + timedelta(days=order.access_days)
