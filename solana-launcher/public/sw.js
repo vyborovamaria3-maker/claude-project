@@ -11,7 +11,6 @@ const ACTIVE_CACHES = new Set([STATIC_CACHE, PUBLIC_API_CACHE]);
 const PUBLIC_API_PATHS = new Set([
   "/api/trending",
   "/api/market-overview",
-  "/api/market/solana",
   "/api/x-analysis/trends",
 ]);
 
