@@ -723,7 +723,9 @@ async def test_merge_blocks_pending_order_from_overwriting_target_credentials(cl
         json={"init_data": init_data},
     )
     assert response.status_code == 409
-    assert "pending Telegram subscription order" in response.json()["detail"]
+    assert response.json()["detail"] == (
+        "Account cannot be linked safely; resolve account data conflicts first"
+    )
 
     async with test_app.state.sessionmaker() as session:
         source = await session.get(User, source_id)
