@@ -386,12 +386,19 @@ async def merge_account_owned_data(
         except (TypeError, ValueError):
             telegram_user_id_for_orders = None
         if telegram_user_id_for_orders is not None:
-            pending_order = await session.scalar(
+            pending_order_query = (
                 select(SubscriptionOrder.payload)
                 .where(SubscriptionOrder.telegram_user_id == telegram_user_id_for_orders)
                 .where(SubscriptionOrder.status == "pending")
-                .limit(1)
             )
+            # PRs that add checkout expiry expose this column; respect it even
+            # before a background/read path has materialized status="expired".
+            expires_at_column = getattr(SubscriptionOrder, "expires_at", None)
+            if expires_at_column is not None:
+                pending_order_query = pending_order_query.where(
+                    expires_at_column > _utcnow()
+                )
+            pending_order = await session.scalar(pending_order_query.limit(1))
             if pending_order is not None:
                 raise ValueError(
                     "Complete or cancel the pending Telegram subscription order before linking"
