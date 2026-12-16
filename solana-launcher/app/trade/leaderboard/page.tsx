@@ -64,19 +64,32 @@ export default function LeaderboardPage() {
   const [items, setItems] = useState<(WalletItem | DevItem)[]>([]);
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<IndexerStats | null>(null);
+  const activeTabRef = useRef(tab);
+  activeTabRef.current = tab;
+
+  const switchTab = useCallback((nextTab: Tab) => {
+    const cached = itemsCache.current.get(nextTab);
+    setItems(cached?.items ?? []);
+    setLoading(!cached);
+    setTab(nextTab);
+  }, []);
 
   const fetchData = useCallback(async (force = false) => {
-    const cached = itemsCache.current.get(tab);
+    const requestedTab = tab;
+    const cached = itemsCache.current.get(requestedTab);
     if (cached) {
-      setItems(cached.items);
-      setLoading(false);
+      if (activeTabRef.current === requestedTab) {
+        setItems(cached.items);
+        setLoading(false);
+      }
       if (!force && Date.now() - cached.cachedAt < LEADERBOARD_CACHE_TTL_MS) return;
-    } else {
+    } else if (activeTabRef.current === requestedTab) {
+      setItems([]);
       setLoading(true);
     }
 
     try {
-      const [kind, orderBy] = tab.split("-");
+      const [kind, orderBy] = requestedTab.split("-");
       const r = await fetch(
         `/api/trade/leaderboard?kind=${kind === "devs" ? "devs" : "wallets"}&orderBy=${orderBy}&limit=100`,
         { cache: "no-store" }
@@ -84,12 +97,12 @@ export default function LeaderboardPage() {
       if (!r.ok) throw new Error("Failed to load leaderboard");
       const d = await r.json();
       const nextItems = (d.items || []) as (WalletItem | DevItem)[];
-      itemsCache.current.set(tab, { items: nextItems, cachedAt: Date.now() });
-      setItems(nextItems);
+      itemsCache.current.set(requestedTab, { items: nextItems, cachedAt: Date.now() });
+      if (activeTabRef.current === requestedTab) setItems(nextItems);
     } catch {
-      if (!cached) setItems([]);
+      if (!cached && activeTabRef.current === requestedTab) setItems([]);
     } finally {
-      setLoading(false);
+      if (activeTabRef.current === requestedTab) setLoading(false);
     }
   }, [tab]);
 
@@ -191,7 +204,7 @@ export default function LeaderboardPage() {
         {TABS.map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => switchTab(t.id)}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border transition ${
               tab === t.id
                 ? "bg-neon-purple/15 text-neon-purple border-neon-purple/30"
