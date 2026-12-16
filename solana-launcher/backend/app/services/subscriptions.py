@@ -141,8 +141,19 @@ async def create_subscription_order(
             raise SubscriptionConflictError("Free demo access has already been used")
 
     login_owner = await _login_owner(session, payload.login)
+    if login_owner is not None and not login_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
     if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
         raise SubscriptionConflictError("This login is already in use")
+
+    telegram_owner_result = await session.execute(
+        select(User)
+        .where(User.telegram_id == str(payload.telegram_user_id))
+        .with_for_update()
+    )
+    telegram_owner = telegram_owner_result.scalar_one_or_none()
+    if telegram_owner is not None and not telegram_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
 
     pending_result = await session.execute(
         select(SubscriptionOrder)
@@ -219,9 +230,11 @@ async def complete_subscription_order(
             select(User).where(User.telegram_id == str(order.telegram_user_id))
         )
         user = user_result.scalar_one_or_none()
-        expires_at = _as_utc(user.subscription_expires_at) if user else None
+        if user is None or not user.is_active:
+            raise SubscriptionConflictError("Paid subscription belongs to a disabled or missing account")
+        expires_at = _as_utc(user.subscription_expires_at)
         if expires_at is None:
-            raise SubscriptionPasswordError("Paid subscription has no active user")
+            raise SubscriptionPasswordError("Paid subscription has no active entitlement")
         return order, password, expires_at, True
 
     if order.status != "pending":
@@ -265,10 +278,11 @@ async def complete_subscription_order(
         session.add(user)
         current_expiry = None
     else:
+        if not user.is_active:
+            raise SubscriptionConflictError("This account is disabled")
         current_expiry = _as_utc(user.subscription_expires_at)
         user.telegram_username = order.username
         user.email = order.login
-        user.is_active = True
 
     base_expiry = current_expiry if current_expiry and current_expiry > now else now
     expires_at = base_expiry + timedelta(days=order.access_days)
