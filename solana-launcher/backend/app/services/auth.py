@@ -406,33 +406,6 @@ async def merge_account_owned_data(
     if target_session is not None and source_session is not None:
         raise ValueError("Both accounts have Telegram sessions; resolve the session conflict first")
 
-    invite_jobs = list(
-        (
-            await session.execute(
-                select(TelegramInviteJob)
-                .where(TelegramInviteJob.owner_id.in_(owner_ids))
-                .order_by(TelegramInviteJob.id)
-                .with_for_update()
-            )
-        ).scalars().all()
-    )
-    target_jobs = [job for job in invite_jobs if job.owner_id == str(target.id)]
-    source_jobs = [job for job in invite_jobs if job.owner_id == str(source.id)]
-    target_idempotency = {job.idempotency_key for job in target_jobs}
-    if any(job.idempotency_key in target_idempotency for job in source_jobs):
-        raise ValueError("Telegram invitation histories have conflicting idempotency keys")
-    target_direct_invites = {
-        (job.destination_chat_id, job.direct_recipient_digest)
-        for job in target_jobs
-        if job.direct_recipient_digest is not None
-    }
-    if any(
-        (job.destination_chat_id, job.direct_recipient_digest) in target_direct_invites
-        for job in source_jobs
-        if job.direct_recipient_digest is not None
-    ):
-        raise ValueError("Telegram invitation histories contain duplicate recipient attempts")
-
     source_consents = list(
         (
             await session.execute(
@@ -472,6 +445,33 @@ async def merge_account_owned_data(
             raise ValueError(
                 "Update active Telegram chat bindings to the target account before linking"
             )
+
+    invite_jobs = list(
+        (
+            await session.execute(
+                select(TelegramInviteJob)
+                .where(TelegramInviteJob.owner_id.in_(owner_ids))
+                .order_by(TelegramInviteJob.id)
+                .with_for_update()
+            )
+        ).scalars().all()
+    )
+    target_jobs = [job for job in invite_jobs if job.owner_id == str(target.id)]
+    source_jobs = [job for job in invite_jobs if job.owner_id == str(source.id)]
+    target_idempotency = {job.idempotency_key for job in target_jobs}
+    if any(job.idempotency_key in target_idempotency for job in source_jobs):
+        raise ValueError("Telegram invitation histories have conflicting idempotency keys")
+    target_direct_invites = {
+        (job.destination_chat_id, job.direct_recipient_digest)
+        for job in target_jobs
+        if job.direct_recipient_digest is not None
+    }
+    if any(
+        (job.destination_chat_id, job.direct_recipient_digest) in target_direct_invites
+        for job in source_jobs
+        if job.direct_recipient_digest is not None
+    ):
+        raise ValueError("Telegram invitation histories contain duplicate recipient attempts")
 
     reencrypted_payload: str | None = None
     if source_session is not None and source_session.encrypted_payload is not None:
