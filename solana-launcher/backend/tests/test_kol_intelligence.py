@@ -950,3 +950,53 @@ async def test_wallet_scores_disclose_stale_incremental_sync_after_complete_back
     assert item["lastSyncStatus"] == "error"
     assert item["lastSuccessfulSyncAt"] is not None
     assert datetime.fromisoformat(item["lastSuccessfulSyncAt"]) < now - timedelta(days=2)
+
+
+@pytest.mark.asyncio
+async def test_future_dated_trade_is_not_counted_as_recent_kol_flow(test_app):
+    now = datetime.now(UTC)
+    wallet_address = "future-dated-kol-wallet"
+    mint = "FutureDatedKOLMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=wallet_address,
+            first_seen_date=now - timedelta(days=1),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="future_dated_kol", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        session.add_all([
+            KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(days=1),
+                last_seen_at=now,
+            ),
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="future-dated-kol-event",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=1,
+                price_usd=1.0,
+                value_usd=100.0,
+                source="test",
+                occurred_at=now + timedelta(minutes=10),
+            ),
+        ])
+        await session.commit()
+
+        result = await build_kol_token_intelligence(session, mint)
+
+    assert result["status"] == "no_local_trade_history"
+    assert result["windows"] == {}
