@@ -99,6 +99,8 @@ function init(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_wallet_stats_pnl ON wallet_stats(total_pnl_sol DESC);
     CREATE INDEX IF NOT EXISTS idx_wallet_stats_vol ON wallet_stats(total_volume_sol DESC);
+    CREATE INDEX IF NOT EXISTS idx_wallet_stats_first_seen
+      ON wallet_stats(first_seen) WHERE first_seen IS NOT NULL;
 
     -- Per-wallet-per-token snapshot (composite PK)
     CREATE TABLE IF NOT EXISTS wallet_token_stats (
@@ -277,6 +279,9 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_market_events_kind_time ON market_events(kind, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_mint_time ON market_events(mint, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_trader_time ON market_events(trader, observed_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_market_events_observed_at ON market_events(observed_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_market_events_migration_mint
+      ON market_events(mint) WHERE kind = 'migration' AND mint IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS migration_xlsx_files (
       file_path TEXT PRIMARY KEY,
@@ -480,6 +485,9 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_twitter_social_contract ON twitter_social_discoveries(contract_address, discovered_at DESC);
     CREATE INDEX IF NOT EXISTS idx_twitter_social_created ON twitter_social_discoveries(account_created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_twitter_social_type_created ON twitter_social_discoveries(subject_type, account_created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_twitter_social_discovered ON twitter_social_discoveries(discovered_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_twitter_social_timeline
+      ON twitter_social_discoveries(COALESCE(account_created_at, discovered_at));
 
     CREATE TABLE IF NOT EXISTS database_analytics_snapshots (
       snapshot_key TEXT PRIMARY KEY,
@@ -1593,61 +1601,71 @@ export function persistMarketEvent(event: MarketEventInsert): boolean {
 }
 
 export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggregateRow {
-  const db = getDb();
-  const launched = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'launch' AND observed_at >= ?`).get(sinceMs) as { count: number };
-  const migrated = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'migration' AND observed_at >= ?`).get(sinceMs) as { count: number };
-  const trade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS totalVolumeSol,
-       COUNT(DISTINCT trader) AS totalTraders,
-       COUNT(DISTINCT mint) AS activeTokens
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?`
-  ).get(sinceMs) as { totalVolumeSol: number; totalTraders: number; activeTokens: number };
-  const preTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint NOT IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
-  const postTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
-  const newWallets = db.prepare(
-    `SELECT COUNT(*) AS count
-     FROM wallet_stats
-     WHERE first_seen IS NOT NULL AND first_seen >= ?`
-  ).get(sinceMs) as { count: number };
-  const marketCap = db.prepare(
-    `SELECT AVG(market_cap_sol) AS avgMarketCapSol, COUNT(market_cap_sol) AS sampledMarketCaps
-     FROM (
+  // Ensure the schema exists once, then keep dashboard reads off the writer handle.
+  getDb();
+  const db = getReadOnlyDb();
+  const row = db.prepare(
+    `WITH market_caps AS (
        SELECT mint, MAX(market_cap_sol) AS market_cap_sol
        FROM market_events
        WHERE observed_at >= ? AND market_cap_sol IS NOT NULL AND market_cap_sol > 0
        GROUP BY mint
-     )`
-  ).get(sinceMs) as { avgMarketCapSol: number | null; sampledMarketCaps: number };
+     )
+     SELECT
+       COUNT(CASE WHEN e.kind = 'launch' THEN 1 END) AS launched,
+       COUNT(CASE WHEN e.kind = 'migration' THEN 1 END) AS migrated,
+       COALESCE(SUM(CASE WHEN e.kind = 'trade' THEN e.amount_sol ELSE 0 END), 0) AS totalVolumeSol,
+       COUNT(DISTINCT CASE WHEN e.kind = 'trade' THEN e.trader END) AS totalTraders,
+       COUNT(DISTINCT CASE WHEN e.kind = 'trade' THEN e.mint END) AS activeTokens,
+       COALESCE(SUM(CASE WHEN e.kind = 'trade' AND e.mint IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM market_events AS migration
+         WHERE migration.kind = 'migration' AND migration.mint = e.mint
+       ) THEN e.amount_sol ELSE 0 END), 0) AS beforeMigrationVolumeSol,
+       COALESCE(SUM(CASE WHEN e.kind = 'trade' AND e.mint IS NOT NULL AND EXISTS (
+         SELECT 1 FROM market_events AS migration
+         WHERE migration.kind = 'migration' AND migration.mint = e.mint
+       ) THEN e.amount_sol ELSE 0 END), 0) AS afterMigrationVolumeSol,
+       COUNT(DISTINCT CASE WHEN e.kind = 'trade' AND e.mint IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM market_events AS migration
+         WHERE migration.kind = 'migration' AND migration.mint = e.mint
+       ) THEN e.trader END) AS beforeMigrationTraders,
+       COUNT(DISTINCT CASE WHEN e.kind = 'trade' AND e.mint IS NOT NULL AND EXISTS (
+         SELECT 1 FROM market_events AS migration
+         WHERE migration.kind = 'migration' AND migration.mint = e.mint
+       ) THEN e.trader END) AS afterMigrationTraders,
+       (SELECT COUNT(*) FROM wallet_stats WHERE first_seen IS NOT NULL AND first_seen >= ?) AS newWallets,
+       (SELECT AVG(market_cap_sol) FROM market_caps) AS avgMarketCapSol,
+       (SELECT COUNT(market_cap_sol) FROM market_caps) AS sampledMarketCaps
+     FROM market_events AS e
+     WHERE e.observed_at >= ?`
+  ).get(sinceMs, sinceMs, sinceMs) as {
+    launched: number;
+    migrated: number;
+    totalVolumeSol: number;
+    totalTraders: number;
+    activeTokens: number;
+    beforeMigrationVolumeSol: number;
+    afterMigrationVolumeSol: number;
+    beforeMigrationTraders: number;
+    afterMigrationTraders: number;
+    newWallets: number;
+    avgMarketCapSol: number | null;
+    sampledMarketCaps: number;
+  };
 
   return {
-    launched: launched.count,
-    migrated: migrated.count,
-    totalVolumeSol: trade.totalVolumeSol,
-    beforeMigrationVolumeSol: preTrade.volumeSol,
-    afterMigrationVolumeSol: postTrade.volumeSol,
-    totalTraders: trade.totalTraders,
-    beforeMigrationTraders: preTrade.traders,
-    afterMigrationTraders: postTrade.traders,
-    newWallets: newWallets.count,
-    activeTokens: trade.activeTokens,
-    avgMarketCapSol: marketCap.avgMarketCapSol ?? 0,
-    sampledMarketCaps: marketCap.sampledMarketCaps,
+    launched: row.launched,
+    migrated: row.migrated,
+    totalVolumeSol: row.totalVolumeSol,
+    beforeMigrationVolumeSol: row.beforeMigrationVolumeSol,
+    afterMigrationVolumeSol: row.afterMigrationVolumeSol,
+    totalTraders: row.totalTraders,
+    beforeMigrationTraders: row.beforeMigrationTraders,
+    afterMigrationTraders: row.afterMigrationTraders,
+    newWallets: row.newWallets,
+    activeTokens: row.activeTokens,
+    avgMarketCapSol: row.avgMarketCapSol ?? 0,
+    sampledMarketCaps: row.sampledMarketCaps,
   };
 }
 
@@ -1659,7 +1677,9 @@ export function getMarketEventSeries(sinceMs: number, intervalMs: number): Array
   traders: number;
   activeTokens: number;
 }> {
-  const rows = getDb().prepare(
+  getDb();
+  const db = getReadOnlyDb();
+  const rows = db.prepare(
     `SELECT
        CAST((observed_at / ?) AS INTEGER) * ? AS bucket,
        SUM(CASE WHEN kind = 'launch' THEN 1 ELSE 0 END) AS launched,
@@ -1686,7 +1706,9 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
   bucket: number;
   wallets: number;
 }> {
-  const rows = getDb().prepare(
+  getDb();
+  const db = getReadOnlyDb();
+  const rows = db.prepare(
     `SELECT
        CAST((first_seen / ?) AS INTEGER) * ? AS bucket,
        COUNT(*) AS wallets
@@ -1702,7 +1724,8 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
 }
 
 export function getMarketCollectorStatus(): { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number } {
-  const row = getDb().prepare(
+  getDb();
+  const row = getReadOnlyDb().prepare(
     `SELECT
        COUNT(*) AS events,
        MAX(observed_at) AS lastEventAt,
@@ -1710,7 +1733,7 @@ export function getMarketCollectorStatus(): { events: number; lastEventAt: numbe
        SUM(CASE WHEN kind = 'migration' THEN 1 ELSE 0 END) AS migrations,
        SUM(CASE WHEN kind = 'trade' THEN 1 ELSE 0 END) AS trades
      FROM market_events`
-  ).get() as { events: number; lastEventAt: number | null; launches: number | null; migrations: number | null; trades: number | null };
+  ).get() as { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number };
   return {
     events: row.events,
     lastEventAt: row.lastEventAt,
@@ -1718,6 +1741,11 @@ export function getMarketCollectorStatus(): { events: number; lastEventAt: numbe
     migrations: row.migrations ?? 0,
     trades: row.trades ?? 0,
   };
+}
+
+export function hasMarketEvents(): boolean {
+  getDb();
+  return Boolean(getReadOnlyDb().prepare("SELECT 1 FROM market_events LIMIT 1").get());
 }
 
 export type MigrationWorkbookKind = "token_report" | "wallet_report" | "mixed" | "unknown";
