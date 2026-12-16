@@ -13,6 +13,9 @@ assert.deepEqual(paths, [
   "/api/x-analysis/trends",
 ]);
 assert.match(source, /new workbox\.strategies\.StaleWhileRevalidate\(/);
+assert.match(source, /cacheWillUpdate: async \(\{ response \}\)/);
+assert.match(source, /X-Data-Source.*fallback/);
+assert.match(source, /maxAgeSeconds: 60/);
 assert.match(source, /new workbox\.strategies\.NetworkOnly\(\)/);
 assert.match(source, /const CACHE_PREFIX = "potapoff-v4"/);
 assert.doesNotMatch(source, /new workbox\.strategies\.NetworkFirst\([\s\S]*?pathname\.startsWith\("\/api\/"\)/);
