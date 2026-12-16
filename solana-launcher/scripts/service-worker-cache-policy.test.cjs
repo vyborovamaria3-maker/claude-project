@@ -10,7 +10,6 @@ const paths = [...match[1].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]);
 assert.deepEqual(paths, [
   "/api/trending",
   "/api/market-overview",
-  "/api/market/solana",
   "/api/x-analysis/trends",
 ]);
 assert.match(source, /new workbox\.strategies\.StaleWhileRevalidate\(/);
