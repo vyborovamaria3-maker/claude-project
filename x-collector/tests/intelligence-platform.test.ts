@@ -13,8 +13,8 @@ test('intelligence preserves evidence, observations and temporal history without
   // PGlite verifies the index definitions; the production migration runner
   // executes the same statements individually with CONCURRENTLY enabled.
   const indexSql=(await fs.readFile('migrations/051_intelligence_query_indexes.sql','utf8'))
-   .replace(/^-- migration: non-transactional\\s*/m,'')
-   .replace(/\\bCONCURRENTLY\\b/g,'');
+   .replace(/^-- migration: non-transactional\s*/m,'')
+   .replace(/\bCONCURRENTLY\b/g,'');
   for(const statement of indexSql.split(';').map(value=>value.trim()).filter(Boolean)) await db.exec(statement);
   for(const name of [
    'idx_ip_relation_evidence_relation_created',
