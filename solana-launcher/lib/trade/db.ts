@@ -99,6 +99,8 @@ function init(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_wallet_stats_pnl ON wallet_stats(total_pnl_sol DESC);
     CREATE INDEX IF NOT EXISTS idx_wallet_stats_vol ON wallet_stats(total_volume_sol DESC);
+    // Supports recent-wallet counts and first-seen time-series queries.
+    CREATE INDEX IF NOT EXISTS idx_wallet_stats_first_seen ON wallet_stats(first_seen) WHERE first_seen IS NOT NULL;
 
     -- Per-wallet-per-token snapshot (composite PK)
     CREATE TABLE IF NOT EXISTS wallet_token_stats (
@@ -275,6 +277,8 @@ function init(db: Database.Database) {
       observed_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_market_events_kind_time ON market_events(kind, observed_at DESC);
+    // Supports timeframe scans and time-bucket aggregation across all event kinds.
+    CREATE INDEX IF NOT EXISTS idx_market_events_observed_at ON market_events(observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_mint_time ON market_events(mint, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_trader_time ON market_events(trader, observed_at DESC);
 
