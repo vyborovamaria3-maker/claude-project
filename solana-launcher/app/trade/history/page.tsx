@@ -39,10 +39,18 @@ interface WalletDetail {
 
 type Tab = "mints" | "wallets";
 
+const HISTORY_CACHE_TTL_MS = 30_000;
+const WALLET_DETAIL_CACHE_TTL_MS = 60_000;
+const historyMintsCache: { current: { data: MintRow[]; cachedAt: number } | null } = { current: null };
+const historyWalletsCache = new Map<string, { data: WalletRow[]; cachedAt: number }>();
+const historyWalletDetailsCache = new Map<string, { data: WalletDetail; cachedAt: number }>();
+
 export default function HistoryPage() {
   const [tab, setTab] = useState<Tab>("mints");
-  const [mints, setMints] = useState<MintRow[] | null>(null);
-  const [wallets, setWallets] = useState<WalletRow[] | null>(null);
+  const [mints, setMints] = useState<MintRow[] | null>(() => historyMintsCache.current?.data ?? null);
+  const [wallets, setWallets] = useState<WalletRow[] | null>(
+    () => historyWalletsCache.get("pnl")?.data ?? null
+  );
   const [walletOrder, setWalletOrder] = useState<"pnl" | "volume">("pnl");
   const [filter, setFilter] = useState("");
   const [openWallet, setOpenWallet] = useState<string | null>(null);
@@ -50,27 +58,56 @@ export default function HistoryPage() {
   const [loading, setLoading] = useState(false);
 
   const loadMints = useCallback(async () => {
-    setLoading(true);
+    const cached = historyMintsCache.current;
+    if (cached) {
+      setMints(cached.data);
+      if (Date.now() - cached.cachedAt < HISTORY_CACHE_TTL_MS) return;
+    } else {
+      setLoading(true);
+    }
+
     try {
-      const r = await fetch("/api/trade/history?kind=mints&limit=200");
+      const r = await fetch("/api/trade/history?kind=mints&limit=200", { cache: "no-store" });
+      if (!r.ok) throw new Error("Failed to load token history");
       const j = await r.json();
-      setMints(j.mints ?? []);
-    } finally { setLoading(false); }
+      const nextData = (j.mints ?? []) as MintRow[];
+      historyMintsCache.current = { data: nextData, cachedAt: Date.now() };
+      setMints(nextData);
+    } catch {
+      if (!cached) setMints([]);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   const loadWallets = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = walletOrder;
+    const cached = historyWalletsCache.get(cacheKey);
+    if (cached) {
+      setWallets(cached.data);
+      if (Date.now() - cached.cachedAt < HISTORY_CACHE_TTL_MS) return;
+    } else {
+      setLoading(true);
+    }
+
     try {
-      const r = await fetch(`/api/trade/history?kind=wallets&order=${walletOrder}&limit=200`);
+      const r = await fetch(`/api/trade/history?kind=wallets&order=${walletOrder}&limit=200`, { cache: "no-store" });
+      if (!r.ok) throw new Error("Failed to load wallet history");
       const j = await r.json();
-      setWallets(j.wallets ?? []);
-    } finally { setLoading(false); }
+      const nextData = (j.wallets ?? []) as WalletRow[];
+      historyWalletsCache.set(cacheKey, { data: nextData, cachedAt: Date.now() });
+      setWallets(nextData);
+    } catch {
+      if (!cached) setWallets([]);
+    } finally {
+      setLoading(false);
+    }
   }, [walletOrder]);
 
   useEffect(() => {
-    if (tab === "mints" && mints === null) loadMints();
-    if (tab === "wallets") loadWallets();
-  }, [tab, walletOrder, loadMints, loadWallets, mints]);
+    if (tab === "mints") void loadMints();
+    if (tab === "wallets") void loadWallets();
+  }, [tab, walletOrder, loadMints, loadWallets]);
 
   const toggleWallet = async (addr: string) => {
     if (openWallet === addr) {
@@ -79,10 +116,20 @@ export default function HistoryPage() {
       return;
     }
     setOpenWallet(addr);
-    setWalletDetail(null);
-    const r = await fetch(`/api/trade/history?kind=wallet&address=${addr}`);
-    const j = await r.json();
-    setWalletDetail(j);
+    const cached = historyWalletDetailsCache.get(addr);
+    if (cached) setWalletDetail(cached.data);
+    else setWalletDetail(null);
+    if (cached && Date.now() - cached.cachedAt < WALLET_DETAIL_CACHE_TTL_MS) return;
+
+    try {
+      const r = await fetch(`/api/trade/history?kind=wallet&address=${addr}`, { cache: "no-store" });
+      if (!r.ok) throw new Error("Failed to load wallet details");
+      const j = await r.json() as WalletDetail;
+      historyWalletDetailsCache.set(addr, { data: j, cachedAt: Date.now() });
+      setWalletDetail(j);
+    } catch {
+      if (!cached) setWalletDetail(null);
+    }
   };
 
   const filteredMints = mints?.filter((m) =>
