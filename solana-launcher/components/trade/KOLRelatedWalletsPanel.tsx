@@ -32,6 +32,9 @@ type WalletScore = {
   consistencyScore: number | null;
   consistencySampleTrades: number;
   historyComplete: boolean;
+  lastSuccessfulSyncAt?: string | null;
+  lastSyncStatus?: string | null;
+  lastSyncAttemptAt?: string | null;
   winRatePct: number | null;
   profitableDaysPct: number | null;
   sampleConfidence: "low" | "medium" | "high";
@@ -144,6 +147,12 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
                     : "full wallet backfill not complete · score withheld"}
                 </div>
               </div>
+            </div>
+            <div className="mt-2 text-[10px] leading-4 text-content-faint">
+              {score.lastSuccessfulSyncAt
+                ? `Last successful wallet sync: ${new Date(score.lastSuccessfulSyncAt).toLocaleString()}`
+                : "No successful wallet sync recorded"}
+              {score.lastSyncStatus === "error" ? " · latest sync attempt failed" : ""}
             </div>
             <div className="mt-3 text-[10px] leading-5 text-content-faint">
               Early entry compares only against other eligible KOL wallets seen trading the same mint. Consistency is sample-adjusted and based on closed, priced sells; low sample counts are not predictive.
