@@ -28,8 +28,8 @@ from app.schemas.user import UserCreate, UserRead
 from app.services.auth import (
     LoginResult,
     build_phantom_message,
-    create_auth_log,
     consume_phantom_nonce,
+    create_auth_log,
     generate_nonce,
     get_user_by_telegram_id,
     get_user_by_wallet,
