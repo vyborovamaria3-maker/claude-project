@@ -41,6 +41,7 @@ type Tab = "mints" | "wallets";
 
 const HISTORY_CACHE_TTL_MS = 30_000;
 const WALLET_DETAIL_CACHE_TTL_MS = 60_000;
+const WALLET_DETAIL_CACHE_MAX_ENTRIES = 50;
 const historyMintsCache: { current: { data: MintRow[]; cachedAt: number } | null } = { current: null };
 const historyWalletsCache = new Map<string, { data: WalletRow[]; cachedAt: number }>();
 const historyWalletDetailsCache = new Map<string, { data: WalletDetail; cachedAt: number }>();
@@ -141,7 +142,13 @@ export default function HistoryPage() {
       const r = await fetch(`/api/trade/history?kind=wallet&address=${addr}`, { cache: "no-store" });
       if (!r.ok) throw new Error("Failed to load wallet details");
       const j = await r.json() as WalletDetail;
+      historyWalletDetailsCache.delete(addr);
       historyWalletDetailsCache.set(addr, { data: j, cachedAt: Date.now() });
+      while (historyWalletDetailsCache.size > WALLET_DETAIL_CACHE_MAX_ENTRIES) {
+        const oldestAddress = historyWalletDetailsCache.keys().next().value;
+        if (oldestAddress === undefined) break;
+        historyWalletDetailsCache.delete(oldestAddress);
+      }
       if (openWalletRef.current === addr) setWalletDetail(j);
     } catch {
       if (!cached) setWalletDetail(null);
