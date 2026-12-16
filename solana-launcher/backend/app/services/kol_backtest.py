@@ -208,6 +208,8 @@ async def backtest_kol_signals(
                 .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
                 .where(
                     KOLTradeEvent.occurred_at >= cutoff,
+                    KOLTradeEvent.occurred_at <= now,
+                    KOLTradeEvent.chain == "solana",
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= min_confidence,
                 )
@@ -272,6 +274,7 @@ async def backtest_kol_signals(
                     .where(
                         TokenMetric.token_id.in_(token_ids),
                         TokenMetric.timestamp >= cutoff - timedelta(hours=3),
+                        TokenMetric.timestamp <= now,
                         TokenMetric.price_usd.is_not(None),
                     )
                     .order_by(TokenMetric.token_id.asc(), TokenMetric.timestamp.asc())
