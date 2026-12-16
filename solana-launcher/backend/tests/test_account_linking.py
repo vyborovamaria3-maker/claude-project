@@ -14,8 +14,8 @@ from app.models.telegram_invite_session import TelegramInviteSession
 from app.models.user import User
 from app.services.auth import build_phantom_message
 from app.services.telegram_invite_vault import decrypt_session, encrypt_session
-from sqlalchemy import select
 from nacl.signing import SigningKey
+from sqlalchemy import select
 
 
 async def _register_and_login(client, email: str) -> dict[str, str]:
