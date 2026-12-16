@@ -101,7 +101,7 @@ export default function SidebarNav() {
               <Link
                 key={tab.id}
                 href={tab.href}
-                prefetch={true}
+                prefetch={false}
                 onMouseEnter={() => prefetchRoute(tab.href)}
                 onFocus={() => prefetchRoute(tab.href)}
                 onTouchStart={() => prefetchRoute(tab.href)}
