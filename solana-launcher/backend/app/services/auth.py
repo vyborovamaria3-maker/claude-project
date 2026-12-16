@@ -14,7 +14,7 @@ from uuid import UUID
 import base58
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -269,7 +269,16 @@ async def sync_login_metadata(
     return user
 
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
 def can_merge_accounts(source: User, target: User) -> bool:
+    """Only absorb an unclaimed single-identity record into an authenticated account."""
     source_identity_count = sum(
         1
         for value in (
@@ -294,6 +303,16 @@ def can_merge_accounts(source: User, target: User) -> bool:
 
 
 def merge_user_records(target: User, source: User) -> User:
+    """Merge identity/profile fields without dropping entitlement or audit metadata."""
+    if target.id == source.id:
+        return target
+    if not target.is_active or not source.is_active:
+        raise ValueError("Inactive accounts cannot be merged")
+    if target.is_superuser or source.is_superuser:
+        raise ValueError("Privileged accounts cannot be merged")
+    if not can_merge_accounts(source, target):
+        raise ValueError("Source account has additional credentials and cannot be merged safely")
+
     for field in (
         "email",
         "full_name",
@@ -312,17 +331,140 @@ def merge_user_records(target: User, source: User) -> User:
         elif target_value is not None and source_value is not None and target_value != source_value:
             raise ValueError(f"Conflicting {field}")
 
+    target_expiry = _as_utc(target.subscription_expires_at)
+    source_expiry = _as_utc(source.subscription_expires_at)
+    if source_expiry is not None and (
+        target_expiry is None or source_expiry > target_expiry
+    ):
+        target.subscription_expires_at = source.subscription_expires_at
+
     if source.ip_addresses:
         merged_ips = list(target.ip_addresses or [])
         for ip in source.ip_addresses:
             if ip not in merged_ips:
                 merged_ips.append(ip)
         target.ip_addresses = merged_ips
-    if target.last_login_at is None:
+
+    target_login = _as_utc(target.last_login_at)
+    source_login = _as_utc(source.last_login_at)
+    if source_login is not None and (target_login is None or source_login > target_login):
         target.last_login_at = source.last_login_at
-    if target.last_ip is None:
+        target.last_ip = source.last_ip
+    elif target.last_ip is None:
         target.last_ip = source.last_ip
     return target
+
+
+async def merge_account_owned_data(
+    session: AsyncSession,
+    *,
+    target: User,
+    source: User,
+    settings: Settings,
+) -> None:
+    """Move every user-owned record before deleting the source account.
+
+    Telegram vault ciphertext is authenticated with owner_id as associated data,
+    so a session must be decrypted and re-encrypted when its owner changes.
+    Conflicting owner-scoped invitation histories fail closed instead of being
+    silently discarded or weakening their uniqueness guarantees.
+    """
+    from app.models.telegram_invite_consent import TelegramInviteConsent, TelegramInviteJob
+    from app.models.telegram_invite_session import TelegramInviteSession
+
+    owner_ids = (str(target.id), str(source.id))
+    session_rows = list(
+        (
+            await session.execute(
+                select(TelegramInviteSession)
+                .where(TelegramInviteSession.owner_id.in_(owner_ids))
+                .order_by(TelegramInviteSession.owner_id)
+                .with_for_update()
+            )
+        ).scalars().all()
+    )
+    target_session = next((row for row in session_rows if row.owner_id == str(target.id)), None)
+    source_session = next((row for row in session_rows if row.owner_id == str(source.id)), None)
+    if target_session is not None and source_session is not None:
+        raise ValueError("Both accounts have Telegram sessions; resolve the session conflict first")
+
+    invite_jobs = list(
+        (
+            await session.execute(
+                select(TelegramInviteJob)
+                .where(TelegramInviteJob.owner_id.in_(owner_ids))
+                .order_by(TelegramInviteJob.id)
+                .with_for_update()
+            )
+        ).scalars().all()
+    )
+    target_jobs = [job for job in invite_jobs if job.owner_id == str(target.id)]
+    source_jobs = [job for job in invite_jobs if job.owner_id == str(source.id)]
+    target_idempotency = {job.idempotency_key for job in target_jobs}
+    if any(job.idempotency_key in target_idempotency for job in source_jobs):
+        raise ValueError("Telegram invitation histories have conflicting idempotency keys")
+    target_direct_invites = {
+        (job.destination_chat_id, job.direct_recipient_digest)
+        for job in target_jobs
+        if job.direct_recipient_digest is not None
+    }
+    if any(
+        (job.destination_chat_id, job.direct_recipient_digest) in target_direct_invites
+        for job in source_jobs
+        if job.direct_recipient_digest is not None
+    ):
+        raise ValueError("Telegram invitation histories contain duplicate recipient attempts")
+
+    reencrypted_payload: str | None = None
+    if source_session is not None and source_session.encrypted_payload is not None:
+        encryption_key = settings.tginvite_session_encryption_key.strip()
+        previous_keys = tuple(
+            value.strip()
+            for value in settings.tginvite_session_previous_keys.split(",")
+            if value.strip()
+        )
+        if not encryption_key:
+            raise ValueError("Telegram session encryption is not configured for account migration")
+        from app.services.telegram_invite_vault import decrypt_session, encrypt_session
+
+        try:
+            payload = decrypt_session(
+                str(source.id),
+                source_session.encrypted_payload,
+                encryption_key,
+                previous_keys,
+            )
+            reencrypted_payload = encrypt_session(str(target.id), payload, encryption_key)
+        except ValueError as exc:
+            raise ValueError("Telegram session could not be safely migrated") from exc
+
+    source_consents = list(
+        (
+            await session.execute(
+                select(TelegramInviteConsent)
+                .where(TelegramInviteConsent.owner_id == str(source.id))
+                .order_by(TelegramInviteConsent.id)
+                .with_for_update()
+            )
+        ).scalars().all()
+    )
+    for consent in source_consents:
+        consent.owner_id = str(target.id)
+
+    for job in source_jobs:
+        job.owner_id = str(target.id)
+
+    if source_session is not None:
+        source_session.owner_id = str(target.id)
+        if source_session.encrypted_payload is not None:
+            source_session.encrypted_payload = reencrypted_payload
+
+    # Auth logs use SET NULL on user deletion; explicitly retain their owner link.
+    await session.execute(
+        update(AuthLog)
+        .where(AuthLog.user_id == str(source.id))
+        .values(user_id=str(target.id))
+    )
 
 
 async def issue_token_for_user(
