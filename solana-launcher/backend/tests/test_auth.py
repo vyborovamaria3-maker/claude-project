@@ -34,7 +34,7 @@ def signed_telegram_init_data_at(
         "query_id": "test-query",
         "user": json.dumps(user, separators=(",", ":")),
     }
-    data_check_string = "\\n".join(
+    data_check_string = "\n".join(
         f"{key}={value}" for key, value in sorted(payload.items())
     )
     secret = hmac.new(
