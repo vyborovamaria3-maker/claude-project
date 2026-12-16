@@ -154,9 +154,10 @@ async def consume_phantom_nonce(
             User.nonce_expires_at >= now,
         )
         .values(nonce=None, nonce_expires_at=None)
+        .returning(User.id)
         .execution_options(synchronize_session=False)
     )
-    return result.rowcount == 1
+    return result.scalar_one_or_none() is not None
 
 
 async def get_user_by_wallet(session: AsyncSession, wallet_address: str) -> User | None:
