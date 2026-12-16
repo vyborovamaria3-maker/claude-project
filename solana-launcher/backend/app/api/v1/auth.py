@@ -185,6 +185,11 @@ async def phantom_verify(
     )
 
     user = await get_user_by_wallet(session, payload.wallet_address)
+    if user is not None and not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        ) from None
     valid_nonce = (
         user is not None
         and user.nonce == payload.nonce
@@ -266,6 +271,11 @@ async def telegram_verify(
 
     telegram_id = str(user_data["id"])
     user = await get_user_by_telegram_id(session, telegram_id)
+    if user is not None and not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        ) from None
     if user is None:
         from app.models.user import User
 
@@ -458,6 +468,11 @@ async def telegram_callback(
     telegram_id = str(user_data["id"])
 
     user = await get_user_by_telegram_id(session, telegram_id)
+    if user is not None and not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        ) from None
     if user is None:
         from app.models.user import User
 
