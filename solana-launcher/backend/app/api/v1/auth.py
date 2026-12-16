@@ -528,8 +528,14 @@ async def register_password(
 
     telegram_id = str(payload.telegram_id)
 
-    # Check if user exists
+    # Check if user exists. Never provision credentials or extend access
+    # for an account that has been explicitly disabled.
     user = await get_user_by_telegram_id(session, telegram_id)
+    if user is not None and not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Account is inactive",
+        )
 
     password_hash = get_password_hash(payload.password)
     expires_at = datetime.now(UTC) + timedelta(days=30)
@@ -585,6 +591,7 @@ async def login_password(
 
     if (
         not user
+        or not user.is_active
         or not user.hashed_password
         or not verify_password(payload.password, user.hashed_password)
     ):
