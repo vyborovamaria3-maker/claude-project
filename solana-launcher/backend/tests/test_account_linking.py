@@ -338,3 +338,149 @@ async def test_telegram_link_cannot_silently_replace_existing_identity(client, t
             )
         ).scalar_one()
         assert target.telegram_id == "616161"
+
+
+@pytest.mark.asyncio
+async def test_invalid_wallet_signature_does_not_merge_or_delete_source(client, test_app):
+    headers = await _register_and_login(client, "invalid-signature-target@example.com")
+    signing_key = SigningKey(bytes([14]) * 32)
+    wallet_address, nonce_expires, _valid_signature = _wallet_proof(
+        test_app, signing_key, 45678901
+    )
+    invalid_signature = base58.b58encode(bytes([0]) * 64).decode("ascii")
+
+    async with test_app.state.sessionmaker() as session:
+        source = User(
+            wallet_address=wallet_address,
+            nonce=45678901,
+            nonce_expires_at=nonce_expires,
+            is_active=True,
+        )
+        session.add(source)
+        await session.commit()
+        source_id = source.id
+
+    response = await client.post(
+        "/api/v1/auth/link",
+        headers=headers,
+        json={
+            "wallet_address": wallet_address,
+            "nonce": 45678901,
+            "signature": invalid_signature,
+        },
+    )
+    assert response.status_code == 401
+
+    async with test_app.state.sessionmaker() as session:
+        assert await session.get(User, source_id) is not None
+        target = (
+            await session.execute(
+                select(User).where(User.email == "invalid-signature-target@example.com")
+            )
+        ).scalar_one()
+        assert target.wallet_address is None
+
+
+@pytest.mark.asyncio
+async def test_merge_refuses_two_telegram_sessions_without_deleting_either(client, test_app):
+    headers = await _register_and_login(client, "two-sessions-target@example.com")
+    vault_key = base64.b64encode(b"w" * 32).decode("ascii")
+    test_app.state.settings.tginvite_session_encryption_key = vault_key
+    signing_key = SigningKey(bytes([15]) * 32)
+    wallet_address, nonce_expires, signature = _wallet_proof(
+        test_app, signing_key, 56789012
+    )
+    target_payload = {
+        "api_id": 11111,
+        "api_hash": "t" * 32,
+        "session_string": "target-session",
+    }
+    source_payload = {
+        "api_id": 22222,
+        "api_hash": "s" * 32,
+        "session_string": "source-session",
+    }
+
+    async with test_app.state.sessionmaker() as session:
+        target = (
+            await session.execute(
+                select(User).where(User.email == "two-sessions-target@example.com")
+            )
+        ).scalar_one()
+        source = User(
+            wallet_address=wallet_address,
+            nonce=56789012,
+            nonce_expires_at=nonce_expires,
+            is_active=True,
+        )
+        session.add(source)
+        await session.flush()
+        target_id = target.id
+        source_id = source.id
+        session.add_all([
+            TelegramInviteSession(
+                owner_id=target_id,
+                encrypted_payload=encrypt_session(target_id, target_payload, vault_key),
+                generation=2,
+            ),
+            TelegramInviteSession(
+                owner_id=source_id,
+                encrypted_payload=encrypt_session(source_id, source_payload, vault_key),
+                generation=3,
+            ),
+        ])
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/auth/link",
+        headers=headers,
+        json={
+            "wallet_address": wallet_address,
+            "nonce": 56789012,
+            "signature": signature,
+        },
+    )
+    assert response.status_code == 409
+
+    async with test_app.state.sessionmaker() as session:
+        assert await session.get(User, source_id) is not None
+        target = await session.get(User, target_id)
+        assert target is not None
+        assert target.wallet_address is None
+        rows = list(
+            (
+                await session.execute(
+                    select(TelegramInviteSession).where(
+                        TelegramInviteSession.owner_id.in_([target_id, source_id])
+                    )
+                )
+            ).scalars().all()
+        )
+        payloads = {
+            row.owner_id: decrypt_session(row.owner_id, row.encrypted_payload, vault_key)
+            for row in rows
+        }
+        assert payloads == {target_id: target_payload, source_id: source_payload}
+
+
+@pytest.mark.asyncio
+async def test_telegram_link_rejects_boolean_user_id(client, test_app):
+    headers = await _register_and_login(client, "bad-telegram-id-target@example.com")
+    bot_token = "123456:test-token"
+    test_app.state.settings.telegram_bot_token = bot_token
+    init_data = _signed_telegram_init_data(bot_token, {"id": True, "username": "bad"})
+
+    response = await client.post(
+        "/api/v1/auth/link",
+        headers=headers,
+        json={"init_data": init_data},
+    )
+    assert response.status_code == 401
+
+    async with test_app.state.sessionmaker() as session:
+        target = (
+            await session.execute(
+                select(User).where(User.email == "bad-telegram-id-target@example.com")
+            )
+        ).scalar_one()
+        assert target.telegram_id is None
