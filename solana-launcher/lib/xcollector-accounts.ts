@@ -7,7 +7,10 @@ import { Pool } from 'pg';
 export class AccountError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
+let cachedSettings: { url: string | undefined; key: string | undefined } | null = null;
+
 function settings() {
+  if (cachedSettings) return cachedSettings;
   const cwd = process.cwd();
   const candidates = process.env.X_COLLECTOR_ENV
     ? [path.resolve(process.env.X_COLLECTOR_ENV)]
@@ -15,10 +18,14 @@ function settings() {
   const filename = candidates.find(p => fs.existsSync(p));
   if (process.env.X_COLLECTOR_ENV && !filename) throw new AccountError('Файл X_COLLECTOR_ENV не найден', 503);
   const env = filename ? dotenv.parse(fs.readFileSync(filename)) : {};
-  return { url: env.DATABASE_URL || process.env.X_COLLECTOR_DATABASE_URL,
-    key: env.MASTER_KEY || process.env.X_COLLECTOR_MASTER_KEY };
+  cachedSettings = {
+    url: env.DATABASE_URL || process.env.X_COLLECTOR_DATABASE_URL,
+    key: env.MASTER_KEY || process.env.X_COLLECTOR_MASTER_KEY,
+  };
+  return cachedSettings;
 }
 let pool: Pool | undefined, poolUrl: string | undefined;
+let roleColumnPromise: Promise<boolean> | undefined;
 export function collectorDatabase() {
   const { url } = settings();
   if (!url) throw new AccountError('Укажите DATABASE_URL в x-collector/.env', 503);
@@ -56,8 +63,16 @@ function encryptedSession(session: string) {
   } finally { key.fill(0); }
 }
 async function hasRole() {
-  const r = await database().query("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='x_accounts' AND column_name='role'");
-  return r.rows.length > 0;
+  if (!roleColumnPromise) {
+    roleColumnPromise = database()
+      .query("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='x_accounts' AND column_name='role'")
+      .then((result) => result.rows.length > 0)
+      .catch((error) => {
+        roleColumnPromise = undefined;
+        throw error;
+      });
+  }
+  return roleColumnPromise;
 }
 
 function publicProxy(raw:unknown) {
