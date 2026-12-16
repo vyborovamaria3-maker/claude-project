@@ -7,20 +7,53 @@ import { Pool } from 'pg';
 export class AccountError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
-let cachedSettings: { url: string | undefined; key: string | undefined } | null = null;
+type CachedSettings = {
+  url: string | undefined;
+  key: string | undefined;
+  filename: string | null;
+  modifiedAt: number | null;
+  size: number | null;
+  envUrl: string | undefined;
+  envKey: string | undefined;
+};
+
+let cachedSettings: CachedSettings | null = null;
 
 function settings() {
-  if (cachedSettings) return cachedSettings;
   const cwd = process.cwd();
-  const candidates = process.env.X_COLLECTOR_ENV
-    ? [path.resolve(process.env.X_COLLECTOR_ENV)]
+  const explicitPath = process.env.X_COLLECTOR_ENV?.trim();
+  const candidates = explicitPath
+    ? [path.resolve(explicitPath)]
     : [path.resolve(cwd, '../x-collector/.env'), path.resolve(cwd, 'x-collector/.env')];
-  const filename = candidates.find(p => fs.existsSync(p));
-  if (process.env.X_COLLECTOR_ENV && !filename) throw new AccountError('Файл X_COLLECTOR_ENV не найден', 503);
+  const filename = candidates.find(p => fs.existsSync(p)) ?? null;
+  if (explicitPath && !filename) throw new AccountError('Файл X_COLLECTOR_ENV не найден', 503);
+
+  const stat = filename ? fs.statSync(filename) : null;
+  const modifiedAt = stat?.mtimeMs ?? null;
+  const size = stat?.size ?? null;
+  const envUrl = process.env.X_COLLECTOR_DATABASE_URL;
+  const envKey = process.env.X_COLLECTOR_MASTER_KEY;
+
+  if (
+    cachedSettings &&
+    cachedSettings.filename === filename &&
+    cachedSettings.modifiedAt === modifiedAt &&
+    cachedSettings.size === size &&
+    cachedSettings.envUrl === envUrl &&
+    cachedSettings.envKey === envKey
+  ) {
+    return cachedSettings;
+  }
+
   const env = filename ? dotenv.parse(fs.readFileSync(filename)) : {};
   cachedSettings = {
-    url: env.DATABASE_URL || process.env.X_COLLECTOR_DATABASE_URL,
-    key: env.MASTER_KEY || process.env.X_COLLECTOR_MASTER_KEY,
+    url: env.DATABASE_URL || envUrl,
+    key: env.MASTER_KEY || envKey,
+    filename,
+    modifiedAt,
+    size,
+    envUrl,
+    envKey,
   };
   return cachedSettings;
 }
