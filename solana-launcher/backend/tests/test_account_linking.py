@@ -77,6 +77,8 @@ async def test_wallet_account_merge_preserves_entitlement_audit_and_telegram_dat
     wallet_address, nonce_expires, signature = _wallet_proof(test_app, signing_key, 12345678)
     source_expiry = datetime.now(UTC) + timedelta(days=60)
     target_expiry = datetime.now(UTC) + timedelta(days=10)
+    source_login = datetime.now(UTC) - timedelta(days=1)
+    target_login = source_login - timedelta(days=1)
     stored_session = {
         "api_id": 12345,
         "api_hash": "a" * 32,
@@ -94,11 +96,15 @@ async def test_wallet_account_merge_preserves_entitlement_audit_and_telegram_dat
             {"-100123456": target.id}
         )
         target.subscription_expires_at = target_expiry
+        target.last_login_at = target_login
+        target.last_ip = "192.0.2.1"
         source = User(
             wallet_address=wallet_address,
             nonce=12345678,
             nonce_expires_at=nonce_expires,
             subscription_expires_at=source_expiry,
+            last_login_at=source_login,
+            last_ip=None,
             ip_addresses=["203.0.113.8"],
             is_active=True,
         )
@@ -158,6 +164,8 @@ async def test_wallet_account_merge_preserves_entitlement_audit_and_telegram_dat
         assert target is not None
         assert target.wallet_address == wallet_address
         assert target.subscription_expires_at.replace(tzinfo=UTC) == source_expiry
+        assert target.last_login_at.replace(tzinfo=UTC) == source_login
+        assert target.last_ip == "192.0.2.1"
 
         moved_log = (
             await session.execute(
