@@ -509,10 +509,16 @@ async def link_identity(
         if existing is not None and existing.id != current_user.id:
             try:
                 current_user = merge_user_records(current_user, existing)
-                # Release the unique Telegram key before flushing the target.
+                # Preserve the source ID for pending-order checks before releasing
+                # the unique Telegram key for the target account.
+                source_telegram_id = existing.telegram_id
                 existing.telegram_id = None
                 await merge_account_owned_data(
-                    session, target=current_user, source=existing, settings=settings
+                    session,
+                    target=current_user,
+                    source=existing,
+                    settings=settings,
+                    source_telegram_id=source_telegram_id,
                 )
             except ValueError:
                 await session.rollback()
