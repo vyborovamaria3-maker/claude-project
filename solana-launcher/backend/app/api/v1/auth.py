@@ -425,6 +425,12 @@ async def link_identity(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Account cannot be linked safely; resolve account data conflicts first",
                 ) from None
+            except IntegrityError:
+                await session.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Account data changed concurrently; retry linking",
+                ) from None
             await session.delete(wallet_user)
 
         current_user.wallet_address = payload.wallet_address
@@ -501,6 +507,12 @@ async def link_identity(
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Account cannot be linked safely; resolve account data conflicts first",
+                ) from None
+            except IntegrityError:
+                await session.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Account data changed concurrently; retry linking",
                 ) from None
             await session.delete(existing)
 
