@@ -124,6 +124,24 @@ async def create_subscription_order(
 ) -> SubscriptionOrder:
     _validate_order_shape(payload)
 
+    # Resolve and lock both account identities before returning even an
+    # idempotent order. A disabled owner must not keep reusing old checkout data.
+    login_owner = await _login_owner(session, payload.login)
+    if login_owner is not None and not login_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
+    if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
+        raise SubscriptionConflictError("This login is already in use")
+
+    telegram_owner_result = await session.execute(
+        select(User)
+        .where(User.telegram_id == str(payload.telegram_user_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    telegram_owner = telegram_owner_result.scalar_one_or_none()
+    if telegram_owner is not None and not telegram_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
+
     existing = await session.get(SubscriptionOrder, payload.payload)
     if existing is not None:
         same_order = (
@@ -144,22 +162,6 @@ async def create_subscription_order(
             if demo_order.status == "pending" and demo_order.login == payload.login:
                 return demo_order
             raise SubscriptionConflictError("Free demo access has already been used")
-
-    login_owner = await _login_owner(session, payload.login)
-    if login_owner is not None and not login_owner.is_active:
-        raise SubscriptionConflictError("This account is disabled")
-    if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
-        raise SubscriptionConflictError("This login is already in use")
-
-    telegram_owner_result = await session.execute(
-        select(User)
-        .where(User.telegram_id == str(payload.telegram_user_id))
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    telegram_owner = telegram_owner_result.scalar_one_or_none()
-    if telegram_owner is not None and not telegram_owner.is_active:
-        raise SubscriptionConflictError("This account is disabled")
 
     pending_result = await session.execute(
         select(SubscriptionOrder)
