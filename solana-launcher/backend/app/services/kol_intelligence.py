@@ -339,7 +339,10 @@ async def _token_participation(
             await session.execute(
                 select(WalletTrade.wallet_id, Token.mint_address)
                 .join(Token, Token.id == WalletTrade.token_id)
-                .where(WalletTrade.wallet_id.in_(missing))
+                .where(
+                    WalletTrade.wallet_id.in_(missing),
+                    WalletTrade.buy_timestamp <= as_of,
+                )
                 .distinct()
             )
         ).all()
