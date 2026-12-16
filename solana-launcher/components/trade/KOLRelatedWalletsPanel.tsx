@@ -27,6 +27,7 @@ type RelatedResponse = {
 
 type WalletScore = {
   wallet: string;
+  handle?: string;
   earlyEntryScore: number | null;
   earlyEntrySampleMints: number;
   medianLeadMinutesVsCohort: number | null;
@@ -136,7 +137,7 @@ export default function KOLRelatedWalletsPanel({ handle }: { handle: string }) {
             </div>
             <div className="grid gap-3 md:grid-cols-2">
               {scores.slice(0, 6).map((score) => (
-                <div key={score.wallet} className="rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
+                <div key={`${score.wallet}:${score.handle ?? ""}`} className="rounded-xl border border-bg-border bg-bg-elevated/40 p-3">
                   <div className="mb-3 truncate font-mono text-[10px] text-content-faint">
                     Wallet {shortAddress(score.wallet)}
                   </div>
