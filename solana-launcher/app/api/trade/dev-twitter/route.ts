@@ -670,6 +670,8 @@ export async function POST(req: NextRequest) {
   const collectionTruncated = result.tweets.length >= scrapeLimit
     || displayEligible.length > limit;
 
+  // This POST persists the analysis; initialize the SQLite schema before read-only discovery stats.
+  getDb();
   const stats: TwitterStats = {
     symbol,
     mint,
