@@ -89,6 +89,10 @@ async def test_wallet_account_merge_preserves_entitlement_audit_and_telegram_dat
                 select(User).where(User.email == "target@example.com")
             )
         ).scalar_one()
+        test_app.state.settings.tginvite_consent_bot_id = "123456789"
+        test_app.state.settings.tginvite_consent_chat_bindings = json.dumps(
+            {"-100123456": target.id}
+        )
         target.subscription_expires_at = target_expiry
         source = User(
             wallet_address=wallet_address,
@@ -520,3 +524,68 @@ async def test_telegram_account_merge_preserves_subscription_entitlement(client,
         assert target is not None
         assert target.telegram_id == "818181"
         assert target.subscription_expires_at.replace(tzinfo=UTC) == source_expiry
+
+
+@pytest.mark.asyncio
+async def test_merge_requires_active_telegram_chat_binding_to_follow_target(client, test_app):
+    headers = await _register_and_login(client, "binding-mismatch-target@example.com")
+    signing_key = SigningKey(bytes([16]) * 32)
+    wallet_address, nonce_expires, signature = _wallet_proof(
+        test_app, signing_key, 67890123
+    )
+
+    async with test_app.state.sessionmaker() as session:
+        target = (
+            await session.execute(
+                select(User).where(User.email == "binding-mismatch-target@example.com")
+            )
+        ).scalar_one()
+        source = User(
+            wallet_address=wallet_address,
+            nonce=67890123,
+            nonce_expires_at=nonce_expires,
+            is_active=True,
+        )
+        session.add(source)
+        await session.flush()
+        source_id = source.id
+        consent = TelegramInviteConsent(
+            owner_id=source_id,
+            destination_chat_id="-100987654",
+            recipient_digest="c" * 64,
+            proof_kind="telegram_bot_start",
+            proof_digest="d" * 64,
+            verified_at=datetime.now(UTC),
+        )
+        session.add(consent)
+        await session.commit()
+        test_app.state.settings.tginvite_consent_bot_id = "123456789"
+        test_app.state.settings.tginvite_consent_chat_bindings = json.dumps(
+            {"-100987654": source_id}
+        )
+        target_id = target.id
+
+    response = await client.post(
+        "/api/v1/auth/link",
+        headers=headers,
+        json={
+            "wallet_address": wallet_address,
+            "nonce": 67890123,
+            "signature": signature,
+        },
+    )
+    assert response.status_code == 409
+
+    async with test_app.state.sessionmaker() as session:
+        assert await session.get(User, source_id) is not None
+        target = await session.get(User, target_id)
+        assert target is not None
+        assert target.wallet_address is None
+        consent = (
+            await session.execute(
+                select(TelegramInviteConsent).where(
+                    TelegramInviteConsent.proof_digest == "d" * 64
+                )
+            )
+        ).scalar_one()
+        assert consent.owner_id == source_id
