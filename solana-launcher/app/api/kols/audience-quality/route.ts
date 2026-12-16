@@ -127,6 +127,7 @@ export async function GET(request: NextRequest) {
         estimate: "heuristic_range_not_verified_follower_identity",
         signals: "profile health, observed reach, engagement, consistency and engagement per follower",
         missingViews: "unknown observations are excluded from reach averages, not counted as zero views",
+        missingProfileMetrics: "unknown profile counters use a neutral score and reduce metadata coverage; they are not treated as zero",
         limitation: "This does not inspect individual followers and cannot prove that any follower is real or fake.",
       },
     });
