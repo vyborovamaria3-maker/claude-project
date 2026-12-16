@@ -64,7 +64,7 @@ async function checkAccess(authHeader: string): Promise<number> {
           }
         }
       }
-      return response.status;
+      return response.ok ? 200 : response.status;
     } catch {
       return 503;
     }
