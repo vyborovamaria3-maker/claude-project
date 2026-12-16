@@ -1000,3 +1000,56 @@ async def test_future_dated_trade_is_not_counted_as_recent_kol_flow(test_app):
 
     assert result["status"] == "no_local_trade_history"
     assert result["windows"] == {}
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_actors_are_limited_to_recent_seven_day_activity(test_app):
+    now = datetime.now(UTC)
+    mint = "RecentActorsOnlyMint111111111111111111111111111111"
+    specs = [
+        ("inactive-kol-wallet", "inactive_kol", now - timedelta(days=8)),
+        ("recent-kol-wallet", "recent_kol", now - timedelta(minutes=30)),
+    ]
+
+    async with test_app.state.sessionmaker() as session:
+        for index, (address, handle, occurred_at) in enumerate(specs):
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=30),
+                tags=["kol"],
+            )
+            profile = KOLProfile(twitter_handle=handle, confidence=95, verified=True)
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add_all([
+                KOLWalletAttribution(
+                    kol_id=profile.id,
+                    analytics_wallet_id=wallet.id,
+                    address=address,
+                    chain="solana",
+                    confidence=95,
+                    verified=True,
+                    source_count=1,
+                    first_seen_at=now - timedelta(days=30),
+                    last_seen_at=now,
+                ),
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature=f"recent-actors-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=1,
+                    price_usd=1.0,
+                    value_usd=100.0,
+                    source="test",
+                    occurred_at=occurred_at,
+                ),
+            ])
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    assert [actor["handle"] for actor in result["actors"]] == ["recent_kol"]
+    assert result["windows"]["7d"]["buyers"] == 1
