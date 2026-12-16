@@ -372,6 +372,12 @@ async def link_identity(
         return UserRead.model_validate(current_user)
 
     if payload.init_data:
+        await _rate_limit(
+            request,
+            key=make_limit_key("link", "telegram", ip_address, current_user.id),
+            limit=settings.auth_verify_rate_limit,
+            window_seconds=settings.auth_rate_limit_window_seconds,
+        )
         try:
             user_data, _ = verify_telegram_init_data(
                 init_data=payload.init_data,
@@ -435,6 +441,12 @@ async def telegram_callback(
 ) -> TelegramCallbackResponse:
     settings: Settings = request.app.state.settings
     ip_address = get_client_ip(request)
+    await _rate_limit(
+        request,
+        key=make_limit_key("telegram", "callback", ip_address or "unknown"),
+        limit=settings.auth_verify_rate_limit,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
 
     try:
         user_data, _ = verify_telegram_init_data(
