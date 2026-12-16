@@ -1,9 +1,13 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getBackendBaseUrl } from "@/lib/authProxy";
 
 const REQUIRE_AUTH = process.env.NODE_ENV === "production";
 const SESSION_COOKIE = "potapoff_access_token";
+const AUTH_CACHE_TTL_MS = 3_000;
+const AUTH_CACHE_MAX_ENTRIES = 512;
+const positiveAuthCache = new Map<string, number>();
+const authChecksInFlight = new Map<string, Promise<number>>();
 
 function authorizationFor(request: NextRequest): string | null {
   const header = request.headers.get("authorization");
@@ -29,6 +33,49 @@ export function hasValidInternalServiceKey(request: NextRequest): boolean {
     && timingSafeEqual(expectedBytes, providedBytes);
 }
 
+async function checkAccess(authHeader: string): Promise<number> {
+  const tokenKey = createHash("sha256").update(authHeader).digest("hex");
+  const cachedUntil = positiveAuthCache.get(tokenKey);
+  if (cachedUntil && cachedUntil > Date.now()) return 200;
+  if (cachedUntil) positiveAuthCache.delete(tokenKey);
+
+  const pending = authChecksInFlight.get(tokenKey);
+  if (pending) return pending;
+
+  const check = (async () => {
+    try {
+      const response = await fetch(`${getBackendBaseUrl()}/api/v1/users/access`, {
+        headers: { Authorization: authHeader },
+        cache: "no-store",
+        signal: AbortSignal.timeout(4_000),
+      });
+
+      if (response.ok) {
+        positiveAuthCache.set(tokenKey, Date.now() + AUTH_CACHE_TTL_MS);
+        if (positiveAuthCache.size > AUTH_CACHE_MAX_ENTRIES) {
+          const now = Date.now();
+          for (const [key, expiresAt] of positiveAuthCache) {
+            if (expiresAt <= now) positiveAuthCache.delete(key);
+          }
+          while (positiveAuthCache.size > AUTH_CACHE_MAX_ENTRIES) {
+            const oldestKey = positiveAuthCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            positiveAuthCache.delete(oldestKey);
+          }
+        }
+      }
+      return response.status;
+    } catch {
+      return 503;
+    }
+  })().finally(() => {
+    authChecksInFlight.delete(tokenKey);
+  });
+
+  authChecksInFlight.set(tokenKey, check);
+  return check;
+}
+
 export async function requireProdAuth(req: NextRequest) {
   if (!REQUIRE_AUTH) return null;
 
@@ -37,20 +84,15 @@ export async function requireProdAuth(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  try {
-    const response = await fetch(`${getBackendBaseUrl()}/api/v1/users/access`, {
-      headers: { Authorization: authHeader },
-      cache: "no-store",
-    });
-
-    if (response.status === 403) {
-      return NextResponse.json({ error: "Active subscription required" }, { status: 403 });
-    }
-    if (!response.ok) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  } catch {
+  const status = await checkAccess(authHeader);
+  if (status === 403) {
+    return NextResponse.json({ error: "Active subscription required" }, { status: 403 });
+  }
+  if (status === 503) {
     return NextResponse.json({ error: "Authentication service unavailable" }, { status: 503 });
+  }
+  if (status !== 200) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   return null;
