@@ -67,9 +67,14 @@ if (workbox) {
     new workbox.strategies.StaleWhileRevalidate({
       cacheName: PUBLIC_API_CACHE,
       plugins: [
+        {
+          // Never persist synthetic fallback metrics as if they were fresh market data.
+          cacheWillUpdate: async ({ response }) =>
+            response.headers.get("X-Data-Source") === "fallback" ? null : response,
+        },
         new workbox.expiration.ExpirationPlugin({
           maxEntries: 40,
-          maxAgeSeconds: 5 * 60,
+          maxAgeSeconds: 60,
           purgeOnQuotaError: true,
         }),
       ],
