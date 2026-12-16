@@ -26,6 +26,7 @@ type AudienceQualityResponse = {
     posts: number;
     viewsKnown: number;
     viewsCoverage: number;
+    profileMetadataCoverage?: number;
     historyMode: string;
   };
 };
@@ -140,7 +141,7 @@ export default function KOLAudienceQualityPanel({ handle }: { handle: string }) 
             <div className="mt-3 text-[10px] text-emerald-300">No major profile-quality warning flags in the observed sample.</div>
           )}
           <div className="mt-3 text-[10px] leading-5 text-content-faint">
-            Sample: {data.sample?.posts ?? 0} recent posts · {data.sample?.viewsKnown ?? 0} with view counts · {data.sample?.historyMode ?? "unknown"} timeline. Missing view counts are excluded, not treated as zero.
+            Sample: {data.sample?.posts ?? 0} recent posts · {data.sample?.viewsKnown ?? 0} with view counts · profile metadata {Math.round((data.sample?.profileMetadataCoverage ?? 0) * 100)}% · {data.sample?.historyMode ?? "unknown"} timeline. Missing metrics are not treated as zero.
           </div>
         </>
       ) : null}
