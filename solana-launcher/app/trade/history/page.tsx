@@ -61,6 +61,7 @@ export default function HistoryPage() {
     const cached = historyMintsCache.current;
     if (cached) {
       setMints(cached.data);
+      setLoading(false);
       if (Date.now() - cached.cachedAt < HISTORY_CACHE_TTL_MS) return;
     } else {
       setLoading(true);
@@ -85,6 +86,7 @@ export default function HistoryPage() {
     const cached = historyWalletsCache.get(cacheKey);
     if (cached) {
       setWallets(cached.data);
+      setLoading(false);
       if (Date.now() - cached.cachedAt < HISTORY_CACHE_TTL_MS) return;
     } else {
       setLoading(true);
