@@ -74,6 +74,7 @@ export default function KOLTokenFlowPanel() {
     if (!value) return;
     setLoading(true);
     setError(null);
+    setData(null);
     try {
       const response = await fetch(`/api/kols/token/${encodeURIComponent(value)}`, { cache: "no-store" });
       const payload = (await response.json()) as TokenKOLResponse;
