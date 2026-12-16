@@ -467,3 +467,135 @@ async def test_free_demo_is_one_time_and_needs_no_payment_signature(client):
         ),
     )
     assert duplicate_demo.status_code == 409
+
+
+async def test_disabled_telegram_account_cannot_start_subscription_checkout(client, test_app):
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                telegram_id="8801",
+                email="disabled_checkout",
+                is_active=False,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=order_payload("l"),
+            telegram_user_id=8801,
+            login="disabled_checkout",
+            ref="ref-disabled-checkout",
+        ),
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This account is disabled"
+
+
+async def test_pending_order_cannot_reactivate_account_disabled_before_payment_completion(
+    client, test_app
+):
+    payload = order_payload("m")
+    create = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=8802,
+            login="disabled_after_checkout",
+            ref="ref-disabled-after-checkout",
+        ),
+    )
+    assert create.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                telegram_id="8802",
+                email="disabled_after_checkout",
+                is_active=False,
+            )
+        )
+        await session.commit()
+
+    complete = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "C" * 32, "payment_signature": "signature-disabled"},
+    )
+    assert complete.status_code == 409
+    assert complete.json()["detail"] == "This account is disabled"
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        user = (
+            await session.execute(
+                select(User).where(User.telegram_id == "8802")
+            )
+        ).scalar_one()
+        assert order.status == "pending"
+        assert user.is_active is False
+        assert user.hashed_password is None
+        assert user.subscription_expires_at is None
+
+
+async def test_paid_order_replay_does_not_disclose_password_for_disabled_account(
+    client, test_app
+):
+    payload = order_payload("n")
+    password = "D" * 32
+    create = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=8803,
+            login="disable_after_paid",
+            ref="ref-disable-after-paid",
+        ),
+    )
+    assert create.status_code == 201
+
+    complete = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": password, "payment_signature": "signature-disable-after-paid"},
+    )
+    assert complete.status_code == 200
+
+    async with test_app.state.sessionmaker() as session:
+        user = (
+            await session.execute(
+                select(User).where(User.telegram_id == "8803")
+            )
+        ).scalar_one()
+        user.is_active = False
+        await session.commit()
+
+    replay = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "E" * 32, "payment_signature": "signature-disable-after-paid"},
+    )
+    assert replay.status_code == 409
+    assert replay.json()["detail"] == "Paid subscription belongs to a disabled or missing account"
+
+    read = await client.get(
+        f"/api/v1/subscriptions/orders/{payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert read.status_code == 409
+
+    retry_create = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=8803,
+            login="disable_after_paid",
+            ref="ref-disable-after-paid",
+        ),
+    )
+    assert retry_create.status_code == 409
