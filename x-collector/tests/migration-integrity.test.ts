@@ -50,3 +50,26 @@ test('checksums enforce preflight drift, read-only status, explicit legacy basel
   await assert.rejects(runMigrations(db,pending,{baseline:true}),/Unknown applied migration/);
  }finally{await db.close();}
 });
+
+
+test('runs explicitly non-transactional migrations statement by statement outside a transaction',async()=>{
+ const calls:string[]=[];
+ const fake={
+  query:async(sql:string)=>{
+   calls.push(sql);
+   if(sql.startsWith("SELECT to_regclass"))return{rows:[{present:true}]};
+   return{rows:[]};
+  }
+ };
+ await runMigrations(fake,[{
+  filename:'051_concurrent_indexes.sql',
+  sql:'-- migration: non-transactional\\n-- concurrent indexes must not be wrapped in BEGIN\\nCREATE INDEX CONCURRENTLY idx_fixture_a ON fixture(id);\\nCREATE INDEX CONCURRENTLY idx_fixture_b ON fixture(id);'
+ }]);
+ const indexCalls=calls.filter(sql=>sql.startsWith('CREATE INDEX CONCURRENTLY'));
+ assert.equal(indexCalls.length,2);
+ const firstIndex=calls.indexOf(indexCalls[0]);
+ const ledgerInsert=calls.findIndex(sql=>sql.startsWith('INSERT INTO schema_migrations'));
+ assert.ok(calls.lastIndexOf('COMMIT')<firstIndex);
+ assert.ok(firstIndex<ledgerInsert);
+ assert.equal(calls.slice(firstIndex,ledgerInsert).includes('BEGIN'),false);
+});
