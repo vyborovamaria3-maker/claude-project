@@ -4,6 +4,7 @@ import { getBackendBaseUrl } from "@/lib/authProxy";
 
 const REQUIRE_AUTH = process.env.NODE_ENV === "production";
 const SESSION_COOKIE = "potapoff_access_token";
+// Cache only successful decisions; revocation can take effect within at most three seconds.
 const AUTH_CACHE_TTL_MS = 3_000;
 const AUTH_CACHE_MAX_ENTRIES = 512;
 const positiveAuthCache = new Map<string, number>();
