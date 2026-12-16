@@ -349,7 +349,7 @@ def merge_user_records(target: User, source: User) -> User:
     source_login = _as_utc(source.last_login_at)
     if source_login is not None and (target_login is None or source_login > target_login):
         target.last_login_at = source.last_login_at
-        target.last_ip = source.last_ip
+        target.last_ip = source.last_ip or target.last_ip
     elif target.last_ip is None:
         target.last_ip = source.last_ip
     return target
