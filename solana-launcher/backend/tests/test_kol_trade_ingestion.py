@@ -4,7 +4,10 @@ from datetime import UTC, datetime
 
 from app.models.kol_intelligence import KOLTradeEvent
 from app.services.kol_metrics import _fifo_realized
-from app.services.kol_trade_ingestion import normalize_solana_tracker_trade
+from app.services.kol_trade_ingestion import (
+    _parse_solana_tracker_page,
+    normalize_solana_tracker_trade,
+)
 
 WALLET = "11111111111111111111111111111111"
 TOKEN_A = "TokenA111111111111111111111111111111111111"
@@ -32,6 +35,44 @@ def _trade(from_asset: dict, to_asset: dict, *, tx: str = "sig-1") -> dict:
         "program": "test-dex",
         "time": int(datetime.now(UTC).timestamp() * 1000),
     }
+
+
+def test_provider_page_parser_rejects_malformed_payloads():
+    import pytest
+
+    with pytest.raises(ValueError, match="expected an object"):
+        _parse_solana_tracker_page([])
+
+    with pytest.raises(ValueError, match="trades must be an object list"):
+        _parse_solana_tracker_page({"hasNextPage": False})
+
+    with pytest.raises(ValueError, match="hasNextPage must be boolean"):
+        _parse_solana_tracker_page({"trades": [], "hasNextPage": "false"})
+
+    with pytest.raises(ValueError, match="hasNextPage must be boolean"):
+        _parse_solana_tracker_page({"trades": []})
+
+
+def test_provider_page_parser_rejects_cursor_when_provider_says_no_next_page():
+    import pytest
+
+    with pytest.raises(ValueError, match="cursor present when hasNextPage is false"):
+        _parse_solana_tracker_page(
+            {
+                "trades": [_trade(_asset(WSOL, 1, "SOL"), _asset(TOKEN_A, 1, "AAA"))],
+                "hasNextPage": False,
+                "nextCursor": "next-page-cursor",
+            }
+        )
+
+
+def test_provider_page_parser_rejects_next_page_without_cursor():
+    import pytest
+
+    with pytest.raises(ValueError, match="next page has no cursor"):
+        _parse_solana_tracker_page(
+            {"trades": [], "hasNextPage": True, "nextCursor": None}
+        )
 
 
 def test_normalize_base_to_token_as_buy():
@@ -142,3 +183,35 @@ def test_fifo_realized_refuses_partial_or_unpriced_cost_basis():
 
     unpriced = _fifo_realized([_event(3, "buy", 3, None), _event(4, "sell", 3, 2.0)])
     assert unpriced[4] is None
+
+
+
+def test_fifo_realized_rejects_non_finite_cost_basis_and_prices():
+    import math
+
+    infinite_cost = _fifo_realized(
+        [
+            _event(10, "buy", 1, math.inf),
+            _event(11, "sell", 1, 2.0),
+        ]
+    )
+    infinite_amount = _fifo_realized(
+        [
+            _event(12, "buy", math.inf, 1.0),
+            _event(13, "sell", 1, 2.0),
+        ]
+    )
+
+    assert infinite_cost[11] is None
+    assert infinite_amount[13] is None
+
+
+
+def test_fifo_realized_rejects_overflowed_profit():
+    result = _fifo_realized(
+        [
+            _event(20, "buy", 1e308, 1.0),
+            _event(21, "sell", 1e308, 3.0),
+        ]
+    )
+    assert result[21] is None

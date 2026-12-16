@@ -60,3 +60,16 @@ The full repository dependency install was not used as proof of correctness beca
 3. Add replay/backtest fixtures from captured chain snapshots (not only synthetic mocks) and evaluate false-positive rates for wash/coordination signals.
 4. Add explicit atomic bundle-ID evidence source if available; Jito tips/common funder must remain “coordination,” not “verified bundle.”
 5. Add per-source latency/cost telemetry to quantify provider coverage vs response-time tradeoffs without changing analytic semantics.
+
+## Follow-up: flagged-wallet volume diagnostics
+
+The V3.4 wash report now exposes descriptive turnover measures alongside reciprocal pair counts:
+
+- `observedTokenGrossVolume`: sum of positive token amounts across observed buy/sell trades in the same 1-hour analysis window.
+- `flaggedWalletTokenGrossVolume`: gross token turnover for wallets already identified by the existing wash heuristic and observed in that window.
+- `flaggedWalletGrossVolumeSharePct`: flagged-wallet gross turnover divided by all observed gross token turnover.
+- `flaggedWalletNetExposurePct`: sum of each flagged wallet's absolute buy-minus-sell amount divided by its gross turnover.
+- `lowNetExposureWalletCount` and `lowNetExposureFlaggedVolumeSharePct`: flagged wallets with individual net exposure at or below 20% of gross turnover, and their share of all observed gross token turnover.
+- `suspiciousPairMatchedEvents`: pairwise reciprocal candidate matches attributed to pairs that meet the existing threshold. A trade may match more than one opposite-side event, so this is not a unique transaction count.
+
+Gross/net inventory measures include valid buy/sell rows even when slot data is missing; slot data remains mandatory for temporal pair matching. All calculations use the same recent analysis window. These diagnostics describe concentration and low-net-exposure turnover; they do not identify a definitive artificial-volume amount, prove wash trading, or establish intent. They are not added as standalone production risk-score inputs.

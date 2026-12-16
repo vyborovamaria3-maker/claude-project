@@ -12,6 +12,14 @@ type FlowWindow = {
   gross_buy_value_usd: number | null;
   gross_sell_value_usd: number | null;
   net_flow_usd: number | null;
+  valuation_coverage?: {
+    buy_events: number;
+    sell_events: number;
+    total_buy_events: number;
+    total_sell_events: number;
+    complete: boolean;
+    totals_finite: boolean;
+  };
   handles: string[];
 };
 
@@ -152,6 +160,15 @@ export default function KOLTokenFlowPanel() {
                       <div className="flex justify-between gap-3"><span>High-conf buyers</span><span className="font-mono text-content">{row.high_confidence_buyers}</span></div>
                       <div className="flex justify-between gap-3"><span>Buy/Sell KOL ratio</span><span className="font-mono text-content">{row.buyer_seller_ratio.toFixed(2)}</span></div>
                     </div>
+                    {row.valuation_coverage && !row.valuation_coverage.complete ? (
+                      <div className="mt-2 text-[9px] leading-4 text-amber-300">
+                        Net flow withheld: USD valuation incomplete ({row.valuation_coverage.buy_events}/{row.valuation_coverage.total_buy_events} buys and {row.valuation_coverage.sell_events}/{row.valuation_coverage.total_sell_events} sells valued).
+                      </div>
+                    ) : row.valuation_coverage && !row.valuation_coverage.totals_finite ? (
+                      <div className="mt-2 text-[9px] leading-4 text-amber-300">
+                        Net flow withheld: USD totals are not finite.
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}

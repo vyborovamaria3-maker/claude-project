@@ -221,9 +221,34 @@ describe("Blockchain Analytics V3.4 regressions", () => {
       rows.push(trade({ signature: `ba-buy-${i}`, trader: "B", type: "buy", slot: base + 5, quoteAmount: 1, amountTokens: 10 }));
       rows.push(trade({ signature: `ba-sell-${i}`, trader: "A", type: "sell", slot: base + 6, quoteAmount: 1, amountTokens: 10 }));
     }
-    const out = computeWashTradingV2(rows, new Set(["A", "B"]), 2, true, 3_600);
+    rows.push(trade({ signature: "outsider-buy", trader: "C", type: "buy", amountTokens: 100 }));
+    rows.push(trade({ signature: "outsider-sell", trader: "C", type: "sell", amountTokens: 50 }));
+    const out = computeWashTradingV2(rows, new Set(["A", "B"]), 3, true, 3_600);
     expect(out.suspiciousPairs).toBe(1);
     expect(out.circularPatterns).toBe(1);
+    expect(out.observedTokenGrossVolume).toBe(270);
+    expect(out.flaggedWalletTokenGrossVolume).toBe(120);
+    expect(out.flaggedWalletTokenNetVolume).toBe(0);
+    expect(out.flaggedWalletGrossVolumeSharePct).toBeCloseTo(120 / 270 * 100, 8);
+    expect(out.flaggedWalletNetExposurePct).toBe(0);
+    expect(out.lowNetExposureWalletCount).toBe(2);
+    expect(out.lowNetExposureFlaggedVolumeSharePct).toBeCloseTo(120 / 270 * 100, 8);
+    expect(out.suspiciousPairMatchedEvents).toBe(12);
+  });
+
+  it("15a. includes slotless flagged trades in gross/net turnover but not slot matching", () => {
+    const rows: RawTrade[] = [
+      trade({ signature: "slot-buy", trader: "A", type: "buy", slot: 100, amountTokens: 100 }),
+      { ...trade({ signature: "slotless-sell", trader: "A", type: "sell", amountTokens: 100 }), slot: Number.NaN },
+    ];
+    const out = computeWashTradingV2(rows, new Set(["A"]), 1, true, 3_600, NOW);
+    expect(out.observedTokenGrossVolume).toBe(200);
+    expect(out.flaggedWalletTokenGrossVolume).toBe(200);
+    expect(out.flaggedWalletTokenNetVolume).toBe(0);
+    expect(out.flaggedWalletNetExposurePct).toBe(0);
+    expect(out.lowNetExposureWalletCount).toBe(1);
+    expect(out.lowNetExposureFlaggedVolumeSharePct).toBe(100);
+    expect(out.matchedPairEvents).toBe(0);
   });
 
   it("16. normalizes Benford anomaly score into [0,1]", () => {
@@ -267,6 +292,10 @@ describe("Blockchain Analytics V3.4 regressions", () => {
     expect(out.demandMomentumScore.value).toBeNull();
     expect(out.narrativeMomentumScore.value).toBeNull();
     expect(out.narrativeMomentumScore.confidence.value >= 0 && out.narrativeMomentumScore.confidence.value <= 1).toBe(true);
+    const unavailableWash = computeWashTradingV2([], new Set(), 0, false, null);
+    expect(unavailableWash.flaggedWalletGrossVolumeSharePct).toBeNull();
+    expect(unavailableWash.lowNetExposureFlaggedVolumeSharePct).toBeNull();
+    expect(unavailableWash.flaggedWalletNetExposurePct).toBeNull();
     const lifecycle = detectLifecycleStage({ ageSlots: null, uniqueBuyersZ: null, holderGrowth1h: null, ofi15m: null, concentrationVelocity1h: null, bundlePnlPct: null, liquidityUsd: null, volumeGrowth1h: null });
     expect(lifecycle.stage).toBe("uncertain");
   });

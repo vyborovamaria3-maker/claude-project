@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from app.api.v1 import advanced_intelligence as advanced_api
@@ -9,10 +9,12 @@ from app.models.kol_intelligence import (
     KOLProfile,
     KOLSourceSync,
     KOLTradeEvent,
+    KOLTradeSyncState,
     KOLWalletAttribution,
     KOLWalletEvidence,
     KOLWalletMetric,
 )
+from app.services.kol_intelligence import build_kol_token_intelligence
 from app.services.kol_metrics import refresh_kol_metrics
 from sqlalchemy import func, select
 from tests.conftest import TEST_BACKEND_API_KEY, TEST_KOL_INTERNAL_KEY
@@ -227,6 +229,32 @@ async def test_shared_wallet_event_is_counted_once(client, test_app):
         wallet = (
             await session.execute(select(Wallet).where(Wallet.wallet_address == SOL_ADDRESS))
         ).scalar_one()
+        attributions = (
+            await session.execute(
+                select(KOLWalletAttribution).where(
+                    KOLWalletAttribution.analytics_wallet_id == wallet.id
+                )
+            )
+        ).scalars().all()
+        first_attribution_seen = min(item.first_seen_at for item in attributions)
+        session.add(
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet.wallet_address,
+                tx_signature="pre-attribution-event-signature",
+                event_index=2,
+                side="buy",
+                mint_address=MINT,
+                token_symbol="SOL",
+                token_name="Wrapped SOL",
+                amount=10,
+                price_usd=2,
+                value_usd=20,
+                source="test",
+                occurred_at=first_attribution_seen - timedelta(minutes=1),
+            )
+        )
         session.add(
             KOLTradeEvent(
                 analytics_wallet_id=wallet.id,
@@ -261,6 +289,7 @@ async def test_shared_wallet_event_is_counted_once(client, test_app):
     assert feed.json()["items"][0]["eventId"].startswith("kol-event:")
     assert feed.json()["items"][0]["side"] == "buy"
     assert feed.json()["items"][0]["handle"] == "strong_kol"
+    assert feed.json()["items"][0]["txSignature"] == "shared-wallet-event-signature"
 
 
 @pytest.mark.asyncio
@@ -307,8 +336,114 @@ async def test_refresh_clears_stale_internal_event_metric(client, test_app):
         assert refreshed.wins is None
         assert refreshed.losses is None
         assert refreshed.volume_usd is None
-        assert refreshed.trade_count == 0
+        assert refreshed.trade_count is None
         assert refreshed.last_trade_at is None
+
+
+@pytest.mark.asyncio
+async def test_internal_wallet_metrics_wait_for_complete_backfill(test_app):
+    now = datetime.now(UTC)
+    address = "complete-metrics-wallet"
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=address,
+            first_seen_date=now - timedelta(days=2),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="complete_metrics_kol", confidence=95)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(minutes=7),
+            last_seen_at=now,
+        )
+        sync_state = KOLTradeSyncState(
+            analytics_wallet_id=wallet.id,
+            status="backfilling",
+            backfill_complete=False,
+            events_seen=2,
+        )
+        session.add_all(
+            [
+                attribution,
+                sync_state,
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature="complete-metrics-buy",
+                    event_index=1,
+                    side="buy",
+                    mint_address=MINT,
+                    amount=1,
+                    price_usd=1.0,
+                    value_usd=1.0,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=10),
+                ),
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature="complete-metrics-sell",
+                    event_index=1,
+                    side="sell",
+                    mint_address=MINT,
+                    amount=1,
+                    price_usd=2.0,
+                    value_usd=2.0,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5),
+                ),
+            ]
+        )
+        await session.commit()
+
+        await refresh_kol_metrics(session)
+        await session.commit()
+        metric = (
+            await session.execute(
+                select(KOLWalletMetric).where(
+                    KOLWalletMetric.wallet_id == attribution.id,
+                    KOLWalletMetric.timeframe_days == 1,
+                    KOLWalletMetric.source == "internal_kol_events",
+                )
+            )
+        ).scalar_one()
+        assert metric.realized_pnl_usd is None
+        assert metric.win_rate is None
+        assert metric.wins is None
+        assert metric.losses is None
+        assert metric.volume_usd is None
+        assert metric.trade_count is None
+
+        sync_state.backfill_complete = True
+        sync_state.status = "complete"
+        await session.commit()
+        await refresh_kol_metrics(session)
+        await session.commit()
+        metric = (
+            await session.execute(
+                select(KOLWalletMetric).where(
+                    KOLWalletMetric.wallet_id == attribution.id,
+                    KOLWalletMetric.timeframe_days == 1,
+                    KOLWalletMetric.source == "internal_kol_events",
+                )
+            )
+        ).scalar_one()
+        assert metric.realized_pnl_usd == 1.0
+        assert metric.win_rate == 100.0
+        assert metric.wins == 1
+        assert metric.losses == 0
+        assert metric.volume_usd == 2.0
+        assert metric.trade_count == 1
 
 
 @pytest.mark.asyncio
@@ -324,3 +459,486 @@ async def test_advanced_kol_enrichment_fails_open(monkeypatch, test_app):
         # The savepoint absorbs the optional enrichment failure and leaves the
         # surrounding session usable by the base Advanced Intelligence flow.
         assert (await session.execute(select(func.count(KOLProfile.id)))).scalar_one() == 0
+
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_uses_point_in_time_unique_identities_and_requires_valued_flow(
+    test_app,
+):
+    now = datetime.now(UTC)
+    handles = ["Alpha", "@alpha", "Beta", "Gamma", "Delta"]
+    mint = "PointInTimeMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        for index, handle in enumerate(handles):
+            wallet_address = f"point-in-time-wallet-{index}"
+            wallet = Wallet(
+                wallet_address=wallet_address,
+                first_seen_date=now - timedelta(days=2),
+                tags=["kol"],
+            )
+            profile = KOLProfile(
+                twitter_handle=handle,
+                confidence=95,
+                verified=True,
+            )
+            session.add_all([wallet, profile])
+            await session.flush()
+            attribution = KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(minutes=20),
+                last_seen_at=now,
+            )
+            session.add(attribution)
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet_address,
+                    tx_signature=f"point-in-time-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=10,
+                    price_usd=None,
+                    value_usd=None,
+                    source="test",
+                    occurred_at=(
+                        now - timedelta(minutes=30)
+                        if index == 4
+                        else now - timedelta(minutes=10)
+                    ),
+                )
+            )
+
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    # The last wallet's event predates attribution and must not be backfilled
+    # into the current KOL identity. Alpha and @alpha are one X identity.
+    assert one_hour["buyers"] == 3
+    assert one_hour["handles"] == ["Alpha", "Beta", "Gamma"]
+    assert len(result["actors"]) == 3
+    # Three apparent buyers without reliable USD valuation are not enough to
+    # claim directional accumulation.
+    assert one_hour["net_flow_usd"] is None
+    assert result["signal"] == "mixed_kol_activity"
+    assert result["ownership_claim"] is False
+
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_withholds_signal_when_usd_valuation_is_partial(test_app):
+    now = datetime.now(UTC)
+    mint = "PartialValuationMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        events = [
+            ("buy", 100.0),
+            ("buy", 100.0),
+            ("buy", None),
+            ("sell", 10.0),
+        ]
+        for index, (side, value) in enumerate(events):
+            address = f"partial-valuation-wallet-{index}"
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=1),
+                tags=[],
+            )
+            profile = KOLProfile(
+                twitter_handle=f"partial_valuation_{index}",
+                confidence=95,
+                verified=True,
+            )
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add_all(
+                [
+                    KOLWalletAttribution(
+                        kol_id=profile.id,
+                        analytics_wallet_id=wallet.id,
+                        address=address,
+                        chain="solana",
+                        confidence=95,
+                        verified=True,
+                        source_count=1,
+                        first_seen_at=now - timedelta(hours=1),
+                        last_seen_at=now,
+                    ),
+                    KOLTradeEvent(
+                        analytics_wallet_id=wallet.id,
+                        chain="solana",
+                        address=address,
+                        tx_signature=f"partial-valuation-signature-{index}",
+                        event_index=1,
+                        side=side,
+                        mint_address=mint,
+                        amount=1,
+                        price_usd=1.0,
+                        value_usd=value,
+                        source="test",
+                        occurred_at=now - timedelta(minutes=5),
+                    ),
+                ]
+            )
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    assert one_hour["buyers"] == 3
+    assert one_hour["sellers"] == 1
+    assert one_hour["gross_buy_value_usd"] is None
+    assert one_hour["gross_sell_value_usd"] == 10.0
+    assert one_hour["net_flow_usd"] is None
+    assert one_hour["valuation_coverage"]["buy_events"] == 2
+    assert one_hour["valuation_coverage"]["total_buy_events"] == 3
+    assert one_hour["valuation_coverage"]["complete"] is False
+    assert result["signal"] == "mixed_kol_activity"
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_ignores_non_finite_usd_values(test_app):
+    now = datetime.now(UTC)
+    mint = "NonFiniteMint111111111111111111111111111111"
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address="non-finite-value-wallet",
+            first_seen_date=now - timedelta(days=1),
+            tags=[],
+        )
+        profile = KOLProfile(twitter_handle="finite_test", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=wallet.wallet_address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(days=1),
+            last_seen_at=now,
+        )
+        session.add(attribution)
+        session.add(
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet.wallet_address,
+                tx_signature="non-finite-value-signature",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=1,
+                price_usd=None,
+                value_usd=float("inf"),
+                source="test",
+                occurred_at=now - timedelta(minutes=5),
+            )
+        )
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    assert one_hour["buyers"] == 1
+    assert one_hour["net_flow_usd"] is None
+    assert one_hour["valuation_coverage"]["buy_events"] == 0
+    assert result["signal"] == "mixed_kol_activity"
+
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_does_not_serialize_overflowed_usd_totals(test_app):
+    now = datetime.now(UTC)
+    mint = "OverflowMint1111111111111111111111111111111"
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address="overflow-total-wallet",
+            first_seen_date=now - timedelta(days=1),
+            tags=[],
+        )
+        profile = KOLProfile(twitter_handle="overflow_test", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=wallet.wallet_address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(days=1),
+            last_seen_at=now,
+        )
+        session.add(attribution)
+        for index in range(2):
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet.wallet_address,
+                    tx_signature=f"overflow-total-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=1,
+                    price_usd=None,
+                    value_usd=1e308,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5 + index),
+                )
+            )
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    assert one_hour["gross_buy_value_usd"] is None
+    assert one_hour["net_flow_usd"] is None
+    assert one_hour["valuation_coverage"]["buy_events"] == 2
+    assert one_hour["valuation_coverage"]["totals_finite"] is False
+    assert result["signal"] == "mixed_kol_activity"
+
+
+
+@pytest.mark.asyncio
+async def test_wallet_scores_rank_early_entries_and_report_low_sample_consistency(test_app):
+    from app.services.kol_wallet_scores import build_kol_wallet_scores
+
+    now = datetime.now(UTC)
+    mint = "EarlyEntryScoreMint111111111111111111111111111111"
+    wallet_specs = [
+        ("early_score_wallet", "early_score_kol", 60, 2.0),
+        ("middle_score_wallet", "middle_score_kol", 30, 0.5),
+        ("late_score_wallet", "late_score_kol", 10, 0.8),
+    ]
+
+    async with test_app.state.sessionmaker() as session:
+        for index, (address, handle, minutes_ago, sell_price) in enumerate(wallet_specs):
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=2),
+                tags=["kol"],
+            )
+            profile = KOLProfile(twitter_handle=handle, confidence=95, verified=True)
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add(
+                KOLWalletAttribution(
+                    kol_id=profile.id,
+                    analytics_wallet_id=wallet.id,
+                    address=address,
+                    chain="solana",
+                    confidence=95,
+                    verified=True,
+                    source_count=1,
+                    first_seen_at=now - timedelta(hours=2),
+                    last_seen_at=now,
+                )
+            )
+            session.add(
+                KOLTradeSyncState(
+                    analytics_wallet_id=wallet.id,
+                    status="complete",
+                    backfill_complete=True,
+                    events_seen=2,
+                )
+            )
+            buy_at = now - timedelta(minutes=minutes_ago)
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature=f"early-entry-tied-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address="TiedEntryMint1111111111111111111111111111111",
+                    amount=1,
+                    price_usd=1.0,
+                    value_usd=1.0,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=20),
+                )
+            )
+            session.add_all(
+                [
+                    KOLTradeEvent(
+                        analytics_wallet_id=wallet.id,
+                        chain="solana",
+                        address=address,
+                        tx_signature=f"early-entry-buy-{index}",
+                        event_index=1,
+                        side="buy",
+                        mint_address=mint,
+                        amount=1,
+                        price_usd=1.0,
+                        value_usd=1.0,
+                        source="test",
+                        occurred_at=buy_at,
+                    ),
+                    KOLTradeEvent(
+                        analytics_wallet_id=wallet.id,
+                        chain="solana",
+                        address=address,
+                        tx_signature=f"early-entry-sell-{index}",
+                        event_index=1,
+                        side="sell",
+                        mint_address=mint,
+                        amount=1,
+                        price_usd=sell_price,
+                        value_usd=sell_price,
+                        source="test",
+                        occurred_at=now - timedelta(minutes=2 + index),
+                    ),
+                ]
+            )
+        first_wallet = (
+            await session.execute(
+                select(Wallet).where(Wallet.wallet_address == "early_score_wallet")
+            )
+        ).scalar_one()
+        duplicate_profile = KOLProfile(
+            twitter_handle="duplicate_score_kol",
+            confidence=99,
+            verified=True,
+        )
+        session.add(duplicate_profile)
+        await session.flush()
+        session.add(
+            KOLWalletAttribution(
+                kol_id=duplicate_profile.id,
+                analytics_wallet_id=first_wallet.id,
+                address=first_wallet.wallet_address,
+                chain="solana",
+                confidence=99,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(minutes=15),
+                last_seen_at=now,
+            )
+        )
+        session.add(
+            KOLTradeEvent(
+                analytics_wallet_id=first_wallet.id,
+                chain="solana",
+                address=first_wallet.wallet_address,
+                tx_signature="duplicate-wallet-later-buy",
+                event_index=1,
+                side="buy",
+                mint_address="TiedEntryMint1111111111111111111111111111111",
+                amount=1,
+                price_usd=1.0,
+                value_usd=1.0,
+                source="test",
+                occurred_at=now - timedelta(minutes=10),
+            )
+        )
+        await session.commit()
+        result = await build_kol_wallet_scores(session, lookback_days=90)
+        filtered = await build_kol_wallet_scores(
+            session,
+            lookback_days=90,
+            handle="early_score_kol",
+        )
+
+    by_handle = {item["handle"]: item for item in result["items"]}
+    assert result["status"] == "ok"
+    assert result["coverage"]["eligibleUniqueEvents"] == 10
+    assert by_handle["early_score_kol"]["earlyEntryScore"] == 75.0
+    assert by_handle["middle_score_kol"]["earlyEntryScore"] == 50.0
+    assert by_handle["late_score_kol"]["earlyEntryScore"] == 25.0
+    assert by_handle["duplicate_score_kol"]["earlyEntrySampleMints"] == 0
+    assert all(
+        item["earlyEntrySampleMints"] == 2
+        for item in result["items"]
+        if item["handle"] != "duplicate_score_kol"
+    )
+    assert all(item["consistencySampleTrades"] == 1 for item in result["items"])
+    assert all(item["sampleConfidence"] == "low" for item in result["items"])
+    assert by_handle["early_score_kol"]["consistencyScore"] == 10.0
+    assert by_handle["middle_score_kol"]["consistencyScore"] == 0.0
+    assert by_handle["late_score_kol"]["consistencyScore"] == 0.0
+    assert result["methodology"]["ownershipClaim"] is False
+    assert len(filtered["items"]) == 1
+    assert filtered["items"][0]["earlyEntryScore"] == 75.0
+
+
+
+@pytest.mark.asyncio
+async def test_wallet_consistency_is_withheld_until_full_trade_backfill(test_app):
+    from app.services.kol_wallet_scores import build_kol_wallet_scores
+
+    now = datetime.now(UTC)
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address="incomplete_backfill_wallet",
+            first_seen_date=now - timedelta(days=2),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="incomplete_backfill_kol", confidence=95)
+        session.add_all([wallet, profile])
+        await session.flush()
+        session.add(
+            KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet.wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(days=2),
+                last_seen_at=now,
+            )
+        )
+        session.add_all(
+            [
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet.wallet_address,
+                    tx_signature="incomplete-history-buy",
+                    event_index=1,
+                    side="buy",
+                    mint_address="IncompleteHistoryMint111111111111111111111111",
+                    amount=1,
+                    price_usd=1,
+                    value_usd=1,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=10),
+                ),
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=wallet.wallet_address,
+                    tx_signature="incomplete-history-sell",
+                    event_index=1,
+                    side="sell",
+                    mint_address="IncompleteHistoryMint111111111111111111111111",
+                    amount=1,
+                    price_usd=2,
+                    value_usd=2,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5),
+                ),
+            ]
+        )
+        await session.commit()
+        result = await build_kol_wallet_scores(session)
+
+    item = result["items"][0]
+    assert item["historyComplete"] is False
+    assert item["consistencyScore"] is None
+    assert item["consistencySampleTrades"] == 0
+    assert result["coverage"]["walletsWithCompleteBackfill"] == 0

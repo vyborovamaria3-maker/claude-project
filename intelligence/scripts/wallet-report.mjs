@@ -6,10 +6,13 @@ import Database from "better-sqlite3";
 import { parseTokenId } from "@claude-project/contracts";
 import { walletHtml } from "./wallet-html.mjs";
 import { readWalletEvidence } from "./wallet-evidence.mjs";
+import { attachWalletLabels } from "./wallet-labels.mjs";
 
 export function parseWalletArgs(args) {
   const {values,tokens} = parseArgs({args,tokens:true,options:{
-    "chain-full":{type:"string"}, mint:{type:"string"}, limit:{type:"string"}, json:{type:"boolean"}, html:{type:"boolean"}, help:{type:"boolean"},
+    "chain-full":{type:"string"}, mint:{type:"string"}, limit:{type:"string"},
+    "resolve-wallet-labels":{type:"boolean"}, "wallet-label-limit":{type:"string"},
+    json:{type:"boolean"}, html:{type:"boolean"}, help:{type:"boolean"},
   }});
   if (values.help) return {help:true};
   if (new Set(tokens.map(t=>t.name)).size !== tokens.length) throw new Error("duplicate_option");
@@ -19,7 +22,14 @@ export function parseWalletArgs(args) {
   if (!parsed) throw new TypeError("invalid_mint");
   if (values.limit!==undefined && !/^(?:[1-9]\d?|100)$/.test(values.limit)) throw new RangeError("invalid_limit");
   if (values["chain-full"]==="") throw new TypeError("invalid_launch_file");
-  return {chainFullPath:values["chain-full"],mint:parsed.mint,limit:Number(values.limit??20),json:values.json??false,html:values.html??false};
+  if (values["wallet-label-limit"]!==undefined &&
+      !/^(?:[1-9]\d?|100)$/.test(values["wallet-label-limit"])) throw new RangeError("invalid_wallet_label_limit");
+  if (values["wallet-label-limit"]!==undefined && !values["resolve-wallet-labels"])
+    throw new TypeError("wallet_label_limit_requires_resolution");
+  return {chainFullPath:values["chain-full"],mint:parsed.mint,limit:Number(values.limit??20),
+    resolveWalletLabels:values["resolve-wallet-labels"]??false,
+    walletLabelLimit:Number(values["wallet-label-limit"]??100),
+    json:values.json??false,html:values.html??false};
 }
 
 export function localWalletReport(options,env=process.env) {
@@ -173,8 +183,36 @@ function printReport(r) {
   if(crossDev.currentDeveloperCreatorPairs.length)console.table(crossDev.currentDeveloperCreatorPairs.map(pair=>({
     "Разработчик A":pair.creatorA,"Разработчик B":pair.creatorB,
     "Общих источников":pair.sharedRootCount,"Прямых":pair.sharedDirectSourceCount,
-    "Relay":pair.sharedRelayRootCount,"Multi-hop":pair.sharedMultiHopRootCount,
+    "Relay":pair.sharedRelayRootCount,"Три шага":pair.sharedThreeHopRootCount,
+    "Multi-hop":pair.sharedMultiHopRootCount,
   })));
+  if(r.walletLabels){
+    const labels=r.walletLabels;
+    console.log("Метки адресов-источников —",labels.status,
+      "· адресов в выборке —",labels.targetAddressCount,
+      "· с метками —",labels.labeledAddressCount,
+      "· бирж —",labels.centralizedExchangeAddressCount,
+      "· протоколов/инфраструктуры —",labels.protocolInfrastructureAddressCount,
+      "· риск-меток —",labels.riskTaggedAddressCount);
+    if(labels.requestsMade)console.log("Helius identity batch —",labels.requestsMade,
+      "запрос · расчётная стоимость —",labels.estimatedCredits,"кредитов · получено —",labels.retrievedAt,
+      "· без ответа —",labels.providerAddressesNotReturned,
+      "· не вошло в лимит —",labels.addressesNotQueriedDueToLimit);
+    if(labels.providerErrorCode)console.log("Метки Helius не получены —",labels.providerErrorCode);
+    const cross=labels.crossDeveloperAssessment;
+    if(cross?.totalSharedRootCount)console.log("Общие корни между разработчиками —",cross.totalSharedRootCount,
+      "· в отчёте показано —",cross.displayedSharedRootCount,
+      "· с меткой биржи/инфраструктуры среди показанных —",cross.serviceOrInfrastructureLabelCount,
+      "· без классификации среди показанных —",cross.unclassifiedRootCount,
+      "· с риск-меткой среди показанных —",cross.riskTaggedLabelCount);
+    const labelled=labels.addresses.filter(row=>row.status==="labeled");
+    if(labelled.length)console.table(labelled.map(row=>({
+      "Адрес":row.address,"Название":row.labels[0]?.name??"—",
+      "Категория":row.labels[0]?.category??row.labels[0]?.type??"—",
+      "Классификация":row.classification,
+      "Источник":row.labels[0]?.source,
+    })));
+  }
   console.log("Покупатели за первые 5 с —",snipers.fastBuyerCount ?? "—",
     "· в слот запуска или следующий —",snipers.observedCount ?? "нет данных");
   if (snipers.conflict) console.log("В базе есть сделки до заявленного слота запуска.");
@@ -200,19 +238,29 @@ function printReport(r) {
   console.log("История может быть неполной. Связи не доказывают общее владение или инсайдерство. Подписи транзакций доступны в --json.");
 }
 
-if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+async function runCli() {
   try {
     const options = parseWalletArgs(process.argv.slice(2));
-    if (options.help) console.log("wallet:report --mint <Solana address> [--limit 1..100] [--chain-full file.json] [--json | --html]   SOLANA_TRADE_DB_PATH");
+    if (options.help) console.log("wallet:report --mint <Solana address> [--limit 1..100] [--chain-full file.json] [--json | --html] [--resolve-wallet-labels [--wallet-label-limit 1..100]]   SOLANA_TRADE_DB_PATH; Helius identity is opt-in and costs 100 credits per batch request.");
     else {
-      const report=localWalletReport(options);
+      let report=localWalletReport(options);
+      report=await attachWalletLabels(report,{
+        resolve:options.resolveWalletLabels,
+        apiKey:process.env.HELIUS_WALLET_API_KEY || process.env.HELIUS_API_KEY,
+        limit:options.walletLabelLimit,
+      });
       if (options.json) console.log(JSON.stringify(report,null,2));
       else if (options.html) console.log(walletHtml(report));
       else printReport(report);
     }
   } catch (error) {
-    const known=["launch_mint_mismatch","invalid_launch_file","choose_one_format","invalid_mint","invalid_limit","duplicate_option","missing_trade_db_path","trade_schema_unavailable","wallet_evidence_limit"];
+    const known=["launch_mint_mismatch","invalid_launch_file","choose_one_format","invalid_mint","invalid_limit",
+      "invalid_wallet_label_limit","wallet_label_limit_requires_resolution","duplicate_option",
+      "missing_trade_db_path","trade_schema_unavailable","wallet_evidence_limit","missing_helius_wallet_api_key",
+      "invalid_wallet_label_clock","invalid_wallet_label_timeout"];
     console.error("wallet:report",known.includes(error.message)?error.message:"Проверьте аргументы, доступ и версию базы SQLite.");
     process.exitCode=1;
   }
 }
+
+if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) await runCli();

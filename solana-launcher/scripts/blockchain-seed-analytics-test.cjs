@@ -9,6 +9,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const Database = require("better-sqlite3");
 const { initDb } = require("./blockchain-seed-collector.cjs");
 const { buildReport, integer, parseArgs } = require("./blockchain-seed-analytics.cjs");
+const { buildWalletFlowGraph } = require("./blockchain-wallet-flow-graph.cjs");
 const TOKEN = "So11111111111111111111111111111111111111112";
 const WALLET = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const OTHER = "11111111111111111111111111111111";
@@ -121,7 +122,10 @@ try {
   const before = fs.readFileSync(filename);
   const cli = JSON.parse(execFileSync(process.execPath, [script, "--db", filename, "--kind", "token"], { encoding: "utf8" }));
   assert.equal(cli.targets.length, 1);
-  assert.deepEqual(fs.readFileSync(filename), before, "CLI must not alter existing DB");
+  const cliGraph = JSON.parse(execFileSync(process.execPath, [script, "--db", filename, "--wallet-graph", "--graph-wallet-limit", "10"], { encoding: "utf8" }));
+  assert.ok(cliGraph.walletFlowGraph);
+  assert.equal(cliGraph.walletFlowGraph.coverage.chainComplete, false);
+  assert.deepEqual(fs.readFileSync(filename), before, "CLI and graph mode must not alter existing DB");
   const missing = path.join(tmp, "missing.db");
   assert.notEqual(spawnSync(process.execPath, [script, "--db", missing]).status, 0);
   assert(!fs.existsSync(missing), "missing DB must not be created");
@@ -134,7 +138,68 @@ try {
     assert.equal(buildReport(readOnly).targets.length, 2);
     assert.throws(() => readOnly.prepare("DELETE FROM chain_seed_events").run(), /readonly/);
   } finally { readOnly.close(); }
-  console.log("[blockchain-seed-analytics] OK: real SQLite, read-only CLI, labels, exact units, failed/ambiguous data, gzip bounds, coverage, filters and pagination");
+
+  // The flow graph is derived only from observed nativeTransfers in stored wallet
+  // histories. Shared senders and chronological cycles remain review candidates.
+  const graphFile = path.join(tmp, "wallet-flow-graph.db");
+  const graphDb = new Database(graphFile);
+  try {
+    initDb(graphDb);
+    const A = WALLET, B = TOKEN, C = OTHER, FUNDER = "11111111111111111111111111111112";
+    const tracked = graphDb.prepare(
+      "INSERT INTO chain_seed_targets(kind,address,source_mask,priority,last_success_at,backfill_complete) VALUES('wallet',?,1,100,9000,?)"
+    );
+    tracked.run(A, 1); tracked.run(B, 0); tracked.run(C, 1);
+    const insertGraphEvent = graphDb.prepare(
+      "INSERT INTO chain_seed_events(kind,address,signature,block_time,slot,payload_gzip,payload_bytes,observed_at) VALUES('wallet',?,?,?,?,?,?,1)"
+    );
+    function graphEvent(address, signature, from, to, amount, time) {
+      const raw = Buffer.from(JSON.stringify({signature,nativeTransfers:[{
+        fromUserAccount:from,toUserAccount:to,amount
+      }]}));
+      insertGraphEvent.run(address,signature,time,7,gzipSync(raw),raw.length);
+    }
+    graphEvent(A,"fund-A",FUNDER,A,"1000000000",100);
+    graphEvent(B,"fund-B",FUNDER,B,"2000000000",110);
+    graphEvent(C,"fund-C",FUNDER,C,"3000000000",120);
+    graphEvent(A,"cycle-AB",A,B,"500000000",200);
+    graphEvent(B,"cycle-AB",A,B,"500000000",200); // Same raw signature observed from both endpoints.
+    graphEvent(B,"cycle-BC",B,C,"490000000",210);
+    graphEvent(C,"cycle-CA",C,A,"480000000",220);
+    const graph = buildWalletFlowGraph(graphDb,{now:10000,maxWallets:10,maxEventsPerWallet:100});
+    assert.equal(graph.coverage.chainComplete,false);
+    assert.equal(graph.coverage.scannedWalletTargets,3);
+    assert.equal(graph.coverage.targetsWithBackfillPending,1);
+    assert.equal(graph.coverage.duplicateEventRows,1);
+    assert.equal(graph.coverage.uniqueSignatures,6);
+    assert.equal(graph.summary.observedTransferLegs,6);
+    assert.equal(graph.summary.directedEdges,6);
+    assert.equal(graph.fundingCohorts.length,1);
+    assert.equal(graph.fundingCohorts[0].sender,FUNDER);
+    assert.equal(graph.fundingCohorts[0].trackedRecipientCount,3);
+    assert.equal(graph.fundingCohorts[0].totalLamports,"6000000000");
+    assert.equal(graph.cycles.length,1);
+    assert.equal(graph.cycles[0].hopCount,3);
+    assert.equal(graph.cycles[0].windowSec,20);
+    assert.equal(graph.cycles[0].classification,"temporal_cycle_candidate");
+    assert.ok(graph.coverage.reasons.includes("backfill_pending"));
+    assert.throws(()=>buildWalletFlowGraph(graphDb,{maxWallets:101}),/maxWallets/);
+    const limitedGraph=buildWalletFlowGraph(graphDb,{now:10000,maxWallets:10,maxEventsPerWallet:1});
+    assert.ok(limitedGraph.coverage.omittedEvents>0);
+    assert.ok(limitedGraph.coverage.reasons.includes("graph_event_limit"));
+    const integrated=buildReport(graphDb,{now:10000,includeWalletGraph:true,graphWalletLimit:10,graphMaxEvents:100});
+    assert.equal(integrated.walletFlowGraph.summary.temporalCycleCandidates,1);
+    assert.equal(integrated.walletFlowGraph.coverage.chainComplete,false);
+    assert.equal(parseArgs(["--wallet-graph","--graph-wallet-limit","10","--graph-max-events","100"]).options.includeWalletGraph,true);
+    assert.equal(parseArgs(["--wallet-graph","--graph-wallet-limit","10","--graph-max-events","100"]).options.graphWalletLimit,10);
+    assert.throws(()=>buildReport(graphDb,{includeWalletGraph:true,graphWalletLimit:101}),/graph wallet limit/);
+    graphDb.pragma("wal_checkpoint(TRUNCATE)");
+    graphDb.close();
+  } catch (error) {
+    graphDb.close();
+    throw error;
+  }
+  console.log("[blockchain-seed-analytics] OK: read-only reports, exact units, coverage, SOL flow graph, funding cohorts, cycles and bounded scans");
 } finally {
   if (db) db.close();
   fs.rmSync(tmp, { recursive: true, force: true });

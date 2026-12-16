@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeAQS, type ProfileInput } from "./audience-quality-score";
+import { mean, median, std, computeAQS, type ProfileInput } from "./audience-quality-score";
 
 function post(views: number, likes: number, retweets: number) {
   return { views, likes, retweets, replies: 0, quotes: 0, bookmarks: 0 };
@@ -137,6 +137,15 @@ describe("AQS evidence semantics", () => {
     const result=computeAQS({...profile,recentPosts:profile.recentPosts.map(p=>({...p,views:null}))});
     expect(result.aqs).toBeNull();expect(result.metricCoverage).toBe(0);expect(result.organicRange).toBeNull();expect(result.organicFollowersEstimate).toBeNull();
   });
+  it("withholds estimates when following count is unknown",()=>{
+    const result=computeAQS({...profile,following:null});
+    const knownZero=computeAQS({...profile,following:0});
+    expect(result.aqs).toBeNull();
+    expect(result.organicRange).toBeNull();
+    expect(result.blockers).toContain("invalid_following");
+    expect(result.flags).toContain("missing following count");
+    expect(result.signals.s1).toBeLessThan(knownZero.signals.s1);
+  });
   it("uses robust reach and engagement proxies",()=>{
     const first=computeAQS(profile);
     const second=computeAQS({...profile,recentPosts:[...profile.recentPosts.slice(0,19),post(500000,20000,5000)]});
@@ -177,5 +186,22 @@ describe("AQS evidence semantics", () => {
     const small = computeAQS({ ...profile, recentPosts: [post(100, 0, 0)] });
     expect(small.blockers).toContain("too_few_posts");
     expect(small.flags).not.toContain("suspicious like ratio");
+  });
+
+  it("preserves known zero and pairs view denominators while retaining follower engagement",()=>{
+    const result=computeAQS({...profile,recentPosts:[post(0,0,0),post(100,5,1),{...post(0,12,2),views:null}]});
+    expect(result.metrics.viewsSampleCount).toBe(2);
+    expect(result.metrics.viewsCoverage).toBeCloseTo(2/3);
+    expect(result.metrics.engagementPerView).toBeCloseTo(0.06);
+    expect(result.metrics.engagementPerFollower).toBeCloseTo(20/3000,7);
+    expect(result.aqs).toBeNull();
+    expect(result.organicRange).toBeNull();
+    expect(computeAQS({...profile,verified:true,blueVerified:true}).aqs).toBe(computeAQS(profile).aqs);
+  });
+
+  it("keeps extreme summaries finite",()=>{
+    expect(mean([1e308,1e308])).toBe(1e308);
+    expect(median([1e308,1e308])).toBe(1e308);
+    expect(std([0,1e308])).toBe(5e307);
   });
 });

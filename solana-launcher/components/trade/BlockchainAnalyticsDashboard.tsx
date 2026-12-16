@@ -349,6 +349,7 @@ function V34View({ snapshot }: { snapshot: BlockchainAiSnapshot }) {
         <MetricCard label="Gini" value={finite(concentration.gini) ? concentration.gini.toFixed(3) : "—"} note={`coverage ${concentration.giniCoverageComplete === true ? "complete" : concentration.giniCoverageComplete === false ? "partial" : "unknown"}`} />
         <MetricCard label="Bundle supply" value={pct100(bundles.currentSupplyPct)} note={`verified atomic ${bundles.atomicBundleVerifiedCount ?? "—"}`} />
         <MetricCard label="Wash wallet share" value={pct100(wash.walletSharePct)} note={`circular ${wash.circularPatterns ?? "—"}`} />
+        <MetricCard label="Flagged gross volume" value={pct100(wash.flaggedWalletGrossVolumeSharePct)} note={`low-net ${pct100(wash.lowNetExposureFlaggedVolumeSharePct)}`} />
       </div>
 
       {v34.lifecycle.rulesTriggered.length > 0 && (
@@ -403,8 +404,16 @@ function V34View({ snapshot }: { snapshot: BlockchainAiSnapshot }) {
         <InfoBlock title="Wash Trading V2" icon={<RefreshCw />} rows={[
           ["available", yesNo(wash.available)], ["wallets", display(wash.walletCount)], ["wallet share", pct100(wash.walletSharePct)],
           ["circular patterns", display(wash.circularPatterns)], ["suspicious pairs", display(wash.suspiciousPairs)], ["matched events", display(wash.matchedPairEvents)],
+          ["observed gross token volume", display(wash.observedTokenGrossVolume)],
+          ["flagged gross token volume", display(wash.flaggedWalletTokenGrossVolume)],
+          ["flagged net token volume", display(wash.flaggedWalletTokenNetVolume)],
+          ["flagged gross volume share", pct100(wash.flaggedWalletGrossVolumeSharePct)],
+          ["low-net flagged volume share", pct100(wash.lowNetExposureFlaggedVolumeSharePct)],
+          ["flagged net exposure", pct100(wash.flaggedWalletNetExposurePct)],
+          ["low-net wallets", display(wash.lowNetExposureWalletCount)],
+          ["matched events in suspicious pairs", display(wash.suspiciousPairMatchedEvents)],
           ["Benford", display(wash.benfordScore, 3)], ["trade-size entropy", display(wash.tradeSizeEntropy, 3)], ["vol/price mismatch", nullableYesNo(wash.volumePriceMismatch)],
-        ]} footer="Benford is weak supporting evidence, not a standalone wash verdict." />
+        ]} footer="Gross token-volume shares are heuristic diagnostics. Low net exposure is not proof of wash trading; matched pair events can overlap and are not unique transactions." />
       </div>
 
       <div>

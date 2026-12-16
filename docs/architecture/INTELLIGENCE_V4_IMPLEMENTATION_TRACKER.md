@@ -6,6 +6,10 @@ Implementation: PR #243; branch intelligence/v4-foundation.
 
 The owner requested comprehensive modernization. The changes below are deliberately bounded; no claim is made that the entire roadmap is implemented. Existing source databases, outbox contracts, trading runtime and applied migrations remain intact. No manual CI dispatch, merge, live deployment or trading.
 
+## Integration follow-up, 2026-12-14
+
+Draft #277 on #276 includes the #253 native SOL graph and #254 turnover analytics alongside wallet labels from #262 and selected KOL changes from #269. The #253 workflow path filter is still separate. The #261 notes below describe that earlier snapshot. See [the handoff](POTAPOFF_CONTEXT_COMPACT.md) for review scope and remaining checks.
+
 ## Implemented code changes (acceptance pending)
 
 | Commit | Scope |
@@ -138,6 +142,7 @@ The report separates transfer-history availability, current wallet-projection co
 Added a read-only cross-developer comparison on top of cross-launch and multi-hop funding analysis. It examines up to 50 launches from other unambiguous creators within a 30-day lookback (at most three launches per creator), requiring a complete five-minute early-buyer window and no conflicting creator claims in `dev_tokens` or `dev_forensics_analyses`. Same-creator launches are excluded from cross-developer counts. Up to 100 early buyers per launch are selected by observed buy volume; only current revision/decoder-verified SOL transfer projections are used.
 
 Shared source roots are grouped across distinct creator addresses for direct early-buyer funding, two-hop relays, 4–6-edge routes, and SOL funding sent to creators before launch. The report separates shared roots across other creators from connections involving the current creator, and adds creator-pair overlap summaries. Launch-list, funding-history, projection and graph truncation are explicit. Common source addresses may be exchanges or infrastructure and do not prove common ownership, coordination, insider activity or manipulation. No AQS, real-subscriber-quality metric, production score, trading logic, migration or live runtime was changed.
+
 Three-transfer SOL paths now have a separate quota and per-launch and recurrent-root summaries. Four-to-six-transfer totals retain their original scope. All three-to-six-transfer examples include the first qualifying transaction signature per edge. Prefix counts overlap across path lengths.
 
 ## Integration audit — PRs #242–260
@@ -151,3 +156,18 @@ Three-transfer SOL paths now have a separate quota and per-launch and recurrent-
 Offline wallet report only. Among early buyers excluding the creator, measure the token volume share attributable to qualifying wallets without observed funding links. Report evaluated volume separately. A null score means insufficient evidence, including missing current wallet projections. A zero requires at least one evaluated buyer. Shared senders including broad infrastructure are conservative exclusions and cannot establish ownership.
 
 Reuse up to 20 previous launches with at least three observed non-creator early buyers and 24h elapsed before the current creation. Require priced buys strictly before sales, exact observed token closure and one trade source per window. At least three distinct qualifying samples per wallet, two thirds positive and positive aggregate gross SOL before fees. Open and missing outcomes are excluded, creating selection bias. Data may have gaps. This heuristic is uncalibrated and does not change live ranking or trading.
+
+
+
+## Wallet source identity and provenance
+
+Added a read-only, opt-in identity-enrichment layer for funding-root addresses only: current external funders, recurring cross-launch roots, and cross-developer shared roots. Early buyers and intermediary wallets are not bulk-submitted by default.
+
+A small offline registry at `intelligence/data/solana-program-labels.json` contains only stable Solana program IDs published in official Solana documentation. Exchange hot-wallet addresses are deliberately not hard-coded because they can rotate and need current provider evidence.
+
+External lookup is disabled by default. An explicit `--resolve-wallet-labels` CLI flag uses Helius Wallet API batch identity with `HELIUS_WALLET_API_KEY` (or an existing `HELIUS_API_KEY`). One request accepts up to 100 addresses and costs 100 credits; the identity endpoint requires an eligible paid Helius plan. `--wallet-label-limit` caps the selected lookup set at 1–100, so this path makes at most one request per report. API keys are sent in the `X-Api-Key` header and never emitted into reports or logs.
+
+The output distinguishes centralized exchanges, protocol/infrastructure, named entities, risk-tagged addresses, provider-unlabeled responses, missing provider rows, skipped addresses, and provider errors. Provider labels carry source and retrieval timestamp. They are third-party identity metadata, not on-chain proof of beneficial ownership or control; an exchange root can serve many unrelated customers. No label is not evidence of safety or absence of a relationship.
+
+Labels annotate the existing source graph only. They do not remove raw overlap counts or alter AQS, real-subscriber-quality, production scores, trading logic, migrations, databases, or live runtime. No external lookup is performed unless the user explicitly supplies the CLI flag and a provider key.
+
