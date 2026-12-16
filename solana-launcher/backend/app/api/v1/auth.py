@@ -317,6 +317,7 @@ async def _lock_identity_users(
                 .where(User.id.in_(sorted(user_ids)))
                 .order_by(User.id)
                 .with_for_update()
+                .execution_options(populate_existing=True)
             )
         ).scalars().all()
     )
@@ -381,7 +382,11 @@ async def link_identity(
             ) from None
 
         expires_at = _as_utc(wallet_user.nonce_expires_at)
-        if wallet_user.nonce != payload.nonce or expires_at is None or expires_at <= datetime.now(UTC):
+        if (
+            wallet_user.nonce != payload.nonce
+            or expires_at is None
+            or expires_at <= datetime.now(UTC)
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
