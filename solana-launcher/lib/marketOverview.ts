@@ -752,7 +752,6 @@ async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promis
   if (pending) return pending;
 
   const request = (async () => {
-    const solPrice = await fetchSolPriceUsd();
     let hasCollectedData = false;
     try {
       // EXISTS avoids counting the complete market_events table just to choose a source.
@@ -763,10 +762,43 @@ async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promis
 
     let data: MarketOverviewData | null = null;
 
-    // 1. Prefer locally-collected SQLite data if available.
+    // SQLite is local and synchronous. Do not make the first dashboard render wait
+    // for the external SOL/USD quote: render with the last known quote (or the
+    // existing 150 USD fallback), then patch only the USD conversion in memory.
     if (hasCollectedData) {
       try {
-        data = buildSqliteData(timeframe, solPrice);
+        const priceAtRender = solPriceCache?.price ?? 150;
+        data = buildSqliteData(timeframe, priceAtRender);
+
+        if (!data.meta.fallback) {
+          const snapshot = data;
+          cache.set(timeframe, { data: snapshot, timestamp: Date.now() });
+
+          void fetchSolPriceUsd()
+            .then((price) => {
+              const current = cache.get(timeframe);
+              if (current?.data !== snapshot || price === priceAtRender) return;
+
+              const updated: MarketOverviewData = {
+                ...snapshot,
+                marketCap: {
+                  ...snapshot.marketCap,
+                  avgUsd: snapshot.marketCap.avgSol * price,
+                },
+                meta: {
+                  ...snapshot.meta,
+                  solPriceUsd: price,
+                  updatedAt: Date.now(),
+                },
+              };
+              cache.set(timeframe, { data: updated, timestamp: Date.now() });
+            })
+            .catch((error) => {
+              console.warn("[market-overview] Background SOL price refresh failed:", error);
+            });
+
+          return snapshot;
+        }
       } catch (error) {
         console.error("[market-overview] SQLite build failed:", error);
         data = buildFallbackData(timeframe, error instanceof Error ? error.message : "SQLite build failed");
@@ -774,6 +806,7 @@ async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promis
     }
 
     // 2. Try Bitquery if configured and SQLite did not produce live data.
+    // Bitquery fetches the SOL quote concurrently with its own request.
     if ((!data || data.meta.fallback) && BITQUERY_KEY) {
       try {
         data = await fetchBitqueryMarketOverview(timeframe) ?? data;
@@ -785,7 +818,7 @@ async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promis
       }
     }
 
-    // 3. Final fallback keeps the existing response contract intact.
+    // Final fallback keeps the existing response contract intact.
     if (!data) data = buildFallbackData(timeframe, "No data source available");
 
     cache.set(timeframe, { data, timestamp: Date.now() });
