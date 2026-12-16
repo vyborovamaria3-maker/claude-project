@@ -304,7 +304,7 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
             </button>
             <button
               type="button"
-              onClick={() => void load(submittedQuery)}
+              onClick={() => { const controller = new AbortController(); void load(submittedQuery, controller.signal); }}
               className={siteDesign.controls.iconButtonClassName}
               aria-label="Refresh"
               title="Обновить"
