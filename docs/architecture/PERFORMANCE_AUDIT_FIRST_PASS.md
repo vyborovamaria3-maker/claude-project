@@ -73,3 +73,10 @@ Scope: POTAPoff monorepo, main at 280f7e88041f02ef09f637453f62006182d3dbbe. Stat
 ## Verification status
 
 Regression tests were added for the infrastructure and collector changes. GitHub Actions results are authoritative and must complete before merging. No end-to-end latency benchmark has yet been run, so no measured speedup is claimed.
+
+
+## Tenth pass — cache invalidation and notification delivery semantics
+
+- Subscription plan TTL cache now uses a generation guard: clearing a cache while a database read is in flight prevents that stale response from repopulating the cleared cache. Existing callers awaiting the old request still receive its result; only the cache write is invalidated.
+- Telegram notification delivery now returns an explicit boolean. Renewal reminders are marked sent only after the send path succeeds; failed sends remain eligible for the next maintenance cycle and are still written to the notification log. Other callers may continue to ignore the result without changing their response behavior.
+- Intelligence psycopg pool checkout timeouts are translated to the store's stable StorageError contract rather than leaking pool/connection details. Added a regression test for timeout error wrapping.
