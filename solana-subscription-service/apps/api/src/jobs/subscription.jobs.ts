@@ -46,11 +46,13 @@ async function sendRenewalReminders() {
       }
     }),
     async (subscription) => {
-      await sendTelegramMessage(
+      const delivered = await sendTelegramMessage(
         subscription.user,
         `Your ${subscription.plan.name} subscription ends on ${subscription.endsAt?.toISOString().slice(0, 10)}. Open the app to renew.`,
         NotificationType.RENEWAL_REMINDER
       );
+      // Keep failed reminders eligible for the next maintenance cycle.
+      if (!delivered) return;
       await prisma.subscription.updateMany({
         where: { id: subscription.id, status: SubscriptionStatus.ACTIVE, reminderSentAt: null },
         data: { reminderSentAt: new Date() }

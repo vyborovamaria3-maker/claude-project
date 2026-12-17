@@ -8,7 +8,7 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 from psycopg.types.json import Jsonb
 
 from intelligence.core.models import IntelligenceDocument
@@ -23,7 +23,7 @@ published_at, entities_json, metrics_json, raw_hash
 
 
 class PostgresDocumentStore:
-    """DocumentStore implementation using short-lived psycopg connections."""
+    """DocumentStore implementation backed by a bounded shared psycopg pool."""
 
     def __init__(
         self,
@@ -116,7 +116,7 @@ class PostgresDocumentStore:
                 raise StorageError("PostgreSQL document insert returned no row")
         except StorageError:
             raise
-        except (psycopg.Error, TypeError, ValueError) as exc:
+        except (psycopg.Error, PoolTimeout, TypeError, ValueError) as exc:
             raise StorageError("failed to save intelligence document in PostgreSQL") from exc
 
     def get(self, document_id: str) -> IntelligenceDocument | None:
@@ -129,7 +129,7 @@ class PostgresDocumentStore:
             return _row_to_document(row) if row is not None else None
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to read intelligence document from PostgreSQL") from exc
 
     def list_all(self) -> list[IntelligenceDocument]:
@@ -145,7 +145,7 @@ class PostgresDocumentStore:
             return [_row_to_document(row) for row in rows]
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to list intelligence documents from PostgreSQL") from exc
 
     def list_recent(self, limit: int) -> list[IntelligenceDocument]:
@@ -165,7 +165,7 @@ class PostgresDocumentStore:
             return [_row_to_document(row) for row in rows]
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to list recent intelligence documents from PostgreSQL") from exc
 
     def find_by_hash(self, raw_hash: str) -> IntelligenceDocument | None:
@@ -178,7 +178,7 @@ class PostgresDocumentStore:
             return _row_to_document(row) if row is not None else None
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to lookup intelligence document hash in PostgreSQL") from exc
 
     def _connect(self) -> Any:
@@ -194,7 +194,7 @@ class PostgresDocumentStore:
                 row_factory=dict_row,
                 connect_timeout=5,
             )
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to connect to PostgreSQL intelligence store") from exc
 
 

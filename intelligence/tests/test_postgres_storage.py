@@ -225,6 +225,32 @@ class PostgresDocumentStoreTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 PostgresDocumentStore("postgresql://db/intelligence", **kwargs)
 
+
+    def test_pool_checkout_timeout_is_wrapped_without_exposing_connection_details(self) -> None:
+        from psycopg_pool import PoolTimeout
+
+        class TimeoutPool:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            def open(self, *, wait: bool = True) -> None:
+                self.open_wait = wait
+
+            def connection(self) -> Any:
+                raise PoolTimeout("pool timeout password=do-not-leak")
+
+            def close(self) -> None:
+                pass
+
+        store = PostgresDocumentStore(
+            "postgresql://user:dsn-secret@internal-db/intelligence",
+            pool_factory=TimeoutPool,
+        )
+        with self.assertRaises(StorageError) as captured:
+            store.get("doc-1")
+        self.assertNotIn("do-not-leak", str(captured.exception))
+        self.assertNotIn("dsn-secret", str(captured.exception))
+
     def test_empty_dsn_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             PostgresDocumentStore("  ")

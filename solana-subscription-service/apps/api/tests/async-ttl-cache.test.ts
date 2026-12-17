@@ -29,3 +29,15 @@ describe("async TTL cache", () => {
     expect(await cache.get(async () => "recovered")).toBe("recovered");
   });
 });
+
+  it("does not allow an invalidated in-flight load to repopulate the cache", async () => {
+    const cache = createAsyncTtlCache<string>(100);
+    let finish!: (value: string) => void;
+    const stale = cache.get(() => new Promise<string>((resolve) => { finish = resolve; }));
+    await Promise.resolve();
+    cache.clear();
+    expect(await cache.get(async () => "fresh")).toBe("fresh");
+    finish("stale");
+    expect(await stale).toBe("stale");
+    expect(await cache.get(async () => "wrong")).toBe("fresh");
+  });
