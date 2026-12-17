@@ -8,6 +8,7 @@ import type { ChainQualityHistoryPoint } from "./chain/quality";
 import type { PersistedClusterHistory, TemporalSignalSnapshot, WalletClusterPersistence } from "./chain/quality-v3";
 import type { RecurringDevWalletInput } from "./dev-history";
 import { ensureFomoSnapshotSchema } from "./fomo-snapshot-schema";
+import { MARKET_TRADE_AGGREGATE_SQL } from "./overview-aggregate-sql";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -1596,30 +1597,11 @@ export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggre
   const db = getDb();
   const launched = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'launch' AND observed_at >= ?`).get(sinceMs) as { count: number };
   const migrated = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'migration' AND observed_at >= ?`).get(sinceMs) as { count: number };
-  const trade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS totalVolumeSol,
-       COUNT(DISTINCT trader) AS totalTraders,
-       COUNT(DISTINCT mint) AS activeTokens
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?`
-  ).get(sinceMs) as { totalVolumeSol: number; totalTraders: number; activeTokens: number };
-  const preTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint NOT IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
-  const postTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
+  const trade = db.prepare(MARKET_TRADE_AGGREGATE_SQL).get(sinceMs) as {
+    totalVolumeSol: number; totalTraders: number; activeTokens: number;
+    beforeMigrationVolumeSol: number; afterMigrationVolumeSol: number;
+    beforeMigrationTraders: number; afterMigrationTraders: number;
+  };
   const newWallets = db.prepare(
     `SELECT COUNT(*) AS count
      FROM wallet_stats
@@ -1639,11 +1621,11 @@ export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggre
     launched: launched.count,
     migrated: migrated.count,
     totalVolumeSol: trade.totalVolumeSol,
-    beforeMigrationVolumeSol: preTrade.volumeSol,
-    afterMigrationVolumeSol: postTrade.volumeSol,
+    beforeMigrationVolumeSol: trade.beforeMigrationVolumeSol,
+    afterMigrationVolumeSol: trade.afterMigrationVolumeSol,
     totalTraders: trade.totalTraders,
-    beforeMigrationTraders: preTrade.traders,
-    afterMigrationTraders: postTrade.traders,
+    beforeMigrationTraders: trade.beforeMigrationTraders,
+    afterMigrationTraders: trade.afterMigrationTraders,
     newWallets: newWallets.count,
     activeTokens: trade.activeTokens,
     avgMarketCapSol: marketCap.avgMarketCapSol ?? 0,
