@@ -29,7 +29,6 @@ describe("Telegram notification delivery result", () => {
   });
   afterEach(() => {
     vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
   });
 
   it("returns true and records SENT after a successful Telegram response", async () => {
