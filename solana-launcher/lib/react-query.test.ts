@@ -1,7 +1,15 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient } from "./react-query";
 
-afterEach(() => vi.useRealTimers());
+beforeEach(() => {
+  vi.stubGlobal("window", {});
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("QueryClient lifecycle", () => {
   it("evicts an unused entry after gcTime and cancels eviction on subscribe", () => {

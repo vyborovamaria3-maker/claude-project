@@ -40,3 +40,17 @@ test("zero TTL shares only in-flight work and does not retain price values", asy
   assert.deepEqual(await Promise.all([cache.get("sol", 0, load), cache.get("sol", 0, load)]), [1, 1]);
   assert.equal(await cache.get("sol", 0, load), 2);
 });
+
+test("arbitrary-key cache bounds entries and concurrent work without rejecting shared reads", async () => {
+  const cache = new ReadThroughCache(() => 0, { maxEntries: 2, maxPending: 1 });
+  let finish;
+  const first = cache.get("a", 100, () => new Promise(resolve => { finish = resolve; }));
+  const shared = cache.get("a", 100, () => { throw Error("duplicate"); });
+  await assert.rejects(cache.get("b", 100, () => 2), /Too many concurrent/);
+  finish(1);
+  assert.deepEqual(await Promise.all([first, shared]), [1, 1]);
+  await cache.get("b", 100, () => 2);
+  assert.equal(await cache.get("a", 100, () => 99), 1);
+  await cache.get("c", 100, () => 3);
+  assert.equal(await cache.get("b", 100, () => 22), 22);
+});
