@@ -9,7 +9,8 @@ test("all tracked SQL migrations are classified before database access", async (
   const inventory = assertMigrationCatalog(files);
   assert.equal(inventory.errors.length, 0);
   assert.equal(inventory.appliedOrder.length, REQUIRED.length);
-  assert.equal(REQUIRED.at(-1), "050_intelligence_source_outbox.sql");
+  assert.equal(REQUIRED.at(-1), "051_intelligence_query_indexes.sql");
+  assert(REQUIRED.indexOf("050_intelligence_source_outbox.sql") < REQUIRED.indexOf("051_intelligence_query_indexes.sql"));
   assert.deepEqual(inventory.collisions.map(item => item.sequence), ["012", "013", "014", "036"]);
   assert.equal(inventory.excluded.length, Object.keys(EXCLUDED_MIGRATIONS).length);
   assert(inventory.appliedOrder.includes("044_browser_checkpoints.sql"));

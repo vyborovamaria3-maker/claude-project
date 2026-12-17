@@ -5,6 +5,7 @@ export const dynamic = "force-dynamic";
 
 const CACHE_TTL = 30_000;
 const cache = new Map<string, { data: TrendingToken[]; timestamp: number }>();
+const inFlight = new Map<string, Promise<TrendingToken[]>>();
 
 export type TrendingToken = {
   id: string;
@@ -30,7 +31,7 @@ async function fetchTrendingFromDexScreener(): Promise<TrendingToken[]> {
   // DexScreener: top gainers on Solana in last 24h
   const r = await fetch(
     "https://api.dexscreener.com/token-boosts/top/v1",
-    { headers: { Accept: "application/json" }, cache: "no-store" }
+    { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(4_500) }
   );
   if (!r.ok) throw new Error(`DexScreener ${r.status}`);
   type BoostItem = { tokenAddress: string; chainId: string; description?: string };
@@ -41,7 +42,7 @@ async function fetchTrendingFromDexScreener(): Promise<TrendingToken[]> {
   const mints = solBoosts.map(b => b.tokenAddress).join(",");
   const r2 = await fetch(
     `https://api.dexscreener.com/latest/dex/tokens/${mints}`,
-    { headers: { Accept: "application/json" }, cache: "no-store" }
+    { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(4_500) }
   );
   if (!r2.ok) throw new Error(`DexScreener tokens ${r2.status}`);
   const data = (await r2.json()) as { pairs?: DexPair[] };
@@ -80,26 +81,51 @@ async function fetchTrendingFromDexScreener(): Promise<TrendingToken[]> {
     });
 }
 
+async function refreshTrending(): Promise<TrendingToken[]> {
+  const pending = inFlight.get("trending");
+  if (pending) return pending;
+
+  const request = fetchTrendingFromDexScreener()
+    .then((tokens) => {
+      cache.set("trending", { data: tokens, timestamp: Date.now() });
+      return tokens;
+    })
+    .finally(() => {
+      inFlight.delete("trending");
+    });
+
+  inFlight.set("trending", request);
+  return request;
+}
+
 export async function GET() {
   const cached = cache.get("trending");
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
     return NextResponse.json(cached.data, {
-      headers: { "Cache-Control": "public, max-age=30" },
+      headers: { "Cache-Control": "public, max-age=15, stale-while-revalidate=45" },
+    });
+  }
+
+  // A stale snapshot is preferable to a blank header while DexScreener is slow.
+  if (cached) {
+    void refreshTrending().catch(() => undefined);
+    return NextResponse.json(cached.data, {
+      headers: {
+        "Cache-Control": "public, max-age=5, stale-while-revalidate=45",
+        "X-Stale": "true",
+      },
     });
   }
 
   try {
-    const tokens = await fetchTrendingFromDexScreener();
-    cache.set("trending", { data: tokens, timestamp: Date.now() });
+    const tokens = await refreshTrending();
     return NextResponse.json(tokens, {
-      headers: { "Cache-Control": "public, max-age=30" },
+      headers: { "Cache-Control": "public, max-age=15, stale-while-revalidate=45" },
     });
   } catch {
-    if (cached) {
-      return NextResponse.json(cached.data, {
-        headers: { "Cache-Control": "public, max-age=10", "X-Stale": "true" },
-      });
-    }
-    return NextResponse.json([], { status: 502 });
+    return NextResponse.json([], {
+      status: 502,
+      headers: { "Cache-Control": "no-store" },
+    });
   }
 }

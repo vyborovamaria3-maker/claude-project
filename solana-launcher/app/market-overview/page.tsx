@@ -110,6 +110,11 @@ const TIMEFRAME_MAP: Record<MarketPeriod, string> = {
   "1Y": "365d",
 };
 
+const MARKET_CLIENT_CACHE_TTL_MS = 60_000;
+const X_TRENDS_CLIENT_CACHE_TTL_MS = 120_000;
+const marketOverviewClientCache = new Map<string, { data: MarketOverviewData; cachedAt: number }>();
+const xTrendsClientCache = new Map<string, { data: XTrendsResponse; cachedAt: number }>();
+
 const PERIOD_OPTIONS: { id: MarketPeriod; label: string }[] = [
   { id: "1H", label: "1H" },
   { id: "6H", label: "6H" },
@@ -533,30 +538,56 @@ function SectionTitle({
 
 export default function MarketOverviewPage() {
   const [period, setPeriod] = useState<MarketPeriod>("30D");
-  const [data, setData] = useState<MarketOverviewData | null>(null);
-  const [xTrends, setXTrends] = useState<XTrendsResponse | null>(null);
-  const [xTrendsLoading, setXTrendsLoading] = useState(true);
+  const [data, setData] = useState<MarketOverviewData | null>(
+    () => marketOverviewClientCache.get(TIMEFRAME_MAP["30D"])?.data ?? null
+  );
+  const [xTrends, setXTrends] = useState<XTrendsResponse | null>(
+    () => xTrendsClientCache.get("ru")?.data ?? null
+  );
+  const [xTrendsLoading, setXTrendsLoading] = useState(() => !xTrendsClientCache.has("ru"));
   const [xTrendsError, setXTrendsError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !marketOverviewClientCache.has(TIMEFRAME_MAP["30D"]));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
-    async function load() {
+    const timeframe = TIMEFRAME_MAP[period];
+    const cached = marketOverviewClientCache.get(timeframe);
+
+    if (cached) {
+      setData(cached.data);
+      setError(null);
+      setLoading(false);
+    } else {
+      setData(null);
       setLoading(true);
       setError(null);
+    }
+
+    const isFresh = cached && Date.now() - cached.cachedAt < MARKET_CLIENT_CACHE_TTL_MS;
+    if (isFresh) return () => { alive = false; };
+
+    async function load() {
       try {
-        const res = await fetch(`/api/market-overview?timeframe=${TIMEFRAME_MAP[period]}`, { cache: "no-store" });
+        const res = await fetch(`/api/market-overview?timeframe=${timeframe}`, { cache: "no-store" });
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || "Failed to fetch market overview");
-        if (alive) setData(json as MarketOverviewData);
+        const nextData = json as MarketOverviewData;
+        marketOverviewClientCache.set(timeframe, { data: nextData, cachedAt: Date.now() });
+        if (alive) {
+          setData(nextData);
+          setError(null);
+        }
       } catch (err) {
-        if (alive) setError(err instanceof Error ? err.message : "Failed to fetch market overview");
+        if (alive && !cached) {
+          setError(err instanceof Error ? err.message : "Failed to fetch market overview");
+        }
       } finally {
         if (alive) setLoading(false);
       }
     }
-    load();
+
+    void load();
     return () => {
       alive = false;
     };
@@ -564,27 +595,46 @@ export default function MarketOverviewPage() {
 
   useEffect(() => {
     let alive = true;
+    const cached = xTrendsClientCache.get("ru");
 
-    async function loadXTrends() {
+    if (cached) {
+      setXTrends(cached.data);
+      setXTrendsError(null);
+      setXTrendsLoading(false);
+    } else {
       setXTrendsLoading(true);
       setXTrendsError(null);
+    }
+
+    const isFresh = cached && Date.now() - cached.cachedAt < X_TRENDS_CLIENT_CACHE_TTL_MS;
+    if (isFresh) return () => { alive = false; };
+
+    async function loadXTrends() {
       try {
         const res = await fetch("/api/x-analysis/trends?lang=ru", { cache: "no-store" });
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || "Failed to load X analysis");
-        if (alive) setXTrends(json as XTrendsResponse);
+        const nextData = json as XTrendsResponse;
+        xTrendsClientCache.set("ru", { data: nextData, cachedAt: Date.now() });
+        if (alive) {
+          setXTrends(nextData);
+          setXTrendsError(null);
+        }
       } catch (err) {
-        if (alive) setXTrendsError(err instanceof Error ? err.message : "Failed to load X analysis");
+        if (alive && !cached) {
+          setXTrendsError(err instanceof Error ? err.message : "Failed to load X analysis");
+        }
       } finally {
         if (alive) setXTrendsLoading(false);
       }
     }
 
-    loadXTrends();
+    void loadXTrends();
     return () => {
       alive = false;
     };
   }, []);
+
 
   const displayedHotKeywords = useMemo(() => {
     if (xTrends?.hotKeywords?.length) return xTrends.hotKeywords.slice(0, 6);
