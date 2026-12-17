@@ -1,7 +1,7 @@
 /* eslint-disable no-undef */
 importScripts("https://storage.googleapis.com/workbox-cdn/releases/7.1.0/workbox-sw.js");
 
-const CACHE_PREFIX = "potapoff-v4";
+const CACHE_PREFIX = "potapoff-v5";
 const STATIC_CACHE = `${CACHE_PREFIX}-static`;
 const PUBLIC_API_CACHE = `${CACHE_PREFIX}-public-api`;
 const ACTIVE_CACHES = new Set([STATIC_CACHE, PUBLIC_API_CACHE]);
@@ -44,6 +44,7 @@ if (workbox) {
   workbox.routing.registerRoute(
     ({ request, url }) =>
       url.origin === self.location.origin &&
+      !url.pathname.startsWith("/api/") &&
       ["style", "script", "worker", "font", "image"].includes(request.destination),
     new workbox.strategies.StaleWhileRevalidate({
       cacheName: STATIC_CACHE,
@@ -64,7 +65,9 @@ if (workbox) {
       request.method === "GET" &&
       url.origin === self.location.origin &&
       PUBLIC_API_PATHS.has(url.pathname) &&
-      !request.headers.has("Authorization"),
+      !request.headers.has("Authorization") &&
+      !request.headers.has("Range") &&
+      !["no-store", "no-cache", "reload"].includes(request.cache),
     new workbox.strategies.StaleWhileRevalidate({
       cacheName: PUBLIC_API_CACHE,
       plugins: [

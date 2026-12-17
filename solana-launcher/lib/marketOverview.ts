@@ -788,7 +788,7 @@ async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promis
                 meta: {
                   ...snapshot.meta,
                   solPriceUsd: price,
-                  updatedAt: Date.now(),
+                  // updatedAt describes the market snapshot, not the quote.
                 },
               };
               // A quote refresh does not renew the underlying market snapshot TTL.

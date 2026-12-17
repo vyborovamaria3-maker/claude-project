@@ -99,3 +99,21 @@ describe("QueryClient invalidation", () => {
     expect(client.getQueryData(otherKey)).toBe(4);
   });
 });
+
+
+describe("source-aware query freshness", () => {
+  it("does not mark an old server snapshot or a synthetic fallback as newly fetched", async () => {
+    const client = new QueryClient();
+    const key = ["market", "1h"];
+    vi.setSystemTime(100_000);
+    const getDataUpdatedAt = (data: { updatedAt: number; fallback: boolean }) =>
+      data.fallback ? 0 : data.updatedAt;
+    await client.fetchQuery(key, async () => ({ updatedAt: 10_000, fallback: false }), getDataUpdatedAt);
+    expect(client.getSnapshot(key).updatedAt).toBe(10_000);
+    await client.fetchQuery(key, async () => ({ updatedAt: 100_000, fallback: true }), getDataUpdatedAt);
+    expect(client.getSnapshot(key).updatedAt).toBe(0);
+    expect(client.getQueryData(key)).toEqual({ updatedAt: 100_000, fallback: true });
+    await client.fetchQuery(key, async () => ({ updatedAt: 200_000, fallback: false }), getDataUpdatedAt);
+    expect(client.getSnapshot(key).updatedAt).toBe(100_000);
+  });
+});

@@ -532,6 +532,10 @@ function SectionTitle({
   );
 }
 
+function marketSnapshotUpdatedAt(data: MarketOverviewData): number {
+  return data.meta.fallback ? 0 : data.meta.updatedAt;
+}
+
 export default function MarketOverviewPage() {
   const [period, setPeriod] = useState<MarketPeriod>("30D");
   const timeframe = TIMEFRAME_MAP[period];
@@ -548,6 +552,7 @@ export default function MarketOverviewPage() {
       return json as MarketOverviewData;
     },
     staleTime: 30_000,
+    getDataUpdatedAt: marketSnapshotUpdatedAt,
     refetchOnMount: true,
   });
   const trendsQuery = useQuery<XTrendsResponse>({
