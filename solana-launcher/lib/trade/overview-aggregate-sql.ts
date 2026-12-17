@@ -28,3 +28,11 @@ export const SOCIAL_TOTALS_SQL = `SELECT
   COUNT(CASE WHEN discovered_at >= ? THEN 1 END) AS discoveredToday,
   COUNT(CASE WHEN discovered_at >= ? THEN 1 END) AS discovered7d
 FROM twitter_social_discoveries`;
+
+// Both tables exist before this idempotent additive schema fragment is applied.
+export const OVERVIEW_TIME_RANGE_INDEX_SQL = `
+  CREATE INDEX IF NOT EXISTS idx_wallet_stats_first_seen
+    ON wallet_stats(first_seen) WHERE first_seen IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_market_events_observed_at
+    ON market_events(observed_at DESC);
+`;

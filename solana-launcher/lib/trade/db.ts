@@ -8,7 +8,7 @@ import type { ChainQualityHistoryPoint } from "./chain/quality";
 import type { PersistedClusterHistory, TemporalSignalSnapshot, WalletClusterPersistence } from "./chain/quality-v3";
 import type { RecurringDevWalletInput } from "./dev-history";
 import { ensureFomoSnapshotSchema } from "./fomo-snapshot-schema";
-import { MARKET_TRADE_AGGREGATE_SQL } from "./overview-aggregate-sql";
+import { MARKET_TRADE_AGGREGATE_SQL, OVERVIEW_TIME_RANGE_INDEX_SQL } from "./overview-aggregate-sql";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -278,6 +278,7 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_market_events_kind_time ON market_events(kind, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_mint_time ON market_events(mint, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_trader_time ON market_events(trader, observed_at DESC);
+    ${OVERVIEW_TIME_RANGE_INDEX_SQL}
 
     CREATE TABLE IF NOT EXISTS migration_xlsx_files (
       file_path TEXT PRIMARY KEY,

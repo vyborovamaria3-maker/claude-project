@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
-import { MARKET_TRADE_AGGREGATE_SQL, SOCIAL_TOTALS_SQL } from "./overview-aggregate-sql";
+import { MARKET_TRADE_AGGREGATE_SQL, OVERVIEW_TIME_RANGE_INDEX_SQL, SOCIAL_TOTALS_SQL } from "./overview-aggregate-sql";
 
 describe("overview aggregate equivalence", () => {
   it("preserves historical migration membership, duplicate migrations, null mints and distinct traders", () => {
@@ -44,6 +44,30 @@ describe("overview aggregate equivalence", () => {
       });
       db.exec("DELETE FROM twitter_social_discoveries");
       expect(Object.values(db.prepare(SOCIAL_TOTALS_SQL).get(90,70,30,10,90,70) as object).every(value => value === 0)).toBe(true);
+    } finally { db.close(); }
+  });
+});
+
+describe("overview time-range indexes", () => {
+  it("supports cross-kind events and recent-wallet scans without changing rows", () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec(`CREATE TABLE market_events(kind TEXT, observed_at INTEGER NOT NULL);
+        CREATE TABLE wallet_stats(first_seen INTEGER);
+        CREATE INDEX idx_market_events_kind_time ON market_events(kind, observed_at DESC);
+        INSERT INTO market_events VALUES ('trade',100),('migration',101),('trade',1);
+        INSERT INTO wallet_stats VALUES (100),(101),(1),(NULL);`);
+      db.exec(OVERVIEW_TIME_RANGE_INDEX_SQL);
+      db.exec(OVERVIEW_TIME_RANGE_INDEX_SQL);
+      const queries = [
+        ["SELECT COUNT(*) AS n FROM market_events WHERE observed_at >= ?", "idx_market_events_observed_at"],
+        ["SELECT COUNT(*) AS n FROM wallet_stats WHERE first_seen >= ?", "idx_wallet_stats_first_seen"],
+      ];
+      for (const [query, index] of queries) {
+        expect(db.prepare(query).get(100)).toEqual({ n: 2 });
+        const plan = db.prepare("EXPLAIN QUERY PLAN " + query).all(100) as { detail: string }[];
+        expect(plan.map(row => row.detail).join(" ")).toContain(index);
+      }
     } finally { db.close(); }
   });
 });
