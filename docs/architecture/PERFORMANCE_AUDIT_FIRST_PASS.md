@@ -26,3 +26,9 @@ Scope: POTAPoff monorepo, main at 280f7e88041f02ef09f637453f62006182d3dbbe. Stat
 - X trends: coalesce concurrent loads; normalize language keys to the two actual supported behaviors (Russian translation or unchanged English). Existing five-minute TTL and HTTP response contract stay intact.
 - Market page: abort outdated requests on period changes/unmount, prevent the previous period from appearing under the new period label, and reuse recently loaded periods for 30 seconds in the mounted page only. No shared user/session/trade cache.
 - Added deterministic cache concurrency, expiry, failure recovery and zero-TTL tests to the normal analysis test command. Live performance, browser and integration tests remain separate verification gates.
+
+## Third pass — query lifecycle and Telegram overview
+
+- Implemented inactive query eviction using gcTime, cancellation of eviction on resubscription, in-flight deduplication even during notifications, synchronous error recovery, and protection against old responses overwriting newer explicit cache values. A key change no longer displays another key's snapshot. Existing authenticated Apify and X Collector mount refresh policy is intentionally preserved; their persistent seed cache does not expose a trustworthy query freshness timestamp to this client.
+- Telegram Intelligence renders each of four independent reads as it finishes; failed sections show an unavailable state instead of hiding successful results. Superseded overview reads are aborted and a manual refresh is available. No change to write actions or authorization.
+- Added four query-client regression tests to the normal analysis test command. Actual browser latency and latest CI remain unverified.
