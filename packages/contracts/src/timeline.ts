@@ -1,3 +1,4 @@
+import { canonicalJsonStringify } from "./canonical-json.js";
 import type { EntityRef } from "./entity-registry.js";
 import type { EvidenceRef } from "./evidence.js";
 import { toUtcIso } from "./time.js";
@@ -21,21 +22,6 @@ export type TimelineEvent = {
   payload: { [key: string]: JsonValue };
 };
 
-function isJsonValue(value: unknown, seen = new Set<object>()): value is JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (typeof value !== "object") return false;
-  if (seen.has(value)) return false;
-  if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) {
-    return false;
-  }
-  seen.add(value);
-  const entries: unknown[] = Array.isArray(value) ? value : Object.values(value);
-  const valid = entries.every((entry) => isJsonValue(entry, seen));
-  seen.delete(value);
-  return valid;
-}
-
 export function buildTimelineEvent(input: {
   eventKey: string;
   kind: TimelineEventKind;
@@ -57,8 +43,15 @@ export function buildTimelineEvent(input: {
   if (!input.evidenceRef?.sourceId || !input.evidenceRef?.sourceKind) {
     throw new TypeError("Timeline event requires evidence");
   }
-  const payload = input.payload ?? {};
-  if (!isJsonValue(payload) || Array.isArray(payload)) throw new TypeError("Payload must be JSON-safe");
+  const { payload = {} } = input;
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new TypeError("Payload must be JSON-safe and an object");
+  }
+  try {
+    canonicalJsonStringify(payload);
+  } catch (cause) {
+    throw new TypeError("Payload must be JSON-safe", { cause });
+  }
   return {
     schemaVersion: "timeline-v1",
     eventKey: input.eventKey,

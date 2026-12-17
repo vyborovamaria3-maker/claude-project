@@ -36,3 +36,35 @@ test("no false successes for missing evidence, non-JSON data or empty keys", () 
   assert.throws(() => toUtcIso("2026-10-17T20:30:00"), /timezone/);
   assert.throws(() => toUtcIso("2026-13-17T20:30:00Z"), /Invalid timestamp/);
 });
+
+test("validate calendar dates before offset conversion", () => {
+  for (const value of ["2026-02-29T00:00:00Z", "1900-02-29T12:00:00Z", "2024-02-30T12:00:00Z", "2026-04-31T12:00:00+03:00"]) {
+    assert.throws(() => toUtcIso(value), /Invalid timestamp/, value);
+  }
+  assert.equal(toUtcIso("2000-02-29T00:30:00.123+01:00"), "2000-02-28T23:30:00.123Z");
+  assert.equal(toUtcIso("2024-02-29T23:30:00-01:00"), "2024-03-01T00:30:00.000Z");
+});
+
+const baseEvent = {
+  eventKey: "key1", kind: "tweet_published", occurredAt: eventTime, observedAt,
+  entityRefs: [entity], evidenceRef: evidence,
+};
+
+test("timeline payload must be an object when supplied", () => {
+  for (const payload of [false, 0, "text", null, []]) {
+    assert.throws(() => buildTimelineEvent({ ...baseEvent, payload }), /JSON-safe/);
+  }
+  assert.deepEqual(buildTimelineEvent(baseEvent).payload, {});
+});
+
+test("timeline rejects lossy JSON without invoking accessors", () => {
+  let reads = 0;
+  const accessor = { get key() { reads++; return 1; } };
+  for (const payload of [accessor, { values: Array(2) }, { [Symbol("hidden")]: 1 }]) {
+    assert.throws(() => buildTimelineEvent({ ...baseEvent, payload }), /JSON-safe/);
+  }
+  assert.equal(reads, 0);
+  const shared = { value: null };
+  const payload = { values: [shared, shared] };
+  assert.deepEqual(buildTimelineEvent({ ...baseEvent, payload }).payload, payload);
+});
