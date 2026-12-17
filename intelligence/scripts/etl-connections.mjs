@@ -81,19 +81,26 @@ export async function assertEnvelopeFingerprintContract(pool,definition){
       +"missing or non-CHECK constraint",
     );
   }
-  await pool.query("CREATE TEMP TABLE intelligence_inbox_envelope_probe (envelope_sha256 text)");
+  // Temporary tables are session-local. A pool may choose a different
+  // backend for each query, especially under concurrent readiness checks.
+  const client=await pool.connect();
+  let clean=false;
   try{
-    await pool.query(
-      "ALTER TABLE intelligence_inbox_envelope_probe "
-      +"ADD CONSTRAINT intelligence_inbox_envelope_probe_check "+definition,
+    await client.query(
+      "CREATE TEMP TABLE intelligence_inbox_envelope_probe (envelope_sha256 text, "
+      +"CONSTRAINT intelligence_inbox_envelope_probe_check "+definition+")",
     );
     for(const [value,mustReject] of ENVELOPE_PROBE_VALUES){
       try{
-        await pool.query(
-          "INSERT INTO intelligence_inbox_envelope_probe(envelope_sha256) VALUES ($1)",
+        await client.query(
+          "INSERT INTO pg_temp.intelligence_inbox_envelope_probe(envelope_sha256) VALUES ($1)",
           [value],
         );
-      }catch{
+      }catch(error){
+        // A timeout or any unrelated SQL failure proves nothing about the CHECK.
+        if(error?.code!=="23514" || error.constraint!=="intelligence_inbox_envelope_probe_check"){
+          throw error;
+        }
         if(!mustReject){
           throw new Error(
             "destination Intelligence migration 019 envelope fingerprint contract violated: "
@@ -109,8 +116,12 @@ export async function assertEnvelopeFingerprintContract(pool,definition){
         );
       }
     }
+    await client.query("DROP TABLE pg_temp.intelligence_inbox_envelope_probe");
+    clean=true;
   }finally{
-    await pool.query("DROP TABLE IF EXISTS intelligence_inbox_envelope_probe");
+    // Closing a failed session also removes its temp table without masking
+    // the original error with a second failing cleanup query.
+    client.release(!clean);
   }
 }
 

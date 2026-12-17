@@ -3,25 +3,14 @@ import assert from "node:assert/strict";
 import {randomBytes} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import pg from "pg";
-import {checkDestination} from "../scripts/etl-connections.mjs";
+import {assertEnvelopeFingerprintContract,checkDestination} from "../scripts/etl-connections.mjs";
 
 test("delivery readiness fails closed when token-link migration 004 is missing",async()=>{
   const calls=[];
   const canonicalDef="CHECK (envelope_sha256 IS NULL OR (length(envelope_sha256) = 64 AND envelope_sha256 ~ '^[0-9a-f]+$'))";
-  // Fake pool that evaluates the canonical CHECK for probe INSERTs.
-  const makePool=(row)=>({
-    query:async(sql,params)=>{
+  const makePool=row=>({
+    query:async sql=>{
       calls.push(sql);
-      if(/^INSERT INTO intelligence_inbox_envelope_probe/.test(sql)){
-        const value=params?.[0];
-        if(value!==null && !/^[0-9a-f]{64}$/.test(String(value))){
-          throw new Error("probe row violates check");
-        }
-        return {rows:[]};
-      }
-      if(/^(CREATE TEMP TABLE|ALTER TABLE intelligence_inbox_envelope_probe|DROP TABLE IF EXISTS)/.test(sql)){
-        return {rows:[]};
-      }
       return {rows:[row]};
     },
   });
@@ -56,6 +45,64 @@ test("delivery readiness fails closed when token-link migration 004 is missing",
   }),{requireEnvelopeFingerprint:true}),/019 envelope fingerprint contract violated/,
   "readiness must not trust a validated CHECK it cannot behaviorally verify");
 });
+const definition = "CHECK (envelope_sha256 IS NULL OR envelope_sha256 ~ '^[0-9a-f]{64}$')";
+
+function probePool(rejectInvalid, failDrop = false) {
+  const calls = [];
+  const releases = [];
+  const client = {
+    async query(sql, params) {
+      calls.push(sql);
+      if (sql.startsWith("INSERT")) {
+        const value = params[0];
+        if (value !== null && !/^[0-9a-f]{64}$/.test(value)) rejectInvalid();
+      }
+      if (sql.startsWith("DROP") && failDrop) throw new Error("drop failed");
+      return { rows: [] };
+    },
+    release(destroy) { releases.push(Boolean(destroy)); },
+  };
+  return {
+    calls, releases,
+    async connect() { return client; },
+    async query() { throw new Error("temporary tables require a dedicated client"); },
+  };
+}
+
+function checkViolation() {
+  throw Object.assign(new Error("check violation"), {
+    code:"23514", constraint:"intelligence_inbox_envelope_probe_check",
+  });
+}
+
+test("all migration 019 probes stay on one client and cleanup is limited to pg_temp", async () => {
+  const pool = probePool(checkViolation);
+  await assertEnvelopeFingerprintContract(pool, definition);
+  assert.equal(pool.calls.filter(sql => sql.startsWith("INSERT")).length, 6);
+  assert.match(pool.calls.at(-1), /^DROP TABLE pg_temp\.intelligence_inbox_envelope_probe$/);
+  assert.deepEqual(pool.releases, [false]);
+});
+
+test("migration 019 refuses unrelated SQL errors on invalid inputs", async () => {
+  for (const error of [
+    Object.assign(new Error("timeout"), {code:"57014"}),
+    Object.assign(new Error("wrong check"), {code:"23514", constraint:"other"}),
+  ]) {
+    const pool = probePool(() => { throw error; });
+    await assert.rejects(assertEnvelopeFingerprintContract(pool, definition), e => e === error);
+    assert.deepEqual(pool.releases, [true]);
+  }
+});
+
+test("failed probes cannot leak session state back into the pool", async () => {
+  const loose = probePool(() => {});
+  await assert.rejects(assertEnvelopeFingerprintContract(loose, definition), /accepts a value/);
+  assert.deepEqual(loose.releases, [true]);
+  const dirty = probePool(checkViolation, true);
+  await assert.rejects(assertEnvelopeFingerprintContract(dirty, definition), /drop failed/);
+  assert.deepEqual(dirty.releases, [true]);
+});
+
 test("temporary PostgreSQL target requires additive 004, 005, 017 and 019 before V2-capable source claims",{
   skip:!process.env.INTELLIGENCE_TEST_DB_URL,
 },async()=>{
@@ -92,6 +139,9 @@ test("temporary PostgreSQL target requires additive 004, 005, 017 and 019 before
     await admin.query("ALTER TABLE intelligence_inbox DROP CONSTRAINT intelligence_inbox_envelope_sha256_check");
     await admin.query(migration019);
     await assert.doesNotReject(checkDestination(pool,{requireEnvelopeFingerprint:true}));
+    // More concurrent probes than pool slots must never share a temporary table.
+    await Promise.all(Array.from({length:6}, () =>
+      checkDestination(pool,{requireEnvelopeFingerprint:true})));
     // The readiness gate must reject every weakened CHECK variant by behavior:
     // wrong length, wrong regex, OR instead of AND, inverted NULL logic.
     const weakenedVariants=[
