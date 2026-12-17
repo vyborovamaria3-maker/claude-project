@@ -100,9 +100,13 @@ class FakePool:
         self.args = args
         self.kwargs = kwargs
         self.close_calls = 0
+        self.open_wait: bool | None = None
 
     def connection(self) -> FakeConnection:
         return self.connection_value
+
+    def open(self, *, wait: bool = False) -> None:
+        self.open_wait = wait
 
     def close(self) -> None:
         self.close_calls += 1
@@ -209,6 +213,7 @@ class PostgresDocumentStoreTests(unittest.TestCase):
         self.assertEqual(created[0].kwargs["max_size"], 8)
         self.assertEqual(created[0].kwargs["max_waiting"], 32)
         self.assertFalse(created[0].kwargs["open"])
+        self.assertFalse(created[0].open_wait)
         store.close()
         store.close()
         self.assertEqual(created[0].close_calls, 1)

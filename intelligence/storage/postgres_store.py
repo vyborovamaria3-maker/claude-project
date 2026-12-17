@@ -47,7 +47,7 @@ class PostgresDocumentStore:
         self._closed = False
         if connect_factory is None:
             try:
-                self._pool = pool_factory(
+                pool = pool_factory(
                     self._dsn,
                     kwargs={"row_factory": dict_row, "connect_timeout": 5},
                     min_size=pool_min_size,
@@ -58,6 +58,10 @@ class PostgresDocumentStore:
                     max_idle=300,
                     open=False,
                 )
+                # open(wait=False) starts the pool's workers without blocking startup
+                # on database availability; the first checkout waits only pool_timeout.
+                pool.open(wait=False)
+                self._pool = pool
             except Exception as exc:
                 raise StorageError("failed to configure PostgreSQL intelligence pool") from exc
 
