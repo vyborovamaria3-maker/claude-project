@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, timedelta
-
 import sqlalchemy as sa
 from alembic import op
 
@@ -20,22 +18,31 @@ def upgrade() -> None:
     )
 
     connection = op.get_bind()
-    rows = connection.execute(
-        sa.text("SELECT payload, created_at FROM subscription_orders WHERE expires_at IS NULL")
-    ).fetchall()
-    for payload, created_at in rows:
-        if isinstance(created_at, str):
-            from datetime import datetime
-
-            created_at = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=UTC)
-        connection.execute(
-            sa.text("UPDATE subscription_orders SET expires_at = :expires_at WHERE payload = :payload"),
-            {"expires_at": created_at + timedelta(minutes=30), "payload": payload},
+    # Backfill from the original creation time, not the migration time.
+    # Retain a database default so older writers that omit the new column
+    # can still insert during a controlled schema-first deployment.
+    if connection.dialect.name == "postgresql":
+        connection.execute(sa.text(
+            "UPDATE subscription_orders SET expires_at = created_at + INTERVAL '30 minutes' "
+            "WHERE expires_at IS NULL"
+        ))
+        op.alter_column(
+            "subscription_orders", "expires_at",
+            existing_type=sa.DateTime(timezone=True),
+            nullable=False, server_default=sa.text("CURRENT_TIMESTAMP + INTERVAL '30 minutes'"),
         )
-
-    op.alter_column("subscription_orders", "expires_at", nullable=False)
+    elif connection.dialect.name == "sqlite":
+        connection.execute(sa.text(
+            "UPDATE subscription_orders SET expires_at = datetime(created_at, '+30 minutes') "
+            "WHERE expires_at IS NULL"
+        ))
+        with op.batch_alter_table("subscription_orders") as batch:
+            batch.alter_column(
+                "expires_at", existing_type=sa.DateTime(timezone=True),
+                nullable=False, server_default=sa.text("(datetime('now', '+30 minutes'))"),
+            )
+    else:
+        raise RuntimeError("Unsupported subscription migration database dialect")
     op.create_index(
         "ix_subscription_orders_status_expires_at",
         "subscription_orders",
@@ -45,4 +52,5 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_subscription_orders_status_expires_at", table_name="subscription_orders")
-    op.drop_column("subscription_orders", "expires_at")
+    with op.batch_alter_table("subscription_orders") as batch:
+        batch.drop_column("expires_at")

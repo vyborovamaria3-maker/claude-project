@@ -42,7 +42,7 @@ type PaidOrder = {
 };
 
 type VerifyPaymentResponse = {
-  status?: "paid" | "pending";
+  status?: "paid" | "pending" | "checkout_closed" | "reconciliation_required";
   error?: string;
   payload?: string;
   login?: string;
@@ -240,6 +240,14 @@ export default function MiniAppPage() {
 
       if (response.status === 202 || data.status === "pending") {
         if (showPending) setStatusMessage("Транзакция пока не подтверждена. Продолжаем проверку…");
+        return;
+      }
+      if (response.status === 409 &&
+          (data.status === "checkout_closed" || data.status === "reconciliation_required")) {
+        setCheckout(current => current?.payload === payload ? null : current);
+        setStatusMessage("Платёжный заказ закрыт. Требуется проверка.");
+        setError("Если вы уже отправили средства, не оплачивайте повторно. Обратитесь в поддержку с подписью транзакции." +
+          (data.paymentSignature ? " Подпись: " + data.paymentSignature : ""));
         return;
       }
       if (!response.ok) throw new Error(data.error || "Не удалось проверить оплату.");
