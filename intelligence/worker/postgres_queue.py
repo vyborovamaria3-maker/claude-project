@@ -227,7 +227,8 @@ class PostgresJobQueue:
                         error = NULL
                     FROM candidate
                     WHERE jobs.id = candidate.id AND jobs.status = %s
-                    RETURNING {_SELECT_COLUMNS}
+                    RETURNING jobs.id, jobs.payload_json, jobs.status, jobs.created_at,
+                              jobs.started_at, jobs.finished_at, jobs.result_document_ids_json, jobs.error
                     """,
                     (
                         JobStatus.QUEUED.value,
