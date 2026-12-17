@@ -18,8 +18,8 @@ from app.db.base import Base
 from app.db.session import create_engine_and_sessionmaker
 from app.metrics import instrument_app
 from app.schemas.token import Message
-from app.services.etl import get_or_create_jobs
 from app.services.cache import close_redis_client
+from app.services.etl import get_or_create_jobs
 from app.services.telegram_runtime import TelegramMonitorManager
 from app.services.users import ensure_admin_user
 
