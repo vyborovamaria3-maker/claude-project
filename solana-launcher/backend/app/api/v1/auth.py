@@ -28,8 +28,10 @@ from app.schemas.user import UserCreate, UserRead
 from app.services.auth import (
     LoginResult,
     build_phantom_message,
+    consume_phantom_nonce,
     create_auth_log,
     generate_nonce,
+    get_or_create_telegram_user,
     get_user_by_telegram_id,
     get_user_by_wallet,
     issue_token_for_user,
@@ -228,6 +230,20 @@ async def phantom_verify(
             detail="Invalid credentials",
         ) from None
 
+    consumed = await consume_phantom_nonce(
+        session,
+        user_id=user.id,
+        nonce=payload.nonce,
+        now=datetime.now(UTC),
+    )
+    if not consumed:
+        await session.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid credentials",
+        ) from None
+
+    # Keep the ORM identity map consistent with the conditional SQL UPDATE.
     user.nonce = None
     user.nonce_expires_at = None
     user = await sync_login_metadata(session, user, ip_address=ip_address, source="phantom")
@@ -270,30 +286,20 @@ async def telegram_verify(
         ) from None
 
     telegram_id = str(user_data["id"])
-    user = await get_user_by_telegram_id(session, telegram_id)
-    if user is not None and not user.is_active:
+    user = await get_or_create_telegram_user(
+        session,
+        telegram_id=telegram_id,
+        username=user_data.get("username"),
+        first_name=user_data.get("first_name"),
+        last_name=user_data.get("last_name"),
+        photo_url=user_data.get("photo_url"),
+    )
+
+    if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         ) from None
-    if user is None:
-        from app.models.user import User
-
-        user = User(
-            telegram_id=telegram_id,
-            telegram_username=user_data.get("username"),
-            first_name=user_data.get("first_name"),
-            last_name=user_data.get("last_name"),
-            photo_url=user_data.get("photo_url"),
-            is_active=True,
-        )
-        session.add(user)
-        await session.flush()
-    else:
-        user.telegram_username = user_data.get("username")
-        user.first_name = user_data.get("first_name")
-        user.last_name = user_data.get("last_name")
-        user.photo_url = user_data.get("photo_url")
 
     user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
     result = await issue_token_for_user(session, user, settings)
@@ -382,6 +388,12 @@ async def link_identity(
         return UserRead.model_validate(current_user)
 
     if payload.init_data:
+        await _rate_limit(
+            request,
+            key=make_limit_key("link", "telegram", ip_address, current_user.id),
+            limit=settings.auth_verify_rate_limit,
+            window_seconds=settings.auth_rate_limit_window_seconds,
+        )
         try:
             user_data, _ = verify_telegram_init_data(
                 init_data=payload.init_data,
@@ -445,6 +457,12 @@ async def telegram_callback(
 ) -> TelegramCallbackResponse:
     settings: Settings = request.app.state.settings
     ip_address = get_client_ip(request)
+    await _rate_limit(
+        request,
+        key=make_limit_key("telegram", "callback", ip_address or "unknown"),
+        limit=settings.auth_verify_rate_limit,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
 
     try:
         user_data, _ = verify_telegram_init_data(
@@ -467,30 +485,20 @@ async def telegram_callback(
 
     telegram_id = str(user_data["id"])
 
-    user = await get_user_by_telegram_id(session, telegram_id)
-    if user is not None and not user.is_active:
+    user = await get_or_create_telegram_user(
+        session,
+        telegram_id=telegram_id,
+        username=user_data.get("username"),
+        first_name=user_data.get("first_name"),
+        last_name=user_data.get("last_name"),
+        photo_url=user_data.get("photo_url"),
+    )
+
+    if not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",
         ) from None
-    if user is None:
-        from app.models.user import User
-
-        user = User(
-            telegram_id=telegram_id,
-            telegram_username=user_data.get("username"),
-            first_name=user_data.get("first_name"),
-            last_name=user_data.get("last_name"),
-            photo_url=user_data.get("photo_url"),
-            is_active=True,
-        )
-        session.add(user)
-        await session.flush()
-    else:
-        user.telegram_username = user_data.get("username")
-        user.first_name = user_data.get("first_name")
-        user.last_name = user_data.get("last_name")
-        user.photo_url = user_data.get("photo_url")
 
     user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
     result = await issue_token_for_user(session, user, settings)
