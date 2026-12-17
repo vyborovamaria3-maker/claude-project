@@ -8,6 +8,7 @@ import type { ChainQualityHistoryPoint } from "./chain/quality";
 import type { PersistedClusterHistory, TemporalSignalSnapshot, WalletClusterPersistence } from "./chain/quality-v3";
 import type { RecurringDevWalletInput } from "./dev-history";
 import { ensureFomoSnapshotSchema } from "./fomo-snapshot-schema";
+import { MARKET_TRADE_AGGREGATE_SQL, OVERVIEW_TIME_RANGE_INDEX_SQL } from "./overview-aggregate-sql";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -277,6 +278,9 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_market_events_kind_time ON market_events(kind, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_mint_time ON market_events(mint, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_trader_time ON market_events(trader, observed_at DESC);
+    ${OVERVIEW_TIME_RANGE_INDEX_SQL}
+    CREATE INDEX IF NOT EXISTS idx_market_events_migration_mint
+      ON market_events(mint) WHERE kind = 'migration' AND mint IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS migration_xlsx_files (
       file_path TEXT PRIMARY KEY,
@@ -480,6 +484,9 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_twitter_social_contract ON twitter_social_discoveries(contract_address, discovered_at DESC);
     CREATE INDEX IF NOT EXISTS idx_twitter_social_created ON twitter_social_discoveries(account_created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_twitter_social_type_created ON twitter_social_discoveries(subject_type, account_created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_twitter_social_discovered ON twitter_social_discoveries(discovered_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_twitter_social_timeline
+      ON twitter_social_discoveries(COALESCE(account_created_at, discovered_at));
 
     CREATE TABLE IF NOT EXISTS database_analytics_snapshots (
       snapshot_key TEXT PRIMARY KEY,
@@ -1593,33 +1600,14 @@ export function persistMarketEvent(event: MarketEventInsert): boolean {
 }
 
 export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggregateRow {
-  const db = getDb();
+  const db = getReadOnlyDb();
   const launched = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'launch' AND observed_at >= ?`).get(sinceMs) as { count: number };
   const migrated = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'migration' AND observed_at >= ?`).get(sinceMs) as { count: number };
-  const trade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS totalVolumeSol,
-       COUNT(DISTINCT trader) AS totalTraders,
-       COUNT(DISTINCT mint) AS activeTokens
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?`
-  ).get(sinceMs) as { totalVolumeSol: number; totalTraders: number; activeTokens: number };
-  const preTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint NOT IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
-  const postTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
+  const trade = db.prepare(MARKET_TRADE_AGGREGATE_SQL).get(sinceMs) as {
+    totalVolumeSol: number; totalTraders: number; activeTokens: number;
+    beforeMigrationVolumeSol: number; afterMigrationVolumeSol: number;
+    beforeMigrationTraders: number; afterMigrationTraders: number;
+  };
   const newWallets = db.prepare(
     `SELECT COUNT(*) AS count
      FROM wallet_stats
@@ -1639,11 +1627,11 @@ export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggre
     launched: launched.count,
     migrated: migrated.count,
     totalVolumeSol: trade.totalVolumeSol,
-    beforeMigrationVolumeSol: preTrade.volumeSol,
-    afterMigrationVolumeSol: postTrade.volumeSol,
+    beforeMigrationVolumeSol: trade.beforeMigrationVolumeSol,
+    afterMigrationVolumeSol: trade.afterMigrationVolumeSol,
     totalTraders: trade.totalTraders,
-    beforeMigrationTraders: preTrade.traders,
-    afterMigrationTraders: postTrade.traders,
+    beforeMigrationTraders: trade.beforeMigrationTraders,
+    afterMigrationTraders: trade.afterMigrationTraders,
     newWallets: newWallets.count,
     activeTokens: trade.activeTokens,
     avgMarketCapSol: marketCap.avgMarketCapSol ?? 0,
@@ -1659,7 +1647,7 @@ export function getMarketEventSeries(sinceMs: number, intervalMs: number): Array
   traders: number;
   activeTokens: number;
 }> {
-  const rows = getDb().prepare(
+  const rows = getReadOnlyDb().prepare(
     `SELECT
        CAST((observed_at / ?) AS INTEGER) * ? AS bucket,
        SUM(CASE WHEN kind = 'launch' THEN 1 ELSE 0 END) AS launched,
@@ -1686,7 +1674,7 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
   bucket: number;
   wallets: number;
 }> {
-  const rows = getDb().prepare(
+  const rows = getReadOnlyDb().prepare(
     `SELECT
        CAST((first_seen / ?) AS INTEGER) * ? AS bucket,
        COUNT(*) AS wallets
@@ -1701,8 +1689,13 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
   return rows;
 }
 
+// The overview only needs to know whether any local data exists.
+export function hasMarketEvents(): boolean {
+  return getReadOnlyDb().prepare("SELECT 1 FROM market_events LIMIT 1").get() !== undefined;
+}
+
 export function getMarketCollectorStatus(): { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number } {
-  const row = getDb().prepare(
+  const row = getReadOnlyDb().prepare(
     `SELECT
        COUNT(*) AS events,
        MAX(observed_at) AS lastEventAt,

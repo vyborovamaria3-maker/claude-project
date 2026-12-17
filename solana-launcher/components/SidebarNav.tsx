@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useMemo } from "react";
 import {
   BarChart3,
@@ -53,6 +53,8 @@ export default function SidebarNav() {
   const { t } = useI18n();
   const translate = (key: string) => t(key as Parameters<typeof t>[0]);
   const pathname = usePathname();
+  const router = useRouter();
+  const prefetchRoute = (href: string) => router.prefetch(href);
 
   const activeTab: SiteNavMode = useMemo(
     () => (
@@ -99,6 +101,10 @@ export default function SidebarNav() {
               <Link
                 key={tab.id}
                 href={tab.href}
+                prefetch={false}
+                onMouseEnter={() => prefetchRoute(tab.href)}
+                onFocus={() => prefetchRoute(tab.href)}
+                onTouchStart={() => prefetchRoute(tab.href)}
                 aria-label={translate(tab.labelKey)}
                 data-tag={tab.tag}
                 className={clsx(siteDesign.buttonClasses.tab, active ? tab.activeClassName : tab.inactiveClassName)}
@@ -119,6 +125,10 @@ export default function SidebarNav() {
             <Link
               key={item.href}
               href={item.href}
+              prefetch={false}
+              onMouseEnter={() => prefetchRoute(item.href)}
+              onFocus={() => prefetchRoute(item.href)}
+              onTouchStart={() => prefetchRoute(item.href)}
               aria-label={item.href === "/tg-collector" ? "TG Collector" : translate(item.labelKey)}
               aria-current={active ? "page" : undefined}
               data-tag={item.tag}

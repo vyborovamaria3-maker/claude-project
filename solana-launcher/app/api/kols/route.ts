@@ -56,6 +56,21 @@ function parseBoolean(value: string | null) {
   return value === "1" || value === "true";
 }
 
+type KolQueryOptions = {
+  query: string;
+  timeframe: 1 | 7 | 30;
+  limit: number;
+  minConfidence: number;
+  verifiedOnly: boolean;
+  exactQuery: boolean;
+};
+
+const KOL_RESPONSE_TTL_MS = 20_000;
+const KOL_RESPONSE_MAX_STALE_MS = 120_000;
+const KOL_RESPONSE_MAX_ENTRIES = 64;
+const kolResponseCache = new Map<string, { payload: KolListResponse; cachedAt: number }>();
+const kolRequestsInFlight = new Map<string, Promise<KolListResponse>>();
+
 function canonicalizeProfileForPersistence(profile: KolProfile): KolProfile {
   return {
     ...profile,
@@ -212,29 +227,73 @@ async function mergeTradeCoverage(payload: KolListResponse) {
   }
 }
 
-export async function GET(request: NextRequest) {
-  const params = request.nextUrl.searchParams;
-  const query = params.get("query")?.trim() || "";
-  const timeframe = parseTimeframe(params.get("timeframe"));
-  const limit = Number(params.get("limit") || 100);
-  const minConfidence = Number(params.get("minConfidence") || 0);
+async function refreshKols(key: string, options: KolQueryOptions): Promise<KolListResponse> {
+  const pending = kolRequestsInFlight.get(key);
+  if (pending) return pending;
 
-  try {
-    const payload = await getKols({
-      query,
-      timeframe,
-      limit: Number.isFinite(limit) ? limit : 100,
-      minConfidence: Number.isFinite(minConfidence) ? minConfidence : 0,
-      verifiedOnly: parseBoolean(params.get("verifiedOnly")),
-    });
-    await persistKols(payload, Boolean(query));
+  const request = (async () => {
+    const { exactQuery, ...queryOptions } = options;
+    const payload = await getKols(queryOptions);
+    await persistKols(payload, exactQuery);
     await Promise.all([
       mergeInternalMetrics(payload),
       mergeTradeCoverage(payload),
     ]);
-    return NextResponse.json(payload, {
-      headers: { "cache-control": "private, no-store, max-age=0" },
-    });
+
+    kolResponseCache.delete(key);
+    kolResponseCache.set(key, { payload, cachedAt: Date.now() });
+    while (kolResponseCache.size > KOL_RESPONSE_MAX_ENTRIES) {
+      const oldestKey = kolResponseCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      kolResponseCache.delete(oldestKey);
+    }
+    return payload;
+  })().finally(() => {
+    kolRequestsInFlight.delete(key);
+  });
+
+  kolRequestsInFlight.set(key, request);
+  return request;
+}
+
+export async function GET(request: NextRequest) {
+  const startedAt = performance.now();
+  const params = request.nextUrl.searchParams;
+  const query = params.get("query")?.trim() || "";
+  const timeframe = parseTimeframe(params.get("timeframe"));
+  const rawLimit = Number(params.get("limit") || 100);
+  const rawMinConfidence = Number(params.get("minConfidence") || 0);
+  const options: KolQueryOptions = {
+    query,
+    timeframe,
+    limit: Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, rawLimit)) : 100,
+    minConfidence: Number.isFinite(rawMinConfidence) ? Math.max(0, Math.min(100, rawMinConfidence)) : 0,
+    verifiedOnly: parseBoolean(params.get("verifiedOnly")),
+    exactQuery: Boolean(query),
+  };
+  const key = JSON.stringify(options);
+  const cached = kolResponseCache.get(key);
+  const age = cached ? Date.now() - cached.cachedAt : Number.POSITIVE_INFINITY;
+  const headers = (cacheState: "HIT" | "STALE" | "MISS") => ({
+    "cache-control": "private, no-store, max-age=0",
+    "X-Data-Cache": cacheState,
+    "Server-Timing": `kols;dur=${Math.max(0, performance.now() - startedAt).toFixed(1)}`,
+  });
+
+  try {
+    if (cached && age < KOL_RESPONSE_TTL_MS) {
+      return NextResponse.json(cached.payload, { headers: headers("HIT") });
+    }
+
+    if (cached && age < KOL_RESPONSE_MAX_STALE_MS) {
+      void refreshKols(key, options).catch((error) => {
+        console.warn("[kols] Background refresh failed:", error);
+      });
+      return NextResponse.json(cached.payload, { headers: headers("STALE") });
+    }
+
+    const payload = await refreshKols(key, options);
+    return NextResponse.json(payload, { headers: headers("MISS") });
   } catch (error) {
     return NextResponse.json(
       {
