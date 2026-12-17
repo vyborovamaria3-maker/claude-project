@@ -44,3 +44,9 @@ Scope: POTAPoff monorepo, main at 280f7e88041f02ef09f637453f62006182d3dbbe. Stat
 - Market trade statistics combine three queries into one conditional aggregate with deduplicated historical migration membership. Retains the old semantics for null mints, distinct traders, historical migration membership and empty windows. The remaining launch/migration, wallet and market-cap queries are unchanged.
 - Twitter social totals combine twelve separate count queries into a single conditional aggregate. Top contracts, recent discoveries and chart series are unchanged. This reduces SQL statement count for these two functions from 22 to 9, not a measured latency claim. Conditional aggregation may change index selection; benchmark against representative datasets before deployment.
 - Added fixture regressions covering duplicate migration events, nulls, historical membership, empty windows, duplicate social contracts and timestamp boundaries. No new indexes or database migrations in this pass.
+
+## Sixth pass — wallet analytics read path
+
+- Default PnL/ROI and other non-token-derived sorts no longer aggregate all wallet_token_stats before pagination. The existing page-only enrichment still supplies the same displayed token statistics. Token-derived sorting retains its full rollup to preserve ranking semantics. Added deterministic wallet address tie-breaker for stable pagination.
+- Parsed-token trade aggregation restricts both UNION ALL branches to the selected 100 token rows before aggregation while preserving the authoritative-fill anti-join and duplicate semantics.
+- Existing revision guards, page limits, rate limits, response fields and read-only access remain intact. Added regression assertions for three sort modes and EXPLAIN QUERY PLAN checking that default sorting avoids the global token rollup. No production query plan or latency measurements yet.

@@ -19,6 +19,7 @@ require("ts-node").register({
 const fs = require("node:fs");
 const path = require("node:path");
 const { getWalletSummaryStatus, rebuildWalletSummary, parseWalletPageSize, parseWalletPageOffset } = require("../lib/trade/wallet-summary.ts");
+const { walletPageTokenRollup } = require("../lib/trade/wallet-page-sql.ts");
 const db = new Database(":memory:");
 
 try {
@@ -58,10 +59,25 @@ try {
   assert.match(walletRoute, /bundle_rows: "token_rollup\.bundle_rows"/);
   assert.match(walletRoute, /MAX_RESPONSE_CACHE_ENTRIES = 100/);
 
+  db.exec(`
+    CREATE TABLE wallet_token_stats(address TEXT,pnl_sol REAL,bundle_id TEXT);
+    INSERT INTO wallet_token_stats VALUES ('wallet-A',1,'x'),('wallet-A',-1,NULL),('wallet-B',2,NULL);
+  `);
   const first = rebuildWalletSummary(db);
   assert.equal(first.rebuilt, true);
   assert.equal(first.rows, 2);
   assert.equal(getWalletSummaryStatus(db).ready, true);
+
+  for (const sort of ["avg_pnl", "chain_win_rate", "bundle_rows"]) {
+    const rollup = walletPageTokenRollup(sort);
+    const order = sort === "avg_pnl" ? "m.avg_pnl" : sort === "chain_win_rate" ? rollup.winRate : rollup.bundleRows;
+    const sql = `SELECT m.wallet FROM database_wallet_summary m ${rollup.join}
+      GROUP BY ${rollup.groupBy} ORDER BY (${order} IS NULL), ${order} DESC, m.wallet ASC LIMIT 1`;
+    assert.equal(db.prepare(sql).get().wallet, sort === "chain_win_rate" ? "wallet-B" : "wallet-A");
+    const plan = db.prepare("EXPLAIN QUERY PLAN " + sql).all().map(row => row.detail).join(" ");
+    if (sort === "avg_pnl") assert.doesNotMatch(plan, /wallet_token_stats|token_rollup/);
+    else assert.match(plan, /wallet_token_stats|token_rollup/);
+  }
 
   const walletA = db.prepare("SELECT avg_pnl, reports, total_rockets FROM database_wallet_summary WHERE wallet = ?").get("wallet-A");
   assert.equal(walletA.avg_pnl, 15);
