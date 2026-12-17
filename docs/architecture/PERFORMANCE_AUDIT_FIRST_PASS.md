@@ -1,0 +1,21 @@
+# Performance audit — first pass
+
+Scope: POTAPoff monorepo, main at 280f7e88041f02ef09f637453f62006182d3dbbe. Static findings only; no production timings or DB plans have been collected.
+
+## Changes in this branch
+
+- Admin database explorer: reuse overview source summary instead of a duplicate API request; table selection, search and pagination refresh only the explorer; keep explicit page refresh and source changes as full dashboard refreshes.
+- Admin source summary and table list: batch PostgreSQL catalog estimates per source rather than one query per table. SQLite semantics unchanged.
+- Global search and relation graph: omit unused exact pagination counts. The public table endpoint still returns its original totals and masking.
+- Reuse number formatters in admin table rendering.
+- Add targeted query-count and pagination/masking regression tests.
+
+## Remaining audit sequence
+
+1. Measure cold/warm navigation and data-ready times by route; record HTTP request count, payload size, p50/p95/p99, errors and browser main-thread time. Use disposable fixtures, not production data.
+2. Admin: measure domain exact counts, inventory, preview fan-out and source health; split initial data from secondary sections, add bounded concurrency where justified, and retain explicit freshness/errors.
+3. Solana Launcher: profile market overview, dashboard, trade, wallets, X/Telegram Intelligence and launcher tabs; inspect custom query client, route bundles, polling, WebSocket cleanup and deduplication. Never cache trading actions or auth across users.
+4. X/TG collectors and Node/Python Intelligence: inspect queue lag, query plans, pagination, pool waits, external latency and producer/consumer isolation. Preserve source ownership, outbox atomicity, and provenance.
+5. Subscription API/web and Telegram miniapp: profile auth, plan reads, subscription and wallet flows; keep payments and entitlement reads correct. Review memecoin-intelligence separately.
+6. For PostgreSQL use EXPLAIN (ANALYZE, BUFFERS) only on safe fixtures; for SQLite use EXPLAIN QUERY PLAN. Add indexes only after demonstrating a bottleneck and checking migration/rollback cost. No live RPC, credentials, migrations or deployment for this audit.
+7. Run applicable unit/integration/browser tests and compare before/after under identical data and load. Provisional targets: warm navigation <= 200 ms, simple read API p95 <= 300 ms, indexed DB queries p95 <= 50 ms; revise using baseline and workload. Do not equate fewer queries with a measured latency improvement.
