@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import {
   baseUnitsToDecimal, buildSolanaPayUrl, decimalToBaseUnits,
-  findVerifiedSolanaPayment, generatePaymentReference, validateRecipientWallet,
+  findVerifiedSolanaPayment, generatePaymentReference, validateRecipientWallet, USDT_SOLANA_MINT,
 } from "./solana-pay";
 
 afterEach(() => {
@@ -338,5 +338,88 @@ describe("finalized payment evidence", () => {
     } as never);
     expect(await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString())))
       .toBeNull();
+  });
+});
+
+
+describe("USDT finalized transfer evidence", () => {
+  const tokenProgram = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+  const sourceAccount = Keypair.fromSeed(new Uint8Array(32).fill(10)).publicKey;
+  const merchantAccount = Keypair.fromSeed(new Uint8Array(32).fill(11)).publicKey;
+  const amount = 50_000_000;
+  const fixtureNow = Math.floor(Date.now() / 1000);
+
+  function fixture(options: {
+    checked?: boolean;
+    referenceIncluded?: boolean;
+    mint?: string;
+    owner?: string;
+    decimals?: number;
+    transferred?: number;
+    balanceDelta?: number;
+    finalized?: boolean;
+  } = {}) {
+    const {
+      checked = true, referenceIncluded = true, mint = USDT_SOLANA_MINT,
+      owner = recipient, decimals = 6, transferred = amount,
+      balanceDelta = amount, finalized = true,
+    } = options;
+    const data = new Uint8Array(checked ? 10 : 9);
+    data[0] = checked ? 12 : 3;
+    new DataView(data.buffer).setBigUint64(1, BigInt(transferred), true);
+    if (checked) data[9] = decimals;
+    const accounts = checked ? [1, 3, 2, 0] : [1, 2, 0];
+    if (referenceIncluded) accounts.push(4);
+    const balance = {
+      accountIndex: 2, mint, owner,
+      uiTokenAmount: { amount: "100000000", decimals, uiAmount: null, uiAmountString: "" },
+    };
+    vi.spyOn(Connection.prototype, "getSignaturesForAddress").mockResolvedValueOnce([{
+      ...signatureInfo(paymentSignature, fixtureNow),
+      confirmationStatus: finalized ? "finalized" : "confirmed",
+    }] as never);
+    vi.spyOn(Connection.prototype, "getTransaction").mockResolvedValue({
+      transaction: { message: {
+        accountKeys: [
+          payer, sourceAccount, merchantAccount, new PublicKey(mint),
+          new PublicKey(reference), tokenProgram,
+        ],
+        header: { numRequiredSignatures: 1, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: 3 },
+        instructions: [{ programIdIndex: 5, accounts, data: encodeBase58(data) }],
+      } },
+      meta: { err: null, postTokenBalances: [balance] },
+    } as never);
+    vi.spyOn(Connection.prototype, "getParsedTransaction").mockResolvedValue({
+      blockTime: fixtureNow,
+      transaction: { message: { instructions: [] } },
+      meta: {
+        err: null, preTokenBalances: [balance],
+        postTokenBalances: [{
+          ...balance,
+          uiTokenAmount: { ...balance.uiTokenAmount, amount: String(100_000_000 + balanceDelta) },
+        }],
+      },
+    } as never);
+    return findVerifiedSolanaPayment({
+      ...request(new Date((fixtureNow - 60) * 1000).toISOString()),
+      currency: "USDT", totalAmount: amount,
+    });
+  }
+
+  it.each([true, false])("accepts exact referenced SPL payment (checked=%s)", async (checked) => {
+    expect(await fixture({ checked })).toBe(paymentSignature);
+  });
+
+  it.each([
+    { referenceIncluded: false },
+    { mint: SystemProgram.programId.toBase58() },
+    { owner: payer.toBase58() },
+    { decimals: 9 },
+    { transferred: amount - 1 },
+    { balanceDelta: amount - 1 },
+    { balanceDelta: amount + 1 },
+    { finalized: false },
+  ])("rejects incomplete or mismatched payment evidence: %j", async (options) => {
+    expect(await fixture(options)).toBeNull();
   });
 });
