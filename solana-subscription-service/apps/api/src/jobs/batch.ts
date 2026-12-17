@@ -27,14 +27,17 @@ export async function processKeysetBatches<T extends { id: string }>(
     const workers = Array.from({ length: Math.min(concurrency, batch.length) }, async () => {
       while (next < batch.length) {
         const index = next++;
-        await processItem(batch[index]);
+        const item = batch[index];
+        if (item !== undefined) await processItem(item);
       }
     });
     const results = await Promise.allSettled(workers);
     const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
     if (failed) throw failed.reason;
     processed += batch.length;
-    afterId = batch[batch.length - 1].id;
+    const lastItem = batch[batch.length - 1];
+    if (!lastItem) break;
+    afterId = lastItem.id;
     if (batch.length < batchSize) break;
   }
   return processed;
