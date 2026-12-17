@@ -1,8 +1,7 @@
 import pytest
-from pydantic import ValidationError
-
 from app.core.config import Settings
 from app.db.session import create_engine_and_sessionmaker
+from pydantic import ValidationError
 
 
 SECRET = "a9f4c2e8d7b1f6a3c9e5d2b8f7a4c1e9d6b3f8a2c5e7d4b9a1f3c6e8d2b7a5c9"
@@ -28,7 +27,7 @@ def test_postgres_engine_uses_bounded_pool_options():
         assert engine.pool._max_overflow == 3
         assert engine.pool._timeout == 12
         assert engine.pool._recycle == 900
-        assert engine.pool._use_lifo is True
+        assert engine.pool._pool.use_lifo is True
     finally:
         # Engine has not opened a network connection in this unit test.
         import asyncio
