@@ -44,6 +44,40 @@ test("real PostgreSQL: migration replay, parallel leases, restart fencing, trans
     // concurrent index DDL must run outside a transaction and individually.
     const migrationClient = await getPool().connect();
     try {
+      const indexMigration = migrationFiles.find(file =>
+        file.filename === "051_intelligence_query_indexes.sql");
+      assert(indexMigration, "The concurrent index migration must be in the catalog");
+      const previousMigrations = migrationFiles.slice(0, migrationFiles.indexOf(indexMigration));
+      await runMigrations(migrationClient, previousMigrations);
+
+      // Inject a failure after PostgreSQL has committed the first concurrent
+      // index build, but before the migration can record its checksum.
+      let builtFirstIndex = false;
+      await assert.rejects(runMigrations({
+        query: async (sql, params) => {
+          const result = await migrationClient.query(sql, params);
+          if (/^CREATE INDEX CONCURRENTLY idx_ip_relation_evidence_relation_created\b/m.test(sql)) {
+            builtFirstIndex = true;
+            throw new Error("fixture interruption after first concurrent index");
+          }
+          return result;
+        },
+      }, migrationFiles), /fixture interruption after first concurrent index/);
+      assert(builtFirstIndex);
+      const partial = await migrationClient.query(
+        "SELECT filename FROM schema_migrations WHERE filename=$1",
+        [indexMigration.filename],
+      );
+      assert.equal(partial.rows.length, 0, "Incomplete migration must not be marked applied");
+      const firstIndex = await migrationClient.query(
+        "SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid " +
+        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=$1",
+        ["idx_ip_relation_evidence_relation_created"],
+      );
+      assert.equal(firstIndex.rows[0]?.indisvalid, true);
+
+      // Retry must replace the partially built index and complete the ledger.
+      // A third run proves that the completed migration is not replayed.
       await runMigrations(migrationClient, migrationFiles);
       await runMigrations(migrationClient, migrationFiles);
       const ledger = await migrationClient.query("SELECT filename, checksum FROM schema_migrations");
