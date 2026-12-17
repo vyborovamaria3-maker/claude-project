@@ -20,6 +20,11 @@ from app.services.kol_intelligence import _as_utc, canonical_kol_event_rows
 from app.services.kol_metrics import _fifo_realized, utcnow
 
 
+def _utc_isoformat(value: datetime | None) -> str | None:
+    normalized = _as_utc(value)
+    return normalized.isoformat() if normalized is not None else None
+
+
 def _median_datetime(values: list[datetime]) -> datetime:
     ordered = sorted(values)
     middle = len(ordered) // 2
@@ -253,14 +258,14 @@ async def build_kol_wallet_scores(
                 "consistencySampleTrades": closed,
                 "historyComplete": history_complete,
                 "lastSuccessfulSyncAt": (
-                    _as_utc(sync_state.last_success_at).isoformat()
-                    if sync_state and sync_state.last_success_at
+                    _utc_isoformat(sync_state.last_success_at)
+                    if sync_state
                     else None
                 ),
                 "lastSyncStatus": sync_state.status if sync_state else None,
                 "lastSyncAttemptAt": (
-                    _as_utc(sync_state.last_attempt_at).isoformat()
-                    if sync_state and sync_state.last_attempt_at
+                    _utc_isoformat(sync_state.last_attempt_at)
+                    if sync_state
                     else None
                 ),
                 "winRatePct": round(win_rate, 2) if win_rate is not None else None,
