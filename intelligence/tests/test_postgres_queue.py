@@ -75,6 +75,24 @@ class ConnectFactory:
         return self.connections.pop(0)
 
 
+class FakePool:
+    def __init__(self, connection: FakeConnection, *args: Any, **kwargs: Any) -> None:
+        self.connection_value = connection
+        self.args = args
+        self.kwargs = kwargs
+        self.open_wait: bool | None = None
+        self.close_calls = 0
+
+    def open(self, *, wait: bool = False) -> None:
+        self.open_wait = wait
+
+    def connection(self) -> FakeConnection:
+        return self.connection_value
+
+    def close(self) -> None:
+        self.close_calls += 1
+
+
 class PostgresJobQueueTests(unittest.TestCase):
     def test_submit_uses_jsonb_and_returns_queued_job(self) -> None:
         connection = FakeConnection([FakeResult(one=job_row())])
@@ -176,6 +194,31 @@ class PostgresJobQueueTests(unittest.TestCase):
         )
         with self.assertRaises(QueueError):
             queue.get("job-1")
+
+    def test_default_queue_uses_bounded_lazy_pool_and_closes_it(self) -> None:
+        connection = FakeConnection([FakeResult(one=job_row())])
+        created: list[FakePool] = []
+
+        def pool_factory(*args: Any, **kwargs: Any) -> FakePool:
+            pool = FakePool(connection, *args, **kwargs)
+            created.append(pool)
+            return pool
+
+        queue = PostgresJobQueue("postgresql://db/intelligence", pool_factory=pool_factory)
+        self.assertEqual(queue.get("job-1").id, "job-1")
+        self.assertEqual(created[0].kwargs["max_size"], 4)
+        self.assertEqual(created[0].kwargs["max_waiting"], 32)
+        self.assertFalse(created[0].open_wait)
+        queue.close()
+        queue.close()
+        self.assertEqual(created[0].close_calls, 1)
+        with self.assertRaises(QueueError):
+            queue.get("job-1")
+
+    def test_pool_configuration_rejects_unsafe_sizes(self) -> None:
+        for kwargs in ({"pool_min_size": 5, "pool_max_size": 4}, {"pool_max_size": 0}, {"pool_timeout": float("inf")}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                PostgresJobQueue("postgresql://db/intelligence", **kwargs)
 
     def test_connection_error_does_not_expose_dsn_or_driver_message(self) -> None:
         class FailingFactory:

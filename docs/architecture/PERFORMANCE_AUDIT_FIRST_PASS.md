@@ -80,3 +80,9 @@ Regression tests were added for the infrastructure and collector changes. GitHub
 - Subscription plan TTL cache now uses a generation guard: clearing a cache while a database read is in flight prevents that stale response from repopulating the cleared cache. Existing callers awaiting the old request still receive its result; only the cache write is invalidated.
 - Telegram notification delivery now returns an explicit boolean. Renewal reminders are marked sent only after the send path succeeds; failed sends remain eligible for the next maintenance cycle and are still written to the notification log. Other callers may continue to ignore the result without changing their response behavior.
 - Intelligence psycopg pool checkout timeouts are translated to the store's stable StorageError contract rather than leaking pool/connection details. Added a regression test for timeout error wrapping.
+
+
+## Eleventh pass — PostgreSQL queue connection reuse
+
+- Intelligence's PostgreSQL job queue now uses its own lazy bounded psycopg pool (1–4 connections, max 32 waiters, 5-second checkout/connect timeouts, 30-minute lifetime and 5-minute idle recycle). High-frequency claim, status and result operations no longer establish a new TCP connection for every operation. Queue and document pools are both closed by the existing runtime lifecycle.
+- Added queue-pool lifecycle/configuration tests and closed both worker pools in the live integration test. The separate queue pool has a smaller cap than the document pool to bound aggregate database pressure.

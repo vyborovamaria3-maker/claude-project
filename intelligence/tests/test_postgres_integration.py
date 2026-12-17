@@ -84,6 +84,8 @@ class PostgresIntegrationTests(unittest.TestCase):
     def test_two_workers_claim_distinct_jobs_with_skip_locked(self) -> None:
         queue_a = PostgresJobQueue(self.dsn)
         queue_b = PostgresJobQueue(self.dsn)
+        self.addCleanup(queue_a.close)
+        self.addCleanup(queue_b.close)
         submitted = {
             queue_a.submit({"provider": "web", "query": "https://example.com/a"}).id,
             queue_a.submit({"provider": "web", "query": "https://example.com/b"}).id,

@@ -8,6 +8,7 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 from psycopg.types.json import Jsonb
 
 from intelligence.errors.exceptions import QueueError
@@ -27,15 +28,54 @@ class PostgresJobQueue:
         self,
         dsn: str,
         *,
-        connect_factory: Callable[..., Any] = psycopg.connect,
+        connect_factory: Callable[..., Any] | None = None,
+        pool_factory: Callable[..., Any] = ConnectionPool,
+        pool_min_size: int = 1,
+        pool_max_size: int = 4,
+        pool_timeout: float = 5.0,
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("PostgreSQL DSN must be a non-empty string")
+        if pool_min_size < 0 or pool_max_size < 1 or pool_min_size > pool_max_size:
+            raise ValueError("invalid PostgreSQL queue pool size")
+        if not isinstance(pool_timeout, (int, float)) or not 0 < pool_timeout < float("inf"):
+            raise ValueError("PostgreSQL queue pool timeout must be positive and finite")
         self._dsn = dsn.strip()
         self._connect_factory = connect_factory
+        self._pool = None
+        self._closed = False
+        if connect_factory is None:
+            pool = None
+            try:
+                pool = pool_factory(
+                    self._dsn,
+                    kwargs={"row_factory": dict_row, "connect_timeout": 5},
+                    min_size=pool_min_size,
+                    max_size=pool_max_size,
+                    timeout=pool_timeout,
+                    max_waiting=32,
+                    max_lifetime=1800,
+                    max_idle=300,
+                    open=False,
+                )
+                pool.open(wait=False)
+                self._pool = pool
+            except Exception as exc:
+                if pool is not None:
+                    try:
+                        pool.close()
+                    except Exception:
+                        pass
+                raise QueueError("failed to configure PostgreSQL intelligence queue pool") from exc
 
     def close(self) -> None:
-        """Connections are short-lived; retained for runtime lifecycle compatibility."""
+        """Close the shared queue pool; safe to call repeatedly during shutdown."""
+        if self._closed:
+            return
+        self._closed = True
+        pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.close()
 
     def submit(self, payload: dict) -> IntelligenceJob:
         if not isinstance(payload, dict):
@@ -209,6 +249,12 @@ class PostgresJobQueue:
             raise QueueError("failed to claim PostgreSQL intelligence job") from exc
 
     def _connect(self) -> Any:
+        if self._closed:
+            raise QueueError("PostgreSQL intelligence queue is closed")
+        if self._pool is not None:
+            return self._pool.connection()
+        if self._connect_factory is None:
+            raise QueueError("PostgreSQL intelligence queue pool is unavailable")
         try:
             return self._connect_factory(
                 self._dsn,
