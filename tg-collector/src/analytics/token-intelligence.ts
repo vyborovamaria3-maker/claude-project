@@ -47,50 +47,53 @@ export async function syncMessageTokenCandidates(
     "OR (candidate_type='ticker' AND NOT(candidate_key=ANY($5::text[]))))",
     [sourceId, messageId, ANALYSIS_VERSION, addresses, tickers],
   );
-  await tx.query(
+  const removed = await tx.query<{ticker: string}>(
     "DELETE FROM tg_ticker_mentions WHERE source_id=$1 AND message_id=$2 AND analysis_version=$3 " +
-    "AND NOT(ticker=ANY($4::text[]))",
-    [sourceId, messageId, ANALYSIS_VERSION, tickers],
+    "AND chain_id=$4 AND NOT(ticker=ANY($5::text[])) RETURNING ticker",
+    [sourceId, messageId, ANALYSIS_VERSION, SOLANA_CHAIN_ID, tickers],
   );
 
-  for (const address of addresses) {
+  if (addresses.length || tickers.length) {
     await tx.query(
-      "INSERT INTO tg_token_candidates " +
-      "(source_id,message_id,chain_id,candidate_type,candidate_key,raw_value,analysis_version,extractor_name) " +
-      "VALUES($1,$2,$3,'address',$4,$4,$5,'telegram-text') " +
-      "ON CONFLICT(source_id,message_id,chain_id,candidate_type,candidate_key,analysis_version) " +
-      "DO UPDATE SET raw_value=EXCLUDED.raw_value,last_seen_at=now(),extractor_name=EXCLUDED.extractor_name",
-      [sourceId, messageId, SOLANA_CHAIN_ID, address, ANALYSIS_VERSION],
+      `INSERT INTO tg_token_candidates
+         (source_id,message_id,chain_id,candidate_type,candidate_key,raw_value,analysis_version,extractor_name)
+       SELECT $1,$2,$3,c.kind,c.key,c.raw,$4,'telegram-text'
+       FROM (
+         SELECT 'address' AS kind, a AS key, a AS raw FROM unnest($5::text[]) AS addresses(a)
+         UNION ALL
+         SELECT 'ticker', t, '$' || t FROM unnest($6::text[]) AS tickers(t)
+       ) c
+       ON CONFLICT(source_id,message_id,chain_id,candidate_type,candidate_key,analysis_version)
+       DO UPDATE SET raw_value=EXCLUDED.raw_value,last_seen_at=now(),extractor_name=EXCLUDED.extractor_name`,
+      [sourceId, messageId, SOLANA_CHAIN_ID, ANALYSIS_VERSION, addresses, tickers],
     );
   }
-
-  for (const ticker of tickers) {
+  if (tickers.length) {
     await tx.query(
-      "INSERT INTO tg_token_candidates " +
-      "(source_id,message_id,chain_id,candidate_type,candidate_key,raw_value,analysis_version,extractor_name) " +
-      "VALUES($1,$2,$3,'ticker',$4,$5,$6,'telegram-text') " +
-      "ON CONFLICT(source_id,message_id,chain_id,candidate_type,candidate_key,analysis_version) " +
-      "DO UPDATE SET raw_value=EXCLUDED.raw_value,last_seen_at=now(),extractor_name=EXCLUDED.extractor_name",
-      [sourceId, messageId, SOLANA_CHAIN_ID, ticker, "$" + ticker, ANALYSIS_VERSION],
+      `INSERT INTO tg_ticker_mentions
+         (source_id,message_id,chain_id,ticker,raw_text,message_date,analysis_version,extractor_name)
+       SELECT $1,$2,$3,t,'$' || t,$5,$6,'telegram-text' FROM unnest($4::text[]) AS tickers(t)
+       ON CONFLICT(source_id,message_id,chain_id,ticker,analysis_version)
+       DO UPDATE SET raw_text=EXCLUDED.raw_text,message_date=EXCLUDED.message_date,observed_at=now()`,
+      [sourceId, messageId, SOLANA_CHAIN_ID, tickers, messageDate, ANALYSIS_VERSION],
     );
     await tx.query(
-      "INSERT INTO tg_ticker_mentions " +
-      "(source_id,message_id,chain_id,ticker,raw_text,message_date,analysis_version,extractor_name) " +
-      "VALUES($1,$2,$3,$4,$5,$6,$7,'telegram-text') " +
-      "ON CONFLICT(source_id,message_id,chain_id,ticker,analysis_version) " +
-      "DO UPDATE SET raw_text=EXCLUDED.raw_text,message_date=EXCLUDED.message_date,observed_at=now()",
-      [sourceId, messageId, SOLANA_CHAIN_ID, ticker, "$" + ticker, messageDate, ANALYSIS_VERSION],
+      `INSERT INTO tg_ticker_registry(ticker,chain_id,mint,resolution_status,confidence,evidence_count)
+       SELECT t,$2,NULL,'unresolved',0,0 FROM unnest($1::text[]) AS tickers(t)
+       ORDER BY t ON CONFLICT DO NOTHING`,
+      [tickers, SOLANA_CHAIN_ID],
     );
+  }
+  // An edit may remove the final occurrence. Recount removed keys too, but
+  // only move last_seen_at for tickers actually observed in this revision.
+  const affected = [...new Set([...tickers, ...removed.rows.map(row => row.ticker)])].sort();
+  if (affected.length) {
     await tx.query(
-      "INSERT INTO tg_ticker_registry(ticker,chain_id,mint,resolution_status,confidence,evidence_count) " +
-      "VALUES($1,$2,NULL,'unresolved',0,0) ON CONFLICT DO NOTHING",
-      [ticker, SOLANA_CHAIN_ID],
-    );
-    await tx.query(
-      "UPDATE tg_ticker_registry r SET evidence_count=(" +
-      "SELECT count(*) FROM tg_ticker_mentions tm WHERE tm.ticker=r.ticker AND tm.chain_id=r.chain_id)," +
-      "last_seen_at=now() WHERE r.ticker=$1 AND r.chain_id=$2 AND r.mint IS NULL AND r.resolution_status='unresolved'",
-      [ticker, SOLANA_CHAIN_ID],
+      `UPDATE tg_ticker_registry r SET evidence_count=(
+         SELECT count(*) FROM tg_ticker_mentions tm WHERE tm.ticker=r.ticker AND tm.chain_id=r.chain_id),
+         last_seen_at=CASE WHEN r.ticker=ANY($3::text[]) THEN now() ELSE r.last_seen_at END
+       WHERE r.ticker=ANY($1::text[]) AND r.chain_id=$2 AND r.mint IS NULL AND r.resolution_status='unresolved'`,
+      [affected, SOLANA_CHAIN_ID, tickers],
     );
   }
 
@@ -138,7 +141,7 @@ export async function syncMessageTokenCandidates(
      FROM tg_tokens t WHERE t.chain_id=$5 AND t.mint=ANY($6::text[])
        AND t.metadata_status IN ('partial','verified') AND t.decimals IS NOT NULL AND t.mint_layout_verified_at IS NOT NULL
      ON CONFLICT(source_id,message_id,chain_id,mint,mention_type,analysis_version)
-       DO UPDATE SET orphaned=FALSE,resolution_status='confirmed',confidence=1`,
+       DO UPDATE SET orphaned=FALSE,resolution_status='confirmed',confidence=1,message_date=EXCLUDED.message_date`,
     [sourceId,messageId,messageDate,ANALYSIS_VERSION,SOLANA_CHAIN_ID,addresses],
   );
   // Reuse confirmed, unambiguous ticker-to-mint links from prior versions.
@@ -158,19 +161,15 @@ export async function syncMessageTokenCandidates(
      ) stable
      GROUP BY stable.chain_id,stable.mint
      ON CONFLICT(source_id,message_id,chain_id,mint,mention_type,analysis_version)
-       DO UPDATE SET orphaned=FALSE`,
+       DO UPDATE SET orphaned=FALSE,message_date=EXCLUDED.message_date,
+         resolution_status=EXCLUDED.resolution_status,confidence=EXCLUDED.confidence`,
     [sourceId,messageId,messageDate,ANALYSIS_VERSION,SOLANA_CHAIN_ID,tickers],
   );
 
   await tx.query(
-    "UPDATE tg_token_mentions tm SET orphaned=TRUE " +
-    "WHERE tm.source_id=$1 AND tm.message_id=$2 AND tm.analysis_version=$3 AND (" +
-    "(tm.mention_type='mint' AND NOT(tm.mint=ANY($4::text[]))) OR " +
-    "(tm.mention_type='ticker' AND NOT EXISTS (" +
-    "SELECT 1 FROM tg_ticker_mentions tick JOIN tg_ticker_registry reg " +
-    "ON reg.ticker=tick.ticker AND reg.chain_id=tick.chain_id AND reg.mint=tm.mint " +
-    "AND reg.resolution_status='confirmed' WHERE tick.source_id=tm.source_id " +
-    "AND tick.message_id=tm.message_id AND tick.analysis_version=$3)))",
+    `UPDATE tg_token_mentions SET orphaned=TRUE
+     WHERE source_id=$1 AND message_id=$2 AND analysis_version=$3
+       AND mention_type='mint' AND NOT(mint=ANY($4::text[]))`,
     [sourceId, messageId, ANALYSIS_VERSION, addresses],
   );
   if (addresses.length) {
@@ -183,19 +182,24 @@ export async function syncMessageTokenCandidates(
       [sourceId, messageId, ANALYSIS_VERSION, addresses],
     );
   }
+  // Re-evaluate both directions. A formerly unique ticker may now have
+  // multiple confirmed mints and no address left in the edited message.
   await tx.query(
-    "UPDATE tg_token_mentions tm SET orphaned=FALSE FROM tg_ticker_mentions tick,tg_ticker_registry reg " +
-    "WHERE tm.source_id=$1 AND tm.message_id=$2 AND tm.analysis_version=$3 " +
-    "AND tick.source_id=tm.source_id AND tick.message_id=tm.message_id AND tick.analysis_version=$3 " +
-    "AND reg.ticker=tick.ticker AND reg.chain_id=tick.chain_id AND reg.mint=tm.mint " +
-    "AND reg.resolution_status='confirmed' AND tm.mention_type='ticker' " +
-    "AND ((SELECT count(DISTINCT r2.mint) FROM tg_ticker_registry r2 " +
-    "WHERE r2.ticker=tick.ticker AND r2.chain_id=tick.chain_id " +
-    "AND r2.resolution_status='confirmed' AND r2.mint IS NOT NULL)=1 " +
-    "OR EXISTS (SELECT 1 FROM tg_token_candidates addr WHERE addr.source_id=tm.source_id " +
-    "AND addr.message_id=tm.message_id AND addr.chain_id=tm.chain_id " +
-    "AND addr.analysis_version=$3 AND addr.candidate_type='address' AND addr.candidate_key=tm.mint))",
-    [sourceId, messageId, ANALYSIS_VERSION],
+    `UPDATE tg_token_mentions tm SET orphaned=NOT EXISTS (
+       SELECT 1 FROM tg_ticker_mentions tick
+       JOIN tg_ticker_registry reg ON reg.ticker=tick.ticker AND reg.chain_id=tick.chain_id
+       WHERE tick.source_id=tm.source_id AND tick.message_id=tm.message_id
+         AND tick.analysis_version=tm.analysis_version AND tick.chain_id=tm.chain_id
+         AND reg.mint=tm.mint AND reg.resolution_status='confirmed'
+         AND (tm.mint=ANY($4::text[]) OR NOT EXISTS (
+           SELECT 1 FROM tg_ticker_registry other
+           WHERE other.ticker=tick.ticker AND other.chain_id=tick.chain_id
+             AND other.resolution_status='confirmed' AND other.mint<>tm.mint
+         ))
+     ), message_date=$5
+     WHERE tm.source_id=$1 AND tm.message_id=$2 AND tm.analysis_version=$3
+       AND tm.mention_type='ticker' AND tm.chain_id=$6`,
+    [sourceId, messageId, ANALYSIS_VERSION, addresses, messageDate, SOLANA_CHAIN_ID],
   );
 
   const previousFingerprint = await tx.query<{cluster_id: string | null}>(
@@ -237,25 +241,23 @@ export async function syncMessageTokenCandidates(
     [sourceId, messageId, similarityMethod],
   );
   if (clusterId) {
-    const peers = await tx.query<{source_id: string; message_id: string}>(
-      "SELECT source_id::text,message_id::text FROM tg_message_fingerprints " +
-      "WHERE cluster_id=$1 AND analysis_version=$2 AND NOT(source_id=$3 AND message_id=$4) " +
-      "ORDER BY source_id,message_id LIMIT 100",
-      [clusterId, ANALYSIS_VERSION, sourceId, messageId],
+    // Keep the existing 100-peer selection order but compare the pair as
+    // bigint in PostgreSQL so IDs above Number.MAX_SAFE_INTEGER stay exact.
+    await tx.query(
+      `INSERT INTO tg_message_similarity
+         (source_a,message_a,source_b,message_b,similarity,method,model_version)
+       SELECT CASE WHEN peer_first THEN source_id ELSE $3::bigint END,
+              CASE WHEN peer_first THEN message_id ELSE $4::bigint END,
+              CASE WHEN peer_first THEN $3::bigint ELSE source_id END,
+              CASE WHEN peer_first THEN $4::bigint ELSE message_id END, 1, $5, $6
+       FROM (
+         SELECT source_id,message_id,(source_id,message_id)<($3::bigint,$4::bigint) AS peer_first
+         FROM tg_message_fingerprints
+         WHERE cluster_id=$1 AND analysis_version=$2 AND NOT(source_id=$3 AND message_id=$4)
+         ORDER BY source_id::text,message_id::text LIMIT 100
+       ) peers ON CONFLICT DO NOTHING`,
+      [clusterId, ANALYSIS_VERSION, sourceId, messageId, similarityMethod, "copy-v" + ANALYSIS_VERSION],
     );
-    for (const peer of peers.rows) {
-      const peerFirst = BigInt(peer.source_id) < BigInt(sourceId) ||
-        (BigInt(peer.source_id) === BigInt(sourceId) && BigInt(peer.message_id) < BigInt(messageId));
-      const leftSource = peerFirst ? peer.source_id : sourceId;
-      const leftMessage = peerFirst ? peer.message_id : String(messageId);
-      const rightSource = peerFirst ? sourceId : peer.source_id;
-      const rightMessage = peerFirst ? String(messageId) : peer.message_id;
-      await tx.query(
-        "INSERT INTO tg_message_similarity(source_a,message_a,source_b,message_b,similarity,method,model_version) " +
-        "VALUES($1,$2,$3,$4,1,$5,$6) ON CONFLICT DO NOTHING",
-        [leftSource, leftMessage, rightSource, rightMessage, similarityMethod, "copy-v" + ANALYSIS_VERSION],
-      );
-    }
   }
   await tx.query(
     "UPDATE tg_token_mentions SET copy_cluster_id=$3 " +
