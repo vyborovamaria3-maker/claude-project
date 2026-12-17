@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, AlertTriangle, Coins, RefreshCw, TrendingUp } from "lucide-react";
 
 type TokenRow = {
@@ -53,7 +53,13 @@ export default function TGMemecoinAnalytics({ authToken }: { authToken: string }
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<string | null>(null);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
+  const pending = useRef<AbortController | null>(null);
+  const load = useCallback(async () => {
+    if (pending.current) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]);
+    setLoading(true);
     try {
       const response = await fetch(endpoint, {
         cache: "no-store", signal,
@@ -61,19 +67,33 @@ export default function TGMemecoinAnalytics({ authToken }: { authToken: string }
       });
       const body = await response.json() as Snapshot & { error?: string };
       if (!response.ok) throw new Error(body.error || "Не удалось загрузить мемкоин-аналитику");
-      if (!signal?.aborted) { setData(body); setError(null); setUpdatedAt(new Date().toISOString()); }
+      if (!signal.aborted) { setData(body); setError(null); setUpdatedAt(new Date().toISOString()); }
     } catch (cause) {
-      if (!signal?.aborted) setError(cause instanceof Error ? cause.message : "Ошибка API аналитики");
+      if (!controller.signal.aborted) {
+        setError(signal.aborted ? "Запрос аналитики занял слишком много времени. Повторите обновление."
+          : cause instanceof Error ? cause.message : "Ошибка API аналитики");
+      }
     } finally {
-      if (!signal?.aborted) setLoading(false);
+      if (pending.current === controller) {
+        pending.current = null;
+        setLoading(false);
+      }
     }
   }, [authToken]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    const timer = setInterval(() => void load(controller.signal), 60_000);
-    return () => { controller.abort(); clearInterval(timer); };
+    const refreshVisible = () => {
+      if (!document.hidden) void load();
+    };
+    refreshVisible();
+    const timer = setInterval(refreshVisible, 60_000);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      pending.current?.abort();
+      pending.current = null;
+    };
   }, [load]);
 
   const stats = data?.tokenStats;
@@ -104,9 +124,9 @@ export default function TGMemecoinAnalytics({ authToken }: { authToken: string }
       {error && <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/5 p-3 text-sm text-red-300">{error}</div>}
       {(stats?.analysis_backfill_remaining ?? 0) > 0 && (
         <p role="status" className="text-xs text-amber-300">
-          Аналитика v4 ещё пересчитывается: {fmt(stats?.analysis_backfill_remaining,0)} сообщений осталось
-          переиндексировать. Статистика упоминаний включает актуальные версии v3/v4 без двойного подсчёта,
-          но производные рейтинги и скорость могут быть неполными до analyze:backfill и analyze:refresh.
+          Осталось переиндексировать сообщений — {fmt(stats?.analysis_backfill_remaining,0)}.
+          Для каждого сообщения учитывается одна версия анализа. Рейтинги и скорость упоминаний
+          могут быть неполными до завершения analyze:backfill и analyze:refresh.
         </p>
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">

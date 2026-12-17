@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createConnection } from "node:net";
 import { Pool } from "pg";
+import { messageVersionSql, tgAnalysisVersion } from "@/lib/tgCollectorQueries";
 import { guardTgCollector } from "@/lib/tgCollectorAccess";
 import { deleteTgProxy, enableTgProxy, readTgProxy, writeTgProxy } from "@/lib/tgCollectorProxyStore";
 
@@ -113,16 +114,19 @@ export async function GET(request: NextRequest) {
           (SELECT count(*)::integer FROM tg_tokens WHERE chain_id='solana-mainnet'
             AND metadata_status IN ('partial','verified') AND decimals IS NOT NULL AND mint_layout_verified_at IS NOT NULL) AS tokens_total,
           (SELECT count(*)::integer FROM tg_messages
-            WHERE deleted_at IS NULL AND analysis_version < 4) AS analysis_backfill_remaining,
-          (SELECT count(*)::integer FROM tg_token_candidates WHERE chain_id='solana-mainnet'
-            AND candidate_type='address' AND resolution_status='unresolved') AS unresolved_addresses,
+            WHERE deleted_at IS NULL AND analysis_version < ${tgAnalysisVersion}) AS analysis_backfill_remaining,
+          (SELECT count(*)::integer FROM tg_token_candidates c
+            JOIN tg_messages msg USING(source_id,message_id)
+            WHERE c.chain_id='solana-mainnet' AND msg.deleted_at IS NULL
+              AND c.analysis_version=${messageVersionSql}
+              AND c.candidate_type='address' AND c.resolution_status='unresolved') AS unresolved_addresses,
           (SELECT count(*)::integer FROM tg_ticker_mentions tm
             JOIN tg_messages msg USING(source_id,message_id)
             WHERE tm.message_date>=now()-interval '24 hours' AND msg.deleted_at IS NULL
-              AND tm.analysis_version=CASE WHEN msg.analysis_version>=4 THEN 4 ELSE 3 END) AS ticker_mentions_24h,
+              AND tm.analysis_version=${messageVersionSql}) AS ticker_mentions_24h,
           (SELECT count(DISTINCT (tm.chain_id,tm.mint))::integer FROM tg_token_mentions tm
             JOIN tg_messages msg USING(source_id,message_id)
-            WHERE tm.analysis_version=CASE WHEN msg.analysis_version>=4 THEN 4 ELSE 3 END
+            WHERE tm.analysis_version=${messageVersionSql}
               AND tm.orphaned=FALSE AND msg.deleted_at IS NULL
               AND tm.message_date>=now()-interval '24 hours') AS confirmed_tokens_24h,
           (SELECT count(*)::integer FROM tg_signals WHERE detected_at>=now()-interval '24 hours'
@@ -147,7 +151,7 @@ export async function GET(request: NextRequest) {
               count(DISTINCT tm.source_id)::integer AS sources_7d
             FROM tg_token_mentions tm JOIN tg_messages msg USING(source_id,message_id)
             WHERE tm.chain_id=t.chain_id AND tm.mint=t.mint
-              AND tm.analysis_version=CASE WHEN msg.analysis_version>=4 THEN 4 ELSE 3 END
+              AND tm.analysis_version=${messageVersionSql}
               AND tm.orphaned=FALSE AND msg.deleted_at IS NULL AND tm.message_date>=now()-interval '7 days'
           ) m ON TRUE
           LEFT JOIN LATERAL (
@@ -168,7 +172,7 @@ export async function GET(request: NextRequest) {
           ) narrative ON TRUE
           WHERE t.chain_id='solana-mainnet'
             AND t.metadata_status IN ('partial','verified') AND t.decimals IS NOT NULL AND t.mint_layout_verified_at IS NOT NULL
-          ORDER BY COALESCE(m.mentions_7d,0) DESC,v.velocity DESC NULLS LAST,t.first_seen_at DESC LIMIT 30`),
+          ORDER BY COALESCE(m.mentions_7d,0) DESC,v.velocity DESC NULLS LAST,t.first_seen_at DESC,t.mint LIMIT 30`),
         p.query(`
           SELECT s.id::text AS source_id,s.identifier,score.discovery_score::float8,
             score.outcome_score::float8,score.originality_score::float8,score.risk_score::float8,
@@ -181,8 +185,8 @@ export async function GET(request: NextRequest) {
           ORDER BY score.composite_score DESC NULLS LAST,score.discovery_score DESC NULLS LAST LIMIT 20`),
         p.query(`
           SELECT ticker,evidence_count,last_seen_at FROM tg_ticker_registry
-          WHERE mint IS NULL AND resolution_status='unresolved'
-          ORDER BY evidence_count DESC,last_seen_at DESC LIMIT 20`),
+          WHERE chain_id='solana-mainnet' AND mint IS NULL AND resolution_status='unresolved' AND evidence_count>0
+          ORDER BY evidence_count DESC,last_seen_at DESC,ticker LIMIT 20`),
         p.query(`
           SELECT sig.id::text,sig.signal_type,sig.chain_id,sig.mint,sig.confidence::float8,
             sig.detected_at,sig.model_version,sig.status,sig.features,src.identifier AS source_identifier
@@ -241,7 +245,7 @@ export async function GET(request: NextRequest) {
         WHERE ($1::bigint IS NULL OR m.source_id=$1)
           AND m.deleted_at IS NULL
           AND ($2::text = '' OR m.text ILIKE '%' || $2 || '%')
-        ORDER BY m.posted_at DESC NULLS LAST, m.message_id DESC
+        ORDER BY m.posted_at DESC NULLS LAST, m.message_id DESC, m.source_id DESC
         LIMIT 40 OFFSET $3`, [selected, search, page*40]),
     ]);
     return NextResponse.json({

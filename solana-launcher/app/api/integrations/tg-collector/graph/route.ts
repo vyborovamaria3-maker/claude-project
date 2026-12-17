@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { Pool } from "pg";
+import { graphPageSql } from "@/lib/tgCollectorQueries";
 import { guardTgCollector } from "@/lib/tgCollectorAccess";
 import type { TgGraphResponse } from "@/lib/tgCollectorTypes";
 
@@ -78,28 +79,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ evidence: details.rows }, { headers: noStore });
     }
 
-    const [sourceResult, totalResult, edgeResult, metricResult, overlapResult, addressResult] = await Promise.all([
+    const [sourceResult, edgeResult, metricResult, overlapResult, addressResult] = await Promise.all([
       p.query<Source>("SELECT id::text, identifier, current_username, title, peer_id FROM tg_sources ORDER BY id"),
-      p.query<{total: number}>(`
-        SELECT count(*)::integer AS total FROM (
-          SELECT e.source_id,e.kind,e.target_kind,e.target_key
-          FROM tg_graph_daily_edges e
-          WHERE ($1::bigint IS NULL OR e.source_id=$1)
-            AND ($2::integer=0 OR e.day >= (now() AT TIME ZONE 'UTC')::date - ($2::integer - 1))
-          GROUP BY e.source_id,e.kind,e.target_kind,e.target_key
-        ) all_edges
-      `, [selected, days]),
-      p.query<LinkRow>(`
-        SELECT e.source_id::text, COALESCE(s.current_username,s.identifier) AS identifier, e.kind, e.target_kind, e.target_key,
-          sum(e.evidence_count)::integer AS strength, max(e.last_seen) AS last_seen,
-          min(e.sample_message_id)::text AS sample_message_id
-        FROM tg_graph_daily_edges e JOIN tg_sources s ON s.id=e.source_id
-        WHERE ($1::bigint IS NULL OR e.source_id=$1)
-          AND ($2::integer=0 OR e.day >= (now() AT TIME ZONE 'UTC')::date - ($2::integer - 1))
-        GROUP BY e.source_id, s.identifier,s.current_username, e.kind, e.target_kind, e.target_key
-        ORDER BY sum(e.evidence_count) DESC, e.source_id, e.kind, e.target_key
-        LIMIT $3 OFFSET $4
-      `, [selected, days, edgeLimit, edgeOffset]),
+      p.query<(LinkRow & {total: number}) | {total: number; source_id: null}>(
+        graphPageSql, [selected, days, edgeLimit, edgeOffset]),
       p.query(`
         SELECT s.id::text AS source_id, COALESCE(s.current_username,s.identifier) AS identifier,
           coalesce(m.posts_7d,0)::integer AS posts_7d,
@@ -115,14 +98,18 @@ export async function GET(request: NextRequest) {
             sum(posts_count) FILTER (WHERE day >= (now() AT TIME ZONE 'UTC')::date - 29) posts_30d,
             (sum(views_total) FILTER (WHERE day >= (now() AT TIME ZONE 'UTC')::date - 29))::numeric
             / NULLIF(sum(views_count) FILTER (WHERE day >= (now() AT TIME ZONE 'UTC')::date - 29),0) avg_views
-          FROM tg_source_daily_metrics GROUP BY source_id
+          FROM tg_source_daily_metrics
+          WHERE ($1::bigint IS NULL OR source_id=$1)
+            AND day >= (now() AT TIME ZONE 'UTC')::date - 29
+          GROUP BY source_id
         ) m ON m.source_id=s.id
         LEFT JOIN (
           SELECT source_id,
             count(DISTINCT target_key) FILTER (WHERE target_kind='handle') mentioned_handles,
             count(DISTINCT (target_kind,target_key)) FILTER (WHERE kind='address') observed_addresses,
             coalesce(sum(evidence_count) FILTER (WHERE kind='forward'), 0) forward_events
-          FROM tg_graph_daily_edges GROUP BY source_id
+          FROM tg_graph_daily_edges WHERE ($1::bigint IS NULL OR source_id=$1)
+          GROUP BY source_id
         ) l ON l.source_id=s.id
         WHERE ($1::bigint IS NULL OR s.id=$1)
         ORDER BY coalesce(m.posts_7d,0) DESC, s.id LIMIT 100`, [selected]),
@@ -141,7 +128,7 @@ export async function GET(request: NextRequest) {
            AND a.source_id<b.source_id
           WHERE ($1::bigint IS NULL OR a.source_id=$1 OR b.source_id=$1)
           GROUP BY a.source_id,b.source_id
-          ORDER BY shared_addresses DESC LIMIT 20
+          ORDER BY shared_addresses DESC, a.source_id, b.source_id LIMIT 20
         )
         SELECT COALESCE(a.current_username,a.identifier) AS left_channel,
           COALESCE(b.current_username,b.identifier) AS right_channel, p.shared_addresses
@@ -160,7 +147,7 @@ export async function GET(request: NextRequest) {
           AND ($1::bigint IS NULL OR l.source_id=$1)
           AND ($2::integer=0 OR l.day >= (now() AT TIME ZONE 'UTC')::date - ($2::integer - 1))
         GROUP BY l.target_kind,l.target_key
-        ORDER BY observed_in_sources DESC, occurrences DESC, l.target_key LIMIT 20`,
+        ORDER BY observed_in_sources DESC, occurrences DESC, l.target_key, l.target_kind LIMIT 20`,
         [selected, days]),
     ]);
 
@@ -183,7 +170,10 @@ export async function GET(request: NextRequest) {
 
     const sourceById = new Map(sources.map(s => [s.id, s]));
     let nodeTruncated = false;
+    let pageSize = 0;
     for (const link of edgeResult.rows) {
+      if (link.source_id === null) continue;
+      pageSize++;
       const origin = sourceById.get(link.source_id) ?? {
         id: link.source_id, identifier: link.identifier, current_username: null, title: null, peer_id: null,
       };
@@ -216,8 +206,8 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    const total = Number(totalResult.rows[0]?.total ?? 0);
-    const hasMoreEdges = total > edgeOffset + edgeResult.rows.length;
+    const total = Number(edgeResult.rows[0]?.total ?? 0);
+    const hasMoreEdges = total > edgeOffset + pageSize;
     const truncatedBy = nodeTruncated ? "nodes" : hasMoreEdges ? "edges" : null;
     const response: TgGraphResponse = {
       nodes: [...nodes.values()], edges: graphEdges,
