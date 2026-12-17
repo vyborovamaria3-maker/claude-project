@@ -112,12 +112,7 @@ class PostgresJobQueueTests(unittest.TestCase):
 
     def test_claim_uses_skip_locked_and_returns_running_job(self) -> None:
         claimed_row = job_row(status="running", started_at=NOW)
-        connection = FakeConnection(
-            [
-                FakeResult(one=job_row()),
-                FakeResult(one=claimed_row),
-            ]
-        )
+        connection = FakeConnection([FakeResult(one=claimed_row)])
         queue = PostgresJobQueue(
             "postgresql://db/intelligence",
             connect_factory=ConnectFactory([connection]),
@@ -128,8 +123,10 @@ class PostgresJobQueueTests(unittest.TestCase):
         self.assertIsNotNone(claimed)
         assert claimed is not None
         self.assertEqual(claimed.status, JobStatus.RUNNING)
+        self.assertIn("WITH candidate AS", connection.calls[0][0])
         self.assertIn("FOR UPDATE SKIP LOCKED", connection.calls[0][0])
-        self.assertIn("RETURNING", connection.calls[1][0])
+        self.assertIn("RETURNING", connection.calls[0][0])
+        self.assertEqual(len(connection.calls), 1)
 
     def test_claim_returns_none_when_queue_is_empty(self) -> None:
         connection = FakeConnection([FakeResult(one=None)])

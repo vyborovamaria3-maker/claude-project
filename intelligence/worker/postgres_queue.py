@@ -208,41 +208,35 @@ class PostgresJobQueue:
     def claim_next(self) -> IntelligenceJob | None:
         try:
             with self._connect() as connection:
-                row = connection.execute(
-                    f"""
-                    SELECT {_SELECT_COLUMNS}
-                    FROM intelligence_jobs
-                    WHERE status = %s
-                    ORDER BY created_at ASC, id ASC
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 1
-                    """,
-                    (JobStatus.QUEUED.value,),
-                ).fetchone()
-                if row is None:
-                    return None
-
-                job_id = _required_string(row, "id")
                 now = datetime.now(timezone.utc)
+                # Select/lock and transition in one statement. SKIP LOCKED keeps
+                # independent workers from waiting on the same queued job.
                 claimed = connection.execute(
                     f"""
-                    UPDATE intelligence_jobs
+                    WITH candidate AS (
+                        SELECT id
+                        FROM intelligence_jobs
+                        WHERE status = %s
+                        ORDER BY created_at ASC, id ASC
+                        FOR UPDATE SKIP LOCKED
+                        LIMIT 1
+                    )
+                    UPDATE intelligence_jobs AS jobs
                     SET status = %s,
-                        started_at = COALESCE(started_at, %s),
+                        started_at = COALESCE(jobs.started_at, %s),
                         error = NULL
-                    WHERE id = %s AND status = %s
+                    FROM candidate
+                    WHERE jobs.id = candidate.id AND jobs.status = %s
                     RETURNING {_SELECT_COLUMNS}
                     """,
                     (
+                        JobStatus.QUEUED.value,
                         JobStatus.RUNNING.value,
                         now,
-                        job_id,
                         JobStatus.QUEUED.value,
                     ),
                 ).fetchone()
-                if claimed is None:
-                    raise QueueError("intelligence job status changed concurrently")
-                return _row_to_job(claimed)
+                return _row_to_job(claimed) if claimed is not None else None
         except QueueError:
             raise
         except (psycopg.Error, PoolTimeout) as exc:
