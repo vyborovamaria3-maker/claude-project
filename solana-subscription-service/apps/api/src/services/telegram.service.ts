@@ -8,6 +8,7 @@ export async function sendTelegramMessage(user: Pick<User, "id" | "telegramId">,
     const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
+      signal: AbortSignal.timeout(8_000),
       body: JSON.stringify({
         chat_id: chatId,
         text: message,
@@ -19,7 +20,7 @@ export async function sendTelegramMessage(user: Pick<User, "id" | "telegramId">,
     });
 
     if (!response.ok) {
-      throw new Error(await response.text());
+      throw new Error((await response.text()).slice(0, 500));
     }
 
     await prisma.notificationLog.create({
