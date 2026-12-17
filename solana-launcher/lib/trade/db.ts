@@ -279,6 +279,8 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_market_events_mint_time ON market_events(mint, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_trader_time ON market_events(trader, observed_at DESC);
     ${OVERVIEW_TIME_RANGE_INDEX_SQL}
+    CREATE INDEX IF NOT EXISTS idx_market_events_migration_mint
+      ON market_events(mint) WHERE kind = 'migration' AND mint IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS migration_xlsx_files (
       file_path TEXT PRIMARY KEY,
@@ -482,6 +484,9 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_twitter_social_contract ON twitter_social_discoveries(contract_address, discovered_at DESC);
     CREATE INDEX IF NOT EXISTS idx_twitter_social_created ON twitter_social_discoveries(account_created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_twitter_social_type_created ON twitter_social_discoveries(subject_type, account_created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_twitter_social_discovered ON twitter_social_discoveries(discovered_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_twitter_social_timeline
+      ON twitter_social_discoveries(COALESCE(account_created_at, discovered_at));
 
     CREATE TABLE IF NOT EXISTS database_analytics_snapshots (
       snapshot_key TEXT PRIMARY KEY,
@@ -1595,7 +1600,7 @@ export function persistMarketEvent(event: MarketEventInsert): boolean {
 }
 
 export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggregateRow {
-  const db = getDb();
+  const db = getReadOnlyDb();
   const launched = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'launch' AND observed_at >= ?`).get(sinceMs) as { count: number };
   const migrated = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'migration' AND observed_at >= ?`).get(sinceMs) as { count: number };
   const trade = db.prepare(MARKET_TRADE_AGGREGATE_SQL).get(sinceMs) as {
@@ -1642,7 +1647,7 @@ export function getMarketEventSeries(sinceMs: number, intervalMs: number): Array
   traders: number;
   activeTokens: number;
 }> {
-  const rows = getDb().prepare(
+  const rows = getReadOnlyDb().prepare(
     `SELECT
        CAST((observed_at / ?) AS INTEGER) * ? AS bucket,
        SUM(CASE WHEN kind = 'launch' THEN 1 ELSE 0 END) AS launched,
@@ -1669,7 +1674,7 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
   bucket: number;
   wallets: number;
 }> {
-  const rows = getDb().prepare(
+  const rows = getReadOnlyDb().prepare(
     `SELECT
        CAST((first_seen / ?) AS INTEGER) * ? AS bucket,
        COUNT(*) AS wallets
@@ -1686,11 +1691,11 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
 
 // The overview only needs to know whether any local data exists.
 export function hasMarketEvents(): boolean {
-  return getDb().prepare("SELECT 1 FROM market_events LIMIT 1").get() !== undefined;
+  return getReadOnlyDb().prepare("SELECT 1 FROM market_events LIMIT 1").get() !== undefined;
 }
 
 export function getMarketCollectorStatus(): { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number } {
-  const row = getDb().prepare(
+  const row = getReadOnlyDb().prepare(
     `SELECT
        COUNT(*) AS events,
        MAX(observed_at) AS lastEventAt,

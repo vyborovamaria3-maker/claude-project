@@ -37,11 +37,17 @@ function useRpcHealth() {
       }
     }
 
-    check();
-    const id = setInterval(check, 60_000);
+    const checkWhenVisible = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+    const initialTimer = window.setTimeout(checkWhenVisible, 700);
+    const id = window.setInterval(checkWhenVisible, 60_000);
+    document.addEventListener("visibilitychange", checkWhenVisible);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      window.clearTimeout(initialTimer);
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", checkWhenVisible);
     };
   }, []);
 

@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import { REQUIRED } from "../lib/trade/migrations";
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -12,7 +13,7 @@ test('active migration chain executes on disposable PostgreSQL engine', async ()
   try {
     const files = REQUIRED;
     for (const file of files) {
-      try { await db.exec(await fs.readFile('migrations/' + file, 'utf8')); }
+      try { await execFixtureMigration(db, await fs.readFile('migrations/' + file, 'utf8')); }
       catch (error) { throw new Error(file + ': ' + String(error), { cause: error }); }
     }
     await assert.rejects(

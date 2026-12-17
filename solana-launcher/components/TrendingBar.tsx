@@ -27,9 +27,18 @@ export default function TrendingBar() {
       }
     }
 
-    load();
-    const id = setInterval(load, 30_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const runWhenVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const initialTimer = window.setTimeout(runWhenVisible, 350);
+    const id = window.setInterval(runWhenVisible, 30_000);
+    document.addEventListener("visibilitychange", runWhenVisible);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", runWhenVisible);
+    };
   }, []);
 
   if (tokens.length === 0) return (

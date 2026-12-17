@@ -1,4 +1,4 @@
-import { getDb } from "./trade/db";
+import { getReadOnlyDb } from "./trade/db";
 import { SOCIAL_TOTALS_SQL } from "./trade/overview-aggregate-sql";
 
 export type TwitterSocialSeriesPoint = {
@@ -39,7 +39,7 @@ export type TwitterSocialStats = {
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function getTwitterSocialStats(sinceMs: number, intervalMs: number): TwitterSocialStats {
-  const db = getDb();
+  const db = getReadOnlyDb();
   const now = Date.now();
   const startOfToday = new Date(new Date(now).toDateString()).getTime();
   const sevenDaysAgo = now - 7 * DAY_MS;
@@ -81,15 +81,15 @@ export function getTwitterSocialStats(sinceMs: number, intervalMs: number): Twit
 
   const rows = db.prepare(
     `SELECT
-       CAST((COALESCE(account_created_at, discovered_at) / ?) AS INTEGER) * ? AS bucket,
+       CAST((COALESCE(account_created_at, discovered_at) / ?) AS INTEGER) * ? AS timestamp,
        SUM(CASE WHEN subject_type = 'account' THEN 1 ELSE 0 END) AS accounts,
        SUM(CASE WHEN subject_type = 'community' THEN 1 ELSE 0 END) AS communities,
        COUNT(DISTINCT contract_address) AS contracts,
        SUM(CASE WHEN subject_type = 'account' AND is_memecoin = 1 THEN 1 ELSE 0 END) AS memecoinAccounts
      FROM twitter_social_discoveries
      WHERE COALESCE(account_created_at, discovered_at) >= ?
-     GROUP BY bucket
-     ORDER BY bucket ASC`
+     GROUP BY timestamp
+     ORDER BY timestamp ASC`
   ).all(intervalMs, intervalMs, sinceMs) as TwitterSocialSeriesPoint[];
 
   return {
@@ -102,7 +102,7 @@ export function getTwitterSocialStats(sinceMs: number, intervalMs: number): Twit
 }
 
 export function getTokenTwitterSocialStats(mint: string) {
-  const db = getDb();
+  const db = getReadOnlyDb();
   const row = db.prepare(
     `SELECT
        COUNT(*) AS mentions,
