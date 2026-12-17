@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PublicKey } from "@solana/web3.js";
+import { ReadCacheBusyError, ReadThroughCache } from "@/lib/read-through-cache.mjs";
 
 // data-tag: api.token_trades
 // Proxy to swap-api.pump.fun/v2/coins/{mint}/trades — public, real on-chain.
@@ -12,7 +13,7 @@ import { PublicKey } from "@solana/web3.js";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const tradeCache = new Map<string, { data: unknown[]; ts: number }>();
+const tradeCache = new ReadThroughCache<string, unknown[]>(Date.now, { maxEntries: 512, maxPending: 64 });
 const CACHE_TTL = 250; // 250ms — low-latency cache for realtime charting
 
 type V2Trade = {
@@ -42,40 +43,40 @@ export async function GET(req: NextRequest) {
   }
 
   const cacheKey = `${mint}:${limit}`;
-  const cached = tradeCache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < CACHE_TTL) {
-    return NextResponse.json(cached.data, { headers: { "Cache-Control": "no-store" } });
-  }
-
   try {
-    const r = await fetch(
-      `https://swap-api.pump.fun/v2/coins/${encodeURIComponent(mint)}/trades?limit=${limit}`,
-      { headers: { Accept: "application/json" }, cache: "no-store" }
-    );
-    if (!r.ok) return NextResponse.json([], { status: 200 });
-    const data = (await r.json()) as V2Resp;
-    const trades = data.trades || [];
+    const normalized = await tradeCache.get(cacheKey, CACHE_TTL, async () => {
+      const r = await fetch(
+        `https://swap-api.pump.fun/v2/coins/${encodeURIComponent(mint)}/trades?limit=${limit}`,
+        { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(8_000) }
+      );
+      if (!r.ok) throw new Error("Trade provider unavailable");
+      const data = (await r.json()) as V2Resp;
+      if (!Array.isArray(data.trades)) throw new Error("Invalid trade provider response");
+      const trades = data.trades;
 
-    // Normalize to legacy shape — useTradeStream expects sol_amount in lamports,
-    // token_amount in micro-tokens, timestamp in unix seconds.
-    const normalized = trades.map(t => {
-      const timestampMs = Date.parse(t.timestamp);
-      return {
-        signature: t.tx,
-        sol_amount: Math.round((Number(t.amountSol) || 0) * 1e9),
-        token_amount: Math.round((Number(t.baseAmount) || 0) * 1e6),
-        is_buy: t.type === "buy",
-        timestamp: Number.isFinite(timestampMs) ? Math.floor(timestampMs / 1000) : null,
-        user: t.userAddress,
-        priceUsd: Number(t.priceUsd) || 0,
-        amountUsd: Number(t.amountUsd) || 0,
-        program: t.program,
-      };
+      // Normalize to legacy shape — useTradeStream expects sol_amount in lamports,
+      // token_amount in micro-tokens, timestamp in unix seconds.
+      return trades.map(t => {
+        const timestampMs = Date.parse(t.timestamp);
+        return {
+          signature: t.tx,
+          sol_amount: Math.round((Number(t.amountSol) || 0) * 1e9),
+          token_amount: Math.round((Number(t.baseAmount) || 0) * 1e6),
+          is_buy: t.type === "buy",
+          timestamp: Number.isFinite(timestampMs) ? Math.floor(timestampMs / 1000) : null,
+          user: t.userAddress,
+          priceUsd: Number(t.priceUsd) || 0,
+          amountUsd: Number(t.amountUsd) || 0,
+          program: t.program,
+        };
+      });
+
     });
-
-    tradeCache.set(cacheKey, { data: normalized, ts: Date.now() });
     return NextResponse.json(normalized, { headers: { "Cache-Control": "no-store" } });
-  } catch {
-    return NextResponse.json([], { status: 200 });
+  } catch (error) {
+    if (error instanceof ReadCacheBusyError) {
+      return NextResponse.json({ error: "Trade service busy" }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "1" } });
+    }
+    return NextResponse.json({ error: "Trade provider unavailable" }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }

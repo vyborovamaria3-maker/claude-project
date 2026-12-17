@@ -70,8 +70,7 @@ function databaseSchemaInventory(inventory) {
 renderDatabase = async function renderMigratedDatabase(reset = false) {
   loading();
 
-  const [sourcesData, overview, inventory, blockchain, telegram, xData, usersData] = await Promise.all([
-    api("/api/sources"),
+  const [overview, inventory, blockchain, telegram, xData, usersData] = await Promise.all([
     api("/api/overview"),
     api("/api/database/inventory").catch(() => ({ totals: {}, entities: {}, sources: [] })),
     api("/api/blockchain?limit=100").catch(() => ({ counts: {}, sections: [] })),
@@ -80,7 +79,7 @@ renderDatabase = async function renderMigratedDatabase(reset = false) {
     api("/api/users?limit=1000").catch(() => ({ total: 0, rows: [] })),
   ]);
 
-  const sources = sourcesData.sources.filter((source) => source.ok);
+  const sources = overview.sources.filter((source) => source.ok);
   if (reset || !state.db.source || !sources.some((source) => source.id === state.db.source)) {
     state.db.source = sources[0]?.id || "";
     state.db.table = "";
@@ -89,8 +88,6 @@ renderDatabase = async function renderMigratedDatabase(reset = false) {
 
   if (state.db.source) await loadSourceTables(state.db.source);
   const data = await fetchDbRows();
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
-  const columns = data?.columns?.map((item) => item.name) || [];
   const availableTables = new Set(state.db.tables.map((item) => item.name));
 
   const previewNames = [
@@ -114,7 +111,7 @@ renderDatabase = async function renderMigratedDatabase(reset = false) {
   );
   const previews = Object.fromEntries(previewPairs);
 
-  const sourceStatus = sourcesData.sources.map((source) =>
+  const sourceStatus = overview.sources.map((source) =>
     `<div class="status-row"><div><strong>${escapeHtml(source.label)}</strong><small>${escapeHtml(source.kind)} · ${escapeHtml(source.role)}</small></div><div class="mono">${formatNumber(source.tables)} tbl / ${formatNumber(source.rows)} rows</div><span class="status-pill ${source.ok ? "ok" : "bad"}">${source.ok ? "online" : "offline"}</span></div>`
   ).join("");
 
@@ -139,7 +136,7 @@ renderDatabase = async function renderMigratedDatabase(reset = false) {
   ].map((name) => databasePreviewCard(name, previews[name])).filter(Boolean).join("");
 
   const telegramUsers = telegram.users || usersData.rows.filter((row) => row.telegram_id || row.telegram_username);
-  const totalLabel = data?.total_is_estimate ? `~${formatNumber(data.total)}` : formatNumber(data?.total || 0);
+  if (state.view !== "database" || appView.classList.contains("hidden")) return;
 
   content.innerHTML = `
     <div class="cards">
@@ -206,7 +203,18 @@ renderDatabase = async function renderMigratedDatabase(reset = false) {
       intelligenceCards ? `<div class="domain-sections">${intelligenceCards}</div>` : '<div class="empty">Служебные таблицы пока не найдены.</div>'
     )}
 
-    <section class="section full">
+    ${databaseExplorerMarkup(sources, data)}
+  `;
+
+  bindDatabaseExplorer(sources);
+};
+
+function databaseExplorerMarkup(sources, data) {
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
+  const columns = data?.columns?.map((item) => item.name) || [];
+  const totalLabel = data?.total_is_estimate ? `~${formatNumber(data.total)}` : formatNumber(data?.total || 0);
+  return `
+    <section id="databaseExplorer" class="section full">
       <div class="section-head">
         <div><h3>Read-only explorer</h3><p>Полный просмотр строк, поиск, пагинация и CSV export.</p></div>
         ${state.db.source && state.db.table ? `<a class="small-btn" href="/api/sources/${encodeURIComponent(state.db.source)}/tables/${encodeURIComponent(state.db.table)}/export.csv">CSV экспорт</a>` : ""}
@@ -227,7 +235,28 @@ renderDatabase = async function renderMigratedDatabase(reset = false) {
       </div>
     </section>
   `;
+}
 
+async function refreshDatabaseExplorer(sources) {
+  const explorer = $("#databaseExplorer");
+  if (!explorer || explorer.getAttribute("aria-busy") === "true") return;
+  explorer.setAttribute("aria-busy", "true");
+  explorer.querySelectorAll("button, input, select").forEach((control) => { control.disabled = true; });
+  let data;
+  try {
+    data = await fetchDbRows();
+  } catch (error) {
+    if (explorer.isConnected && state.view === "database") {
+      toast(error.message, true);
+    }
+    data = null;
+  }
+  if (!explorer.isConnected || state.view !== "database" || appView.classList.contains("hidden")) return;
+  explorer.outerHTML = databaseExplorerMarkup(sources, data);
+  bindDatabaseExplorer(sources);
+}
+
+function bindDatabaseExplorer(sources) {
   $("#dbSource")?.addEventListener("change", async (event) => {
     state.db.source = event.target.value;
     state.db.table = "";
@@ -239,15 +268,15 @@ renderDatabase = async function renderMigratedDatabase(reset = false) {
     state.db.table = event.target.value;
     state.db.page = 1;
     state.db.search = "";
-    await renderDatabase();
+    await refreshDatabaseExplorer(sources);
   });
   const runSearch = async () => {
     state.db.search = $("#dbSearch").value.trim();
     state.db.page = 1;
-    await renderDatabase();
+    await refreshDatabaseExplorer(sources);
   };
   $("#dbSearchButton")?.addEventListener("click", runSearch);
   $("#dbSearch")?.addEventListener("keydown", (event) => { if (event.key === "Enter") runSearch(); });
-  $("#dbPrev")?.addEventListener("click", async () => { state.db.page -= 1; await renderDatabase(); });
-  $("#dbNext")?.addEventListener("click", async () => { state.db.page += 1; await renderDatabase(); });
-};
+  $("#dbPrev")?.addEventListener("click", async () => { state.db.page -= 1; await refreshDatabaseExplorer(sources); });
+  $("#dbNext")?.addEventListener("click", async () => { state.db.page += 1; await refreshDatabaseExplorer(sources); });
+}

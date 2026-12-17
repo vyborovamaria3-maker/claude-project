@@ -8,6 +8,7 @@ import type { ChainQualityHistoryPoint } from "./chain/quality";
 import type { PersistedClusterHistory, TemporalSignalSnapshot, WalletClusterPersistence } from "./chain/quality-v3";
 import type { RecurringDevWalletInput } from "./dev-history";
 import { ensureFomoSnapshotSchema } from "./fomo-snapshot-schema";
+import { MARKET_TRADE_AGGREGATE_SQL, OVERVIEW_TIME_RANGE_INDEX_SQL } from "./overview-aggregate-sql";
 
 const DATA_DIR = path.join(process.cwd(), "data");
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -277,6 +278,7 @@ function init(db: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_market_events_kind_time ON market_events(kind, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_mint_time ON market_events(mint, observed_at DESC);
     CREATE INDEX IF NOT EXISTS idx_market_events_trader_time ON market_events(trader, observed_at DESC);
+    ${OVERVIEW_TIME_RANGE_INDEX_SQL}
 
     CREATE TABLE IF NOT EXISTS migration_xlsx_files (
       file_path TEXT PRIMARY KEY,
@@ -1596,30 +1598,11 @@ export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggre
   const db = getDb();
   const launched = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'launch' AND observed_at >= ?`).get(sinceMs) as { count: number };
   const migrated = db.prepare(`SELECT COUNT(*) AS count FROM market_events WHERE kind = 'migration' AND observed_at >= ?`).get(sinceMs) as { count: number };
-  const trade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS totalVolumeSol,
-       COUNT(DISTINCT trader) AS totalTraders,
-       COUNT(DISTINCT mint) AS activeTokens
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?`
-  ).get(sinceMs) as { totalVolumeSol: number; totalTraders: number; activeTokens: number };
-  const preTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint NOT IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
-  const postTrade = db.prepare(
-    `SELECT
-       COALESCE(SUM(amount_sol), 0) AS volumeSol,
-       COUNT(DISTINCT trader) AS traders
-     FROM market_events
-     WHERE kind = 'trade' AND observed_at >= ?
-       AND mint IN (SELECT mint FROM market_events WHERE kind = 'migration' AND mint IS NOT NULL)`
-  ).get(sinceMs) as { volumeSol: number; traders: number };
+  const trade = db.prepare(MARKET_TRADE_AGGREGATE_SQL).get(sinceMs) as {
+    totalVolumeSol: number; totalTraders: number; activeTokens: number;
+    beforeMigrationVolumeSol: number; afterMigrationVolumeSol: number;
+    beforeMigrationTraders: number; afterMigrationTraders: number;
+  };
   const newWallets = db.prepare(
     `SELECT COUNT(*) AS count
      FROM wallet_stats
@@ -1639,11 +1622,11 @@ export function getMarketOverviewAggregate(sinceMs: number): MarketOverviewAggre
     launched: launched.count,
     migrated: migrated.count,
     totalVolumeSol: trade.totalVolumeSol,
-    beforeMigrationVolumeSol: preTrade.volumeSol,
-    afterMigrationVolumeSol: postTrade.volumeSol,
+    beforeMigrationVolumeSol: trade.beforeMigrationVolumeSol,
+    afterMigrationVolumeSol: trade.afterMigrationVolumeSol,
     totalTraders: trade.totalTraders,
-    beforeMigrationTraders: preTrade.traders,
-    afterMigrationTraders: postTrade.traders,
+    beforeMigrationTraders: trade.beforeMigrationTraders,
+    afterMigrationTraders: trade.afterMigrationTraders,
     newWallets: newWallets.count,
     activeTokens: trade.activeTokens,
     avgMarketCapSol: marketCap.avgMarketCapSol ?? 0,
@@ -1699,6 +1682,11 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
     wallets: number;
   }>;
   return rows;
+}
+
+// The overview only needs to know whether any local data exists.
+export function hasMarketEvents(): boolean {
+  return getDb().prepare("SELECT 1 FROM market_events LIMIT 1").get() !== undefined;
 }
 
 export function getMarketCollectorStatus(): { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number } {

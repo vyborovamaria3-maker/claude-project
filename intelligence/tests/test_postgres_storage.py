@@ -94,6 +94,24 @@ class ConnectFactory:
         return self.connections.pop(0)
 
 
+class FakePool:
+    def __init__(self, connection: FakeConnection, *args: Any, **kwargs: Any) -> None:
+        self.connection_value = connection
+        self.args = args
+        self.kwargs = kwargs
+        self.close_calls = 0
+        self.open_wait: bool | None = None
+
+    def connection(self) -> FakeConnection:
+        return self.connection_value
+
+    def open(self, *, wait: bool = False) -> None:
+        self.open_wait = wait
+
+    def close(self) -> None:
+        self.close_calls += 1
+
+
 class PostgresDocumentStoreTests(unittest.TestCase):
     def test_save_inserts_native_jsonb_and_returns_document(self) -> None:
         connection = FakeConnection([FakeResult(one=row())])
@@ -177,6 +195,77 @@ class PostgresDocumentStoreTests(unittest.TestCase):
         self.assertNotIn("super-secret", message)
         self.assertNotIn("dsn-secret", message)
         self.assertNotIn("internal-db", message)
+
+    def test_default_store_uses_bounded_lazy_pool_and_closes_it(self) -> None:
+        connection = FakeConnection([FakeResult(one=row())])
+        created: list[FakePool] = []
+
+        def pool_factory(*args: Any, **kwargs: Any) -> FakePool:
+            pool = FakePool(connection, *args, **kwargs)
+            created.append(pool)
+            return pool
+
+        store = PostgresDocumentStore("postgresql://db/intelligence", pool_factory=pool_factory)
+        self.assertEqual(store.get("doc-1").id, "doc-1")
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0].args, ("postgresql://db/intelligence",))
+        self.assertEqual(created[0].kwargs["min_size"], 1)
+        self.assertEqual(created[0].kwargs["max_size"], 8)
+        self.assertEqual(created[0].kwargs["max_waiting"], 32)
+        self.assertFalse(created[0].kwargs["open"])
+        self.assertFalse(created[0].open_wait)
+        store.close()
+        store.close()
+        self.assertEqual(created[0].close_calls, 1)
+        with self.assertRaises(StorageError):
+            store.get("doc-1")
+
+    def test_pool_configuration_rejects_unsafe_sizes(self) -> None:
+        for kwargs in ({"pool_min_size": 9, "pool_max_size": 8}, {"pool_max_size": 0}, {"pool_max_size": 65}, {"pool_timeout": 0}, {"pool_timeout": float("inf")}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                PostgresDocumentStore("postgresql://db/intelligence", **kwargs)
+
+    def test_pool_is_closed_if_startup_fails(self) -> None:
+        class FailingPool(FakePool):
+            def open(self, *, wait: bool = False) -> None:
+                raise RuntimeError("pool start failed")
+
+        created: list[FailingPool] = []
+
+        def pool_factory(*args: Any, **kwargs: Any) -> FailingPool:
+            pool = FailingPool(FakeConnection([]), *args, **kwargs)
+            created.append(pool)
+            return pool
+
+        with self.assertRaises(StorageError):
+            PostgresDocumentStore("postgresql://db/intelligence", pool_factory=pool_factory)
+        self.assertEqual(created[0].close_calls, 1)
+
+
+    def test_pool_checkout_timeout_is_wrapped_without_exposing_connection_details(self) -> None:
+        from psycopg_pool import PoolTimeout
+
+        class TimeoutPool:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            def open(self, *, wait: bool = True) -> None:
+                self.open_wait = wait
+
+            def connection(self) -> Any:
+                raise PoolTimeout("pool timeout password=do-not-leak")
+
+            def close(self) -> None:
+                pass
+
+        store = PostgresDocumentStore(
+            "postgresql://user:dsn-secret@internal-db/intelligence",
+            pool_factory=TimeoutPool,
+        )
+        with self.assertRaises(StorageError) as captured:
+            store.get("doc-1")
+        self.assertNotIn("do-not-leak", str(captured.exception))
+        self.assertNotIn("dsn-secret", str(captured.exception))
 
     def test_empty_dsn_is_rejected(self) -> None:
         with self.assertRaises(ValueError):

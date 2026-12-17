@@ -76,6 +76,8 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
   const reconnectAttempt = useRef(0);
   const lastPriceRef = useRef<number>(0);
   const seenSigsRef = useRef<Set<string>>(new Set());
+  const pairRequest = useRef<AbortController | null>(null);
+  const tradeRequest = useRef<AbortController | null>(null);
 
   /** Append/update last candle with new tick */
   const applyTick = useCallback((priceUsd: number, volumeDelta = 0, tsMs = Date.now()) => {
@@ -131,9 +133,14 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
 
   /** Fetch latest pair snapshot from server proxy (metadata + fallback seed price) */
   const fetchPairSnapshot = useCallback(async (seedIfEmpty: boolean) => {
+    if (pairRequest.current) return;
+    const controller = new AbortController();
+    pairRequest.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
-      const r = await fetch(`/api/token-ohlcv?mint=${encodeURIComponent(mint)}`, { cache: "no-store" });
+      const r = await fetch(`/api/token-ohlcv?mint=${encodeURIComponent(mint)}`, { cache: "no-store", signal: controller.signal });
       const data = await r.json();
+      if (controller.signal.aborted || pairRequest.current !== controller) return;
       if (!r.ok || data.error) {
         throw new Error(data.error || `HTTP ${r.status}`);
       }
@@ -156,15 +163,24 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
         applyTick(p.priceUsd, 0);
       }
     } catch (e: any) {
-      setError(e?.message ?? "fetch_failed");
-      setStatus("error");
+      if (pairRequest.current === controller) {
+        setError(e?.message ?? "fetch_failed");
+        setStatus("error");
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (pairRequest.current === controller) pairRequest.current = null;
     }
   }, [mint, timeframe, applyTick]);
 
   /** Fetch unseen trades and apply them directly to candles. */
   const fetchTradeTicks = useCallback(async () => {
+    if (tradeRequest.current) return;
+    const controller = new AbortController();
+    tradeRequest.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
-      const r = await fetch(`/api/token-trades?mint=${encodeURIComponent(mint)}&limit=25&_=${Date.now()}`, { cache: "no-store" });
+      const r = await fetch(`/api/token-trades?mint=${encodeURIComponent(mint)}&limit=25`, { cache: "no-store", signal: controller.signal });
       if (!r.ok) return;
       const rows = (await r.json()) as Array<{
         signature: string;
@@ -176,7 +192,7 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
         amountUsd?: number;
         user?: string;
       }>;
-      if (!Array.isArray(rows) || rows.length === 0) return;
+      if (controller.signal.aborted || tradeRequest.current !== controller || !Array.isArray(rows) || rows.length === 0) return;
 
       const fresh = rows.filter((row) => {
         if (!row?.signature || seenSigsRef.current.has(row.signature)) return false;
@@ -204,12 +220,16 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
       }
     } catch {
       // silent fallback — websocket/poll loop will retry
+    } finally {
+      clearTimeout(timeout);
+      if (tradeRequest.current === controller) tradeRequest.current = null;
     }
   }, [mint, applyTick]);
 
   /** Connect Helius WebSocket and listen for pump.fun program logs.
    *  Logs are only a trigger — we then pull unseen trades immediately. */
   const connectWs = useCallback(() => {
+    if (wsRef.current) return;
     const rpc = process.env.NEXT_PUBLIC_HELIUS_RPC_URL;
     if (!rpc) {
       setStatus("polling");
@@ -222,6 +242,7 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
       setStatus("connecting");
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         reconnectAttempt.current = 0;
         setStatus("live");
         // Subscribe to logs mentioning the mint — cheap heuristic to detect activity
@@ -234,6 +255,7 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
       };
 
       ws.onmessage = () => {
+        if (wsRef.current !== ws) return;
         // Log detected — pull fresh trades (throttled to avoid duplicate bursts)
         const now = Date.now();
         const last = (ws as any).__lastPull ?? 0;
@@ -245,6 +267,7 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
       ws.onerror = () => { /* handled by onclose */ };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
         wsRef.current = null;
         if (reconnectTimer.current) return;
         const attempt = reconnectAttempt.current++;
@@ -297,10 +320,21 @@ export function usePumpFunOHLCV(mint: string, timeframe: Timeframe) {
 
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
+      pollRef.current = null;
       if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-      if (wsRef.current) {
-        try { wsRef.current.close(); } catch {}
-        wsRef.current = null;
+      reconnectTimer.current = null;
+      pairRequest.current?.abort();
+      pairRequest.current = null;
+      tradeRequest.current?.abort();
+      tradeRequest.current = null;
+      const ws = wsRef.current;
+      wsRef.current = null;
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        try { ws.close(); } catch {}
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

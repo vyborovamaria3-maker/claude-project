@@ -1,4 +1,5 @@
 import { getDb } from "./trade/db";
+import { SOCIAL_TOTALS_SQL } from "./trade/overview-aggregate-sql";
 
 export type TwitterSocialSeriesPoint = {
   timestamp: number;
@@ -37,11 +38,6 @@ export type TwitterSocialStats = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function countWhere(where: string, params: unknown[] = []) {
-  const row = getDb().prepare(`SELECT COUNT(*) AS count FROM twitter_social_discoveries ${where}`).get(...params) as { count: number };
-  return row.count ?? 0;
-}
-
 export function getTwitterSocialStats(sinceMs: number, intervalMs: number): TwitterSocialStats {
   const db = getDb();
   const now = Date.now();
@@ -50,23 +46,11 @@ export function getTwitterSocialStats(sinceMs: number, intervalMs: number): Twit
   const thirtyDaysAgo = now - 30 * DAY_MS;
   const yearAgo = now - 365 * DAY_MS;
 
-  const totalAccounts = countWhere("WHERE subject_type = 'account'");
-  const totalCommunities = countWhere("WHERE subject_type = 'community'");
-  const accountsWithContracts = countWhere("WHERE subject_type = 'account' AND contract_address IS NOT NULL AND contract_address != ''");
-  const memecoinAccounts = countWhere("WHERE subject_type = 'account' AND is_memecoin = 1");
-  const pumpfunMentions = countWhere("WHERE mentions_pumpfun = 1");
-  const contractsFound = (db.prepare(
-    `SELECT COUNT(DISTINCT contract_address) AS count
-     FROM twitter_social_discoveries
-     WHERE contract_address IS NOT NULL AND contract_address != ''`
-  ).get() as { count: number }).count ?? 0;
-
-  const createdToday = countWhere("WHERE account_created_at >= ?", [startOfToday]);
-  const created7d = countWhere("WHERE account_created_at >= ?", [sevenDaysAgo]);
-  const created30d = countWhere("WHERE account_created_at >= ?", [thirtyDaysAgo]);
-  const created365d = countWhere("WHERE account_created_at >= ?", [yearAgo]);
-  const discoveredToday = countWhere("WHERE discovered_at >= ?", [startOfToday]);
-  const discovered7d = countWhere("WHERE discovered_at >= ?", [sevenDaysAgo]);
+  const totals = db.prepare(SOCIAL_TOTALS_SQL).get(
+    startOfToday, sevenDaysAgo, thirtyDaysAgo, yearAgo, startOfToday, sevenDaysAgo,
+  ) as Pick<TwitterSocialStats, "totalAccounts" | "totalCommunities" | "accountsWithContracts" |
+    "memecoinAccounts" | "pumpfunMentions" | "contractsFound" | "createdToday" |
+    "created7d" | "created30d" | "created365d" | "discoveredToday" | "discovered7d">;
 
   const topContracts = db.prepare(
     `SELECT
@@ -109,19 +93,8 @@ export function getTwitterSocialStats(sinceMs: number, intervalMs: number): Twit
   ).all(intervalMs, intervalMs, sinceMs) as TwitterSocialSeriesPoint[];
 
   return {
-    totalAccounts,
-    totalCommunities,
-    accountsWithContracts,
-    memecoinAccounts,
-    pumpfunMentions,
-    contractsFound,
-    createdToday,
-    created7d,
-    created30d,
-    created365d,
-    discoveredToday,
-    discovered7d,
-    discoveryVelocity7d: discovered7d / 7,
+    ...totals,
+    discoveryVelocity7d: totals.discovered7d / 7,
     topContracts,
     recentDiscoveries,
     series: rows,

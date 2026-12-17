@@ -2,15 +2,14 @@ import "dotenv/config";
 import { assertMigrationChecksum, migrationChecksum } from "./migration-checksum.js";
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
+import { createPgPoolOptions } from "./db-pool-config.js";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) throw new Error("DATABASE_URL is required. Create tg-collector/.env");
 
 export const pool = new pg.Pool({
   connectionString,
-  max: 4,
-  connectionTimeoutMillis: 5000,
-  idleTimeoutMillis: 30000,
+  ...createPgPoolOptions(),
 });
 
 type MigrationRow = { name: string; checksum: string };
