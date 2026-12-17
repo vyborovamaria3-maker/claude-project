@@ -9,6 +9,7 @@ from app.db.base import Base
 class SubscriptionOrder(Base):
     __tablename__ = "subscription_orders"
     __table_args__ = (
+        Index("ix_subscription_orders_status_expires_at", "status", "expires_at"),
         Index(
             "uq_subscription_orders_pending_login",
             "login",

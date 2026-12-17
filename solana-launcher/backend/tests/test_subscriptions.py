@@ -599,3 +599,68 @@ async def test_paid_order_replay_does_not_disclose_password_for_disabled_account
         ),
     )
     assert retry_create.status_code == 409
+
+
+def test_subscription_expiry_migration_preserves_legacy_writes():
+    from datetime import UTC, datetime, timedelta
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect, text
+
+    def load_revision(name: str):
+        path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / f"{name}.py"
+        spec = spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    initial = load_revision("0008_subscription_orders")
+    expiry = load_revision("0030_subscription_order_expiry")
+    engine = create_engine("sqlite://")
+    try:
+        with engine.begin() as connection:
+            # Import migrations from the repository rather than the Alembic package.
+            with Operations.context(MigrationContext.configure(connection)):
+                initial.upgrade()
+                connection.execute(text(
+                    "INSERT INTO subscription_orders "
+                    "(payload, telegram_user_id, login, currency, total_amount, status, created_at) "
+                    "VALUES ('old', 1, 'old_login', 'SOL', 1, 'paid', '2026-01-01 10:00:00')"
+                ))
+                expiry.upgrade()
+                old = connection.execute(text(
+                    "SELECT status, expires_at FROM subscription_orders WHERE payload='old'"
+                )).one()
+                assert old.status == "paid"
+                assert datetime.fromisoformat(old.expires_at) == datetime(2026, 1, 1, 10, 30)
+                # Simulate an old binary inserting without the expires_at column.
+                before = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
+                connection.execute(text(
+                    "INSERT INTO subscription_orders "
+                    "(payload, telegram_user_id, login, currency, total_amount) "
+                    "VALUES ('legacy', 2, 'legacy_login', 'SOL', 1)"
+                ))
+                actual = connection.execute(text(
+                    "SELECT expires_at FROM subscription_orders WHERE payload='legacy'"
+                )).scalar_one()
+                after = datetime.now(UTC).replace(tzinfo=None)
+                assert before + timedelta(minutes=30) <= datetime.fromisoformat(actual)
+                assert datetime.fromisoformat(actual) <= after + timedelta(minutes=30)
+                names = {index["name"] for index in inspect(connection).get_indexes(
+                    "subscription_orders"
+                )}
+                assert "ix_subscription_orders_status_expires_at" in names
+                assert "uq_subscription_orders_pending_login" in names
+                expiry.downgrade()
+                columns = {column["name"] for column in inspect(connection).get_columns(
+                    "subscription_orders"
+                )}
+                assert "expires_at" not in columns
+                count = connection.execute(text("SELECT COUNT(*) FROM subscription_orders"))
+                assert count.scalar() == 2
+    finally:
+        engine.dispose()

@@ -120,6 +120,15 @@ export default function App() {
         if (showPending) setStatus('Transaction is pending. We keep checking…');
         return;
       }
+      if (response.status === 409 &&
+          (data?.status === 'checkout_closed' || data?.status === 'reconciliation_required')) {
+        setCheckoutPayload(current => current === payload ? null : current);
+        setAccess(current => current ? { ...current, paymentUrl: null } : current);
+        setStatus('Checkout closed. Payment review required.');
+        setError((data.error || 'Do not pay again if you already sent funds; contact support.') +
+          (data.paymentSignature ? ' Signature: ' + data.paymentSignature : ''));
+        return;
+      }
       if (!response.ok) throw new Error(data?.error || 'Failed to verify payment');
       if (data?.status !== 'paid' || !data?.login || !data?.password) throw new Error('Incomplete paid response');
 
