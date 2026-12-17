@@ -25,6 +25,10 @@ No source DB is modified by this package and no collectors are rewired.
   `clock_timestamp()` at the insert statement; SQLite writers persist their
   emission timestamp. A malformed/missing timestamp rolls back the claim
   before lease ownership is committed.
+- SQLite starts the lease after obtaining the writer lock. ACK, failure and
+  renewal check expiry at write time. Each successful renewal on either
+  database returns a strictly newer timestamp, even for an immediate heartbeat.
+  Use only this returned token for subsequent operations.
 - An event delivered successfully but not ACKed may be redelivered.
 - Consumer must enforce UNIQUE(source,eventKind,eventKey).
 - Backfill/replay, live schema migrations and actual consumer wiring are
@@ -32,5 +36,5 @@ No source DB is modified by this package and no collectors are rewired.
 - Use one local instance per source; do not share TG/X secrets with Intelligence.
 - No provider calls; tests are isolated failure-path fixtures.
 
-Run `npm install --prefix packages/event-outbox --ignore-scripts --no-package-lock`
+Run `npm install --prefix packages/event-outbox --no-package-lock`
 and `npm --prefix packages/event-outbox run check`.

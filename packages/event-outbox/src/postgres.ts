@@ -3,7 +3,7 @@ import { checkClaimOptions, validateOutboxEvent, type ClaimOptions, type Claimed
 export type PgQuery = {
   query(sql: string, params?: readonly unknown[]): Promise<{rows: Record<string, unknown>[];rowCount?: number|null}>;
 };
-export type PgClient = PgQuery & {release(): void};
+export type PgClient = PgQuery & {release(destroy?: boolean): void};
 export type PgPool = { connect(): Promise<PgClient> };
 
 function databaseTimestampToIso(value: unknown, field: string): string {
@@ -53,6 +53,7 @@ export async function claimPostgres(pool: PgPool, options: ClaimOptions): Promis
   const leaseStart=`DATE_TRUNC('milliseconds', ${claimTime})`;
   const client = await pool.connect();
   let open = false;
+  let discard = false;
   try {
     await client.query("BEGIN"); open = true;
     const rows = await client.query(`WITH candidates AS (
@@ -74,9 +75,11 @@ export async function claimPostgres(pool: PgPool, options: ClaimOptions): Promis
     await client.query("COMMIT"); open = false;
     return claimed;
   } catch (error) {
-    if (open) {try{await client.query("ROLLBACK");}catch{ /* preserve cause */ }}
+    if (open) {
+      try { await client.query("ROLLBACK"); } catch { discard = true; }
+    }
     throw error;
-  } finally {client.release();}
+  } finally {client.release(discard);}
 }
 
 export async function ackPostgres(client: PgQuery, id: string, owner: string, leaseUntil: string): Promise<boolean> {
@@ -121,7 +124,8 @@ export async function renewPostgres(
     throw new RangeError("Invalid leaseMs");
   }
   const result = await client.query(`UPDATE outbox_events
-    SET lease_until=GREATEST(lease_until, DATE_TRUNC('milliseconds', clock_timestamp()) + ($4::integer * interval '1 millisecond'))
+    SET lease_until=GREATEST(lease_until + interval '1 millisecond',
+      DATE_TRUNC('milliseconds', clock_timestamp()) + ($4::integer * interval '1 millisecond'))
     WHERE id=$1 AND lease_owner=$2 AND lease_until=$3::timestamptz
       AND lease_until>clock_timestamp() AND processed_at IS NULL AND dead_lettered_at IS NULL
     RETURNING lease_until`, [id, owner, leaseUntil, leaseMs]);

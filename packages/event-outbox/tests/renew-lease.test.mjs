@@ -73,10 +73,15 @@ test("PostgreSQL renewal uses DB time and fences original ACK/NACK",{
     assert.ok(first);
     assert.match(first.createdAt,/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
       "PostgreSQL claim must expose source created_at as normalized UTC ISO");
-    const next=await renewPostgres(
+    const extended=await renewPostgres(
       pool,first.id,first.leaseOwner,first.leaseUntil,10_000,
     );
-    assert.ok(next && Date.parse(next)>Date.parse(first.leaseUntil));
+    assert.ok(extended && Date.parse(extended)>Date.parse(first.leaseUntil));
+    const next=await renewPostgres(pool,first.id,first.leaseOwner,extended,1000);
+    assert.ok(next && Date.parse(next)>Date.parse(extended));
+    assert.equal(await ackPostgres(pool,first.id,first.leaseOwner,extended),false);
+    assert.equal(await failPostgres(pool,first.id,first.leaseOwner,extended,"stale",new Date()),false);
+    assert.equal(await renewPostgres(pool,first.id,first.leaseOwner,extended,1000),null);
     assert.equal(await ackPostgres(pool,first.id,first.leaseOwner,first.leaseUntil),false);
     assert.equal(await failPostgres(pool,first.id,first.leaseOwner,first.leaseUntil,
       "stale",new Date()),false);

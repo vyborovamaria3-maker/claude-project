@@ -152,3 +152,19 @@ test("Postgres and SQLite claims reject rows without a valid immutable created_a
   assert.ok(db.sql.includes("ROLLBACK"),
     "malformed SQLite metadata must roll back before lease ownership is updated");
 });
+
+test("Postgres claim discards a client on failed rollback without masking the query error", async () => {
+  const failure = new Error("claim failed");
+  const releases = [];
+  const pool = {connect: async () => ({
+    async query(sql) {
+      if (sql === "BEGIN") return { rows: [] };
+      if (sql === "ROLLBACK") throw new Error("connection lost");
+      throw failure;
+    },
+    release(destroy) { releases.push(destroy); },
+  })};
+  await assert.rejects(claimPostgres(pool, {workerId:"w", batchSize:1, leaseMs:1000}),
+    error => error === failure);
+  assert.deepEqual(releases, [true]);
+});
