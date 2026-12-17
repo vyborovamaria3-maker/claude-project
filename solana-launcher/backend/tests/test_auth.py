@@ -100,9 +100,8 @@ async def test_phantom_signature_is_valid_once(client):
 
 @pytest.mark.asyncio
 async def test_telegram_user_get_or_create_is_idempotent(test_app):
-    from sqlalchemy import func, select
-
     from app.services.auth import get_or_create_telegram_user
+    from sqlalchemy import func, select
 
     async with test_app.state.sessionmaker() as session:
         first = await get_or_create_telegram_user(
