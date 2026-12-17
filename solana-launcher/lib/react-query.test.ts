@@ -67,3 +67,35 @@ describe("QueryClient lifecycle", () => {
     expect(client.getQueryData(key)).toBeUndefined();
   });
 });
+
+describe("QueryClient invalidation", () => {
+  it("keeps invalidated data stale when an older request completes", async () => {
+    const client = new QueryClient();
+    const key = ["market", "1h"];
+    client.setQueryData(key, 1);
+    let finish!: (value: number) => void;
+    const pending = client.fetchQuery(key, () => new Promise<number>(resolve => { finish = resolve; }));
+    await Promise.resolve();
+    await client.invalidateQueries({ queryKey: key });
+    finish(2);
+    await pending;
+    expect(client.getQueryData(key)).toBe(1);
+    expect(client.getSnapshot(key).updatedAt).toBe(0);
+  });
+
+  it("allows a new request after invalidation without cross-key contamination", async () => {
+    const client = new QueryClient();
+    const key = ["market", "1h"];
+    const otherKey = ["market", "30d"];
+    let finish!: (value: number) => void;
+    const pending = client.fetchQuery(key, () => new Promise<number>(resolve => { finish = resolve; }));
+    await Promise.resolve();
+    await client.invalidateQueries({ queryKey: key });
+    expect(await client.fetchQuery(key, async () => 3)).toBe(3);
+    expect(await client.fetchQuery(otherKey, async () => 4)).toBe(4);
+    finish(2);
+    await pending;
+    expect(client.getQueryData(key)).toBe(3);
+    expect(client.getQueryData(otherKey)).toBe(4);
+  });
+});

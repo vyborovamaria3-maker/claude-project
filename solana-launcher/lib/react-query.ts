@@ -174,8 +174,13 @@ export class QueryClient {
     const keyString = keyToString(queryKey);
     const state = this.cache.get(keyString);
     if (!state) return;
+    // Detach obsolete work so a late completion cannot mark invalidated data fresh.
     state.updatedAt = 0;
+    state.promise = null;
+    state.isFetching = false;
+    if (state.data === undefined) state.status = "idle";
     this.notify(keyString);
+    this.scheduleGc(keyString, state);
   }
 }
 
@@ -204,8 +209,8 @@ export function useQuery<TData>({
 }: UseQueryOptions<TData>): UseQueryResult<TData> {
   const client = useQueryClient();
   const keyString = useMemo(() => keyToString(queryKey), [queryKey]);
-  const queryFnRef = useRef(queryFn);
-  queryFnRef.current = queryFn;
+  const queryFnRef = useRef({ key: keyString, queryFn });
+  queryFnRef.current = { key: keyString, queryFn };
 
   const [observed, setObserved] = useState(() => ({
     key: keyString, client, snapshot: { ...client.getSnapshot<TData>(queryKey, initialData) },
@@ -229,16 +234,17 @@ export function useQuery<TData>({
       (refetchOnMount === true && isStale);
 
     if (shouldRefetch) {
-      void client.fetchQuery<TData>(queryKey, queryFnRef.current).catch(() => undefined);
+      void client.fetchQuery<TData>(queryKey, queryFnRef.current.queryFn).catch(() => undefined);
     }
 
     let removeFocus: (() => void) | undefined;
     if (refetchOnWindowFocus && isBrowser()) {
       const onFocus = () => {
+        if (queryFnRef.current.key !== keyString) return;
         const current = client.getSnapshot<TData>(queryKey, initialData);
         const currentIsStale = current.updatedAt === 0 || Date.now() - current.updatedAt >= staleTime;
         if (current.data === undefined || currentIsStale) {
-          void client.fetchQuery<TData>(queryKey, queryFnRef.current).catch(() => undefined);
+          void client.fetchQuery<TData>(queryKey, queryFnRef.current.queryFn).catch(() => undefined);
         }
       };
       window.addEventListener("focus", onFocus);
@@ -252,9 +258,10 @@ export function useQuery<TData>({
   }, [client, keyString, initialData, refetchOnMount, refetchOnWindowFocus, staleTime, gcTime]);
 
   const refetch = useCallback(async () => {
-    const data = await client.fetchQuery<TData>(queryKey, queryFnRef.current);
+    const loader = queryFnRef.current.key === keyString ? queryFnRef.current.queryFn : queryFn;
+    const data = await client.fetchQuery<TData>(queryKey, loader);
     return { data };
-  }, [client, queryKey]);
+  }, [client, queryKey, keyString, queryFn]);
 
   return {
     data: snapshot.data,

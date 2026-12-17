@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import { useQuery } from "@/lib/react-query";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowLeft, Bell, Clock3, ExternalLink, MessageSquareText, Plug, Sparkles, Twitter, TrendingUp, Users } from "lucide-react";
 
@@ -533,74 +534,43 @@ function SectionTitle({
 
 export default function MarketOverviewPage() {
   const [period, setPeriod] = useState<MarketPeriod>("30D");
-  const [marketState, setMarketState] = useState<{
-    period: MarketPeriod;
-    data: MarketOverviewData | null;
-    loading: boolean;
-    error: string | null;
-  }>({ period: "30D", data: null, loading: true, error: null });
-  // Only the six fixed periods, scoped to this mounted page, not localStorage.
-  const recentPeriods = useRef(new Map<MarketPeriod, { data: MarketOverviewData; fetchedAt: number }>());
-  const matchesPeriod = marketState.period === period;
-  const data = matchesPeriod ? marketState.data : null;
-  const loading = !matchesPeriod || marketState.loading;
-  const error = matchesPeriod ? marketState.error : null;
-  const [xTrends, setXTrends] = useState<XTrendsResponse | null>(null);
-  const [xTrendsLoading, setXTrendsLoading] = useState(true);
-  const [xTrendsError, setXTrendsError] = useState<string | null>(null);
-  useEffect(() => {
-    const cached = recentPeriods.current.get(period);
-    // Match the existing API's 30-second browser cache policy without persisting user data.
-    if (cached && Date.now() - cached.fetchedAt < 30_000) {
-      setMarketState({ period, data: cached.data, loading: false, error: null });
-      return;
-    }
-    const controller = new AbortController();
-    setMarketState({ period, data: null, loading: true, error: null });
-    async function load() {
-      try {
-        const res = await fetch(`/api/market-overview?timeframe=${TIMEFRAME_MAP[period]}`, {
-          cache: "no-store", signal: controller.signal,
-        });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || "Failed to fetch market overview");
-        if (controller.signal.aborted) return;
-        const snapshot = json as MarketOverviewData;
-        recentPeriods.current.set(period, { data: snapshot, fetchedAt: Date.now() });
-        setMarketState({ period, data: snapshot, loading: false, error: null });
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setMarketState({
-          period, data: null, loading: false,
-          error: err instanceof Error ? err.message : "Failed to fetch market overview",
-        });
-      }
-    }
-    void load();
-    return () => controller.abort();
-  }, [period]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-
-    async function loadXTrends() {
-      setXTrendsLoading(true);
-      setXTrendsError(null);
-      try {
-        const res = await fetch("/api/x-analysis/trends?lang=ru", { cache: "no-store", signal: controller.signal });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || "Failed to load X analysis");
-        if (!controller.signal.aborted) setXTrends(json as XTrendsResponse);
-      } catch (err) {
-        if (!controller.signal.aborted) setXTrendsError(err instanceof Error ? err.message : "Failed to load X analysis");
-      } finally {
-        if (!controller.signal.aborted) setXTrendsLoading(false);
-      }
-    }
-
-    void loadXTrends();
-    return () => controller.abort();
-  }, []);
+  const timeframe = TIMEFRAME_MAP[period];
+  // Public aggregate data only. Account, entitlement and wallet queries retain
+  // their existing refresh policy; no global freshness default is changed.
+  const marketQuery = useQuery<MarketOverviewData>({
+    queryKey: ["market-overview", timeframe],
+    queryFn: async () => {
+      const res = await fetch(`/api/market-overview?timeframe=${timeframe}`, {
+        cache: "no-store", signal: AbortSignal.timeout(30_000),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to fetch market overview");
+      return json as MarketOverviewData;
+    },
+    staleTime: 30_000,
+    refetchOnMount: true,
+  });
+  const trendsQuery = useQuery<XTrendsResponse>({
+    queryKey: ["x-analysis-trends", "ru"],
+    queryFn: async () => {
+      const res = await fetch("/api/x-analysis/trends?lang=ru", {
+        cache: "no-store", signal: AbortSignal.timeout(45_000),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to load X analysis");
+      return json as XTrendsResponse;
+    },
+    staleTime: 60_000,
+    refetchOnMount: true,
+  });
+  const data = marketQuery.data ?? null;
+  const loading = marketQuery.isPending;
+  const error = marketQuery.error instanceof Error ? marketQuery.error.message
+    : marketQuery.error ? "Failed to fetch market overview" : null;
+  const xTrends = trendsQuery.data ?? null;
+  const xTrendsLoading = trendsQuery.isPending;
+  const xTrendsError = trendsQuery.error instanceof Error ? trendsQuery.error.message
+    : trendsQuery.error ? "Failed to load X analysis" : null;
 
   const displayedHotKeywords = useMemo(() => {
     if (xTrends?.hotKeywords?.length) return xTrends.hotKeywords.slice(0, 6);
