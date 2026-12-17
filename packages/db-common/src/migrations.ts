@@ -20,7 +20,14 @@ export function validateMigrations(migrations: readonly Migration[]): Migration[
     }
     names.add(migration.name);
   }
-  return result.sort((a, b) => a.name.localeCompare(b.name));
+  // Prefixes can grow beyond three digits. Break numeric ties by the
+  // full ASCII filename so order never depends on the host locale.
+  return result.sort((a, b) => {
+    const left = BigInt(a.name.slice(0, a.name.indexOf("_")));
+    const right = BigInt(b.name.slice(0, b.name.indexOf("_")));
+    if (left !== right) return left < right ? -1 : 1;
+    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+  });
 }
 
 export class MigrationChecksumMismatch extends Error {

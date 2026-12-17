@@ -1,4 +1,5 @@
-import { migrationChecksum, validateMigrations, MigrationChecksumMismatch, type Migration } from "./migrations.js";
+import { planMigrations } from "./plan.js";
+import { migrationChecksum, validateMigrations, type Migration } from "./migrations.js";
 import type { MigrationResult } from "./postgres.js";
 
 /** Compatible with the existing better-sqlite3 Database, without opening it. */
@@ -23,20 +24,10 @@ export function migrateSqlite(db: SqliteDb, migrations: readonly Migration[]): M
     )`);
     const recorded = db.prepare("SELECT name, checksum FROM schema_migrations ORDER BY name")
       .all() as { name: string; checksum: string }[];
-    const current = new Map(list.map(m => [m.name, migrationChecksum(m.sql)]));
-    for (const row of recorded) {
-      if (!current.has(row.name)) throw new Error("Applied migration missing from manifest: " + row.name);
-      if (current.get(row.name) !== row.checksum) throw new MigrationChecksumMismatch(row.name);
-    }
-
+    const { unchanged, pending } = planMigrations(list, recorded);
     const applied: string[] = [];
-    const unchanged: string[] = [];
-    const previous = new Set(recorded.map(row => row.name));
-    const maxApplied = recorded.reduce((max, row) => row.name > max ? row.name : max, "");
     const insert = db.prepare("INSERT INTO schema_migrations(name,checksum,applied_at) VALUES (?,?,?)");
-    for (const migration of list) {
-      if (previous.has(migration.name)) { unchanged.push(migration.name); continue; }
-      if (migration.name <= maxApplied) throw new Error("Out-of-order migration: " + migration.name);
+    for (const migration of pending) {
       db.exec(migration.sql);
       insert.run(migration.name, migrationChecksum(migration.sql), new Date().toISOString());
       applied.push(migration.name);

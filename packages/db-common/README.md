@@ -20,3 +20,9 @@ then `npm --prefix packages/db-common run check`.
 
 Integration with production databases and DDL-specific schema-drift tests are
 future stages and are not claimed by these isolated adapter tests.
+
+Order is numeric by prefix, then ASCII by full filename for ties. For example,
+`999_create.sql` precedes `1000_extend.sql`. Recorded names must form a prefix
+of the sorted manifest. Review mixed-width or same-number historical filenames
+before adoption. No recorded migration is renamed, rehashed or replayed.
+The real SQLite tests use the built-in Node SQLite module (Node 22.13+).
