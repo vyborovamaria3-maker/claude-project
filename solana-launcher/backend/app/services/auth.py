@@ -15,6 +15,7 @@ import base58
 from nacl.exceptions import BadSignatureError
 from nacl.signing import VerifyKey
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -134,6 +135,50 @@ def verify_telegram_init_data(
 async def get_user_by_wallet(session: AsyncSession, wallet_address: str) -> User | None:
     result = await session.execute(select(User).where(User.wallet_address == wallet_address))
     return result.scalar_one_or_none()
+
+
+async def get_or_create_telegram_user(
+    session: AsyncSession,
+    *,
+    telegram_id: str,
+    username: str | None = None,
+    first_name: str | None = None,
+    last_name: str | None = None,
+    photo_url: str | None = None,
+) -> User:
+    """Get or create a Telegram identity without leaking unique-key races.
+
+    The unique constraint on users.telegram_id is the cross-worker arbiter.
+    A savepoint lets a losing concurrent insert recover and load the winner
+    without rolling back unrelated work in the request transaction.
+    """
+    user = await get_user_by_telegram_id(session, telegram_id)
+    if user is None:
+        from app.models.user import User
+
+        candidate = User(
+            telegram_id=telegram_id,
+            telegram_username=username,
+            first_name=first_name,
+            last_name=last_name,
+            photo_url=photo_url,
+            is_active=True,
+        )
+        try:
+            async with session.begin_nested():
+                session.add(candidate)
+                await session.flush()
+            user = candidate
+        except IntegrityError:
+            user = await get_user_by_telegram_id(session, telegram_id)
+            if user is None:
+                raise
+
+    user.telegram_username = username
+    user.first_name = first_name
+    user.last_name = last_name
+    user.photo_url = photo_url
+    return user
 
 
 async def get_user_by_telegram_id(session: AsyncSession, telegram_id: str) -> User | None:
