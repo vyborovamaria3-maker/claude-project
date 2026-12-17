@@ -16,6 +16,7 @@ from app.models.kol_intelligence import (
 )
 from app.services.kol_intelligence import build_kol_token_intelligence
 from app.services.kol_metrics import refresh_kol_metrics
+from app.services.kol_wallet_scores import build_kol_wallet_scores
 from sqlalchemy import func, select
 from tests.conftest import TEST_BACKEND_API_KEY, TEST_KOL_INTERNAL_KEY
 
