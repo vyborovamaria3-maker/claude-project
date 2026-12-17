@@ -37,15 +37,21 @@ class PostgresDocumentStore:
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("PostgreSQL DSN must be a non-empty string")
-        if pool_min_size < 0 or pool_max_size < 1 or pool_min_size > pool_max_size:
+        if (
+            not isinstance(pool_min_size, int) or isinstance(pool_min_size, bool)
+            or not isinstance(pool_max_size, int) or isinstance(pool_max_size, bool)
+            or pool_min_size < 0 or pool_max_size < 1 or pool_min_size > pool_max_size
+            or pool_max_size > 64
+        ):
             raise ValueError("invalid PostgreSQL pool size")
-        if pool_timeout <= 0:
-            raise ValueError("PostgreSQL pool timeout must be positive")
+        if not isinstance(pool_timeout, (int, float)) or not 0 < pool_timeout < float("inf"):
+            raise ValueError("PostgreSQL pool timeout must be positive and finite")
         self._dsn = dsn.strip()
         self._connect_factory = connect_factory
         self._pool = None
         self._closed = False
         if connect_factory is None:
+            pool = None
             try:
                 pool = pool_factory(
                     self._dsn,
@@ -58,11 +64,15 @@ class PostgresDocumentStore:
                     max_idle=300,
                     open=False,
                 )
-                # open(wait=False) starts the pool's workers without blocking startup
-                # on database availability; the first checkout waits only pool_timeout.
+                # open(wait=False) starts workers without blocking startup on DB availability.
                 pool.open(wait=False)
                 self._pool = pool
             except Exception as exc:
+                if pool is not None:
+                    try:
+                        pool.close()
+                    except Exception:
+                        pass
                 raise StorageError("failed to configure PostgreSQL intelligence pool") from exc
 
     def close(self) -> None:
