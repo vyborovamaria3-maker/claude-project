@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import { REQUIRED } from "../lib/trade/migrations";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,14 +17,14 @@ test("PostgreSQL engine: full migration chain, persistence, retries and atomic r
   try {
     const dir = path.resolve("migrations");
     const migrations = REQUIRED;
-    assert.equal(migrations.at(-1), "050_intelligence_source_outbox.sql");
+    assert.equal(migrations.at(-1), "051_intelligence_query_indexes.sql");
     assert(!migrations.includes("047_signal_quality_marts.sql") || migrations.indexOf("046_tweet_token_linker.sql") < migrations.indexOf("047_signal_quality_marts.sql"));
     assert(!migrations.includes("048_signal_registry_versions.sql") || migrations.indexOf("047_signal_quality_marts.sql") < migrations.indexOf("048_signal_registry_versions.sql"));
     assert(!migrations.includes("049_raw_retention_author_id.sql") || migrations.indexOf("048_signal_registry_versions.sql") < migrations.indexOf("049_raw_retention_author_id.sql"));
     for (const file of migrations) {
       await db.exec("BEGIN");
       try {
-        await db.exec(await fs.readFile(path.join(dir, file), "utf8"));
+        await execFixtureMigration(db, await fs.readFile(path.join(dir, file), "utf8"));
         await db.exec("COMMIT");
       } catch (error) { await db.exec("ROLLBACK"); throw error; }
     }

@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -10,12 +11,7 @@ test('intelligence preserves evidence, observations and temporal history without
  try{
   await db.exec(await fs.readFile('migrations/023_intelligence_platform.sql','utf8'));
   await db.exec(await fs.readFile('migrations/024_intelligence_temporal.sql','utf8'));
-  // PGlite verifies the index definitions; the production migration runner
-  // executes the same statements individually with CONCURRENTLY enabled.
-  const indexSql=(await fs.readFile('migrations/051_intelligence_query_indexes.sql','utf8'))
-   .replace(/^-- migration: non-transactional\s*/m,'')
-   .replace(/\bCONCURRENTLY\b/g,'');
-  for(const statement of indexSql.split(';').map(value=>value.trim()).filter(Boolean)) await db.exec(statement);
+  await execFixtureMigration(db, await fs.readFile('migrations/051_intelligence_query_indexes.sql','utf8'));
   for(const name of [
    'idx_ip_relation_evidence_relation_created',
    'idx_ip_relation_active_source_weight',
