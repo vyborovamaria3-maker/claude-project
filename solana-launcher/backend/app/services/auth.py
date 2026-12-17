@@ -123,6 +123,8 @@ def verify_telegram_init_data(
     auth_date_raw = items.get("auth_date")
     if auth_date_raw is None:
         raise ValueError("Missing auth_date")
+    if not isinstance(max_age_hours, int) or isinstance(max_age_hours, bool) or max_age_hours <= 0:
+        raise ValueError("max_age_hours must be a positive integer")
     try:
         auth_timestamp = int(auth_date_raw)
         if auth_timestamp <= 0:

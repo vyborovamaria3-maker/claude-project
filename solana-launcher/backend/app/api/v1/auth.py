@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.config import Settings
-from app.core.rate_limit import RateLimitResult, make_limit_key
+from app.core.rate_limit import RateLimiterUnavailable, RateLimitResult, make_limit_key
 from app.core.security import get_password_hash, verify_password
 from app.db.session import get_db
 from app.middleware.client_ip import get_client_ip
@@ -47,7 +47,21 @@ router = APIRouter()
 
 async def _rate_limit(request: Request, *, key: str, limit: int, window_seconds: int) -> None:
     limiter = request.app.state.rate_limiter
-    result: RateLimitResult = await limiter.allow(key, limit=limit, window_seconds=window_seconds)
+    settings: Settings = request.app.state.settings
+    require_shared = settings.environment.strip().lower() not in {"development", "test"}
+    try:
+        result: RateLimitResult = await limiter.allow(
+            key,
+            limit=limit,
+            window_seconds=window_seconds,
+            require_shared=require_shared,
+        )
+    except RateLimiterUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication rate limiter unavailable",
+            headers={"Retry-After": "30"},
+        ) from exc
     if not result.allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

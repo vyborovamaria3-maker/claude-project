@@ -94,6 +94,93 @@ def test_telegram_init_data_rejects_invalid_user_identity(user):
         )
 
 
+@pytest.mark.parametrize("max_age_hours", [0, -1, True, 1.5])
+def test_telegram_init_data_rejects_invalid_max_age(max_age_hours):
+    from app.services.auth import verify_telegram_init_data
+
+    with pytest.raises(ValueError, match="positive integer"):
+        verify_telegram_init_data(
+            init_data="auth_date=1&hash=invalid",
+            bot_token="123456:test-token",
+            max_age_hours=max_age_hours,
+        )
+
+
+@pytest.mark.parametrize("auth_date", ["not-a-timestamp", str(10**1000)])
+def test_telegram_init_data_rejects_malformed_or_out_of_range_timestamp(auth_date):
+    from app.services.auth import verify_telegram_init_data
+
+    with pytest.raises(ValueError, match="Invalid auth_date"):
+        verify_telegram_init_data(
+            init_data=f"auth_date={auth_date}&hash=invalid",
+            bot_token="123456:test-token",
+            max_age_hours=24,
+        )
+
+
+@pytest.mark.asyncio
+async def test_telegram_callback_is_rate_limited(client, test_app):
+    from app.core.rate_limit import RateLimiter
+
+    test_app.state.settings.telegram_bot_token = "123456:test-token"
+    test_app.state.settings.auth_verify_rate_limit = 1
+    test_app.state.settings.auth_rate_limit_window_seconds = 60
+    test_app.state.rate_limiter = RateLimiter()
+    init_data = signed_telegram_init_data(
+        test_app.state.settings.telegram_bot_token,
+        {"id": 1003, "username": "callback-limited"},
+    )
+
+    first = await client.post("/api/v1/auth/telegram/callback", json={"init_data": init_data})
+    second = await client.post("/api/v1/auth/telegram/callback", json={"init_data": init_data})
+
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert second.headers["retry-after"]
+
+
+@pytest.mark.asyncio
+async def test_auth_rate_limit_fails_closed_when_shared_backend_missing_in_production(
+    client, test_app
+):
+    from app.core.rate_limit import RateLimiter
+
+    test_app.state.settings.environment = "production"
+    test_app.state.rate_limiter = RateLimiter(None)
+
+    response = await client.post(
+        "/api/v1/auth/telegram/verify",
+        json={"init_data": "auth_date=1&hash=invalid"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Authentication rate limiter unavailable"
+    assert response.headers["retry-after"] == "30"
+
+
+@pytest.mark.asyncio
+async def test_auth_rate_limit_fails_closed_when_redis_is_offline_in_production(
+    client, test_app
+):
+    from app.core.rate_limit import RateLimiter
+
+    class BrokenRedis:
+        async def eval(self, *_args):
+            raise ConnectionError("redis offline")
+
+    test_app.state.settings.environment = " Production "
+    test_app.state.rate_limiter = RateLimiter(BrokenRedis())
+
+    response = await client.post(
+        "/api/v1/auth/telegram/verify",
+        json={"init_data": "auth_date=1&hash=invalid"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Authentication rate limiter unavailable"
+    assert response.headers["retry-after"] == "30"
+
+
 @pytest.mark.asyncio
 async def test_register_login_and_me(client, test_app):
     payload = {
@@ -555,3 +642,27 @@ async def test_inactive_user_nonce_cannot_be_consumed(test_app):
         )
         await session.refresh(user)
         assert user.nonce == 12345678
+
+
+@pytest.mark.parametrize("skew,accepted", [(30, True), (31, False)])
+def test_telegram_clock_skew_boundary(monkeypatch, skew, accepted):
+    from datetime import UTC, datetime, timedelta
+
+    from app.services import auth as auth_service
+
+    now = datetime(2026, 12, 15, 12, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(auth_service, "_utcnow", lambda: now)
+    token = "123456:test-token"
+    init_data = signed_telegram_init_data_at(
+        token, {"id": 1002}, int((now + timedelta(seconds=skew)).timestamp())
+    )
+    if accepted:
+        user, _ = verify_telegram_init_data(
+            init_data=init_data, bot_token=token, max_age_hours=24
+        )
+        assert user["id"] == 1002
+    else:
+        with pytest.raises(ValueError, match="future"):
+            verify_telegram_init_data(
+                init_data=init_data, bot_token=token, max_age_hours=24
+            )
