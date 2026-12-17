@@ -1701,6 +1701,11 @@ export function getNewWalletSeries(sinceMs: number, intervalMs: number): Array<{
   return rows;
 }
 
+// The overview only needs to know whether any local data exists.
+export function hasMarketEvents(): boolean {
+  return getDb().prepare("SELECT 1 FROM market_events LIMIT 1").get() !== undefined;
+}
+
 export function getMarketCollectorStatus(): { events: number; lastEventAt: number | null; launches: number; migrations: number; trades: number } {
   const row = getDb().prepare(
     `SELECT

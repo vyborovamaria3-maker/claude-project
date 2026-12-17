@@ -19,3 +19,10 @@ Scope: POTAPoff monorepo, main at 280f7e88041f02ef09f637453f62006182d3dbbe. Stat
 5. Subscription API/web and Telegram miniapp: profile auth, plan reads, subscription and wallet flows; keep payments and entitlement reads correct. Review memecoin-intelligence separately.
 6. For PostgreSQL use EXPLAIN (ANALYZE, BUFFERS) only on safe fixtures; for SQLite use EXPLAIN QUERY PLAN. Add indexes only after demonstrating a bottleneck and checking migration/rollback cost. No live RPC, credentials, migrations or deployment for this audit.
 7. Run applicable unit/integration/browser tests and compare before/after under identical data and load. Provisional targets: warm navigation <= 200 ms, simple read API p95 <= 300 ms, indexed DB queries p95 <= 50 ms; revise using baseline and workload. Do not equate fewer queries with a measured latency improvement.
+
+## Second pass — market overview and X trends
+
+- Market Overview: concurrent cache misses for the same timeframe now share one load; TTL and source/fallback labels remain unchanged. The SQLite availability check uses a single-row probe instead of a whole-table count. The SOL price is fetched only if a real provider needs it, shared by overlapping requests, and not fetched twice on SQLite-to-Bitquery fallback. Bitquery price and data requests start in parallel; the wallet-series lookup is indexed in memory.
+- X trends: coalesce concurrent loads; normalize language keys to the two actual supported behaviors (Russian translation or unchanged English). Existing five-minute TTL and HTTP response contract stay intact.
+- Market page: abort outdated requests on period changes/unmount, prevent the previous period from appearing under the new period label, and reuse recently loaded periods for 30 seconds in the mounted page only. No shared user/session/trade cache.
+- Added deterministic cache concurrency, expiry, failure recovery and zero-TTL tests to the normal analysis test command. Live performance, browser and integration tests remain separate verification gates.

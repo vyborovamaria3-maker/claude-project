@@ -1,11 +1,12 @@
 ﻿import { NextResponse } from "next/server";
 import { hasTwitterAuth, scrapeTwitter, type TweetData } from "../../../../lib/trade/twitter-scraper";
+import { ReadThroughCache } from "../../../../lib/read-through-cache.mjs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const CACHE_TTL = 5 * 60 * 1000;
-const cache = new Map<string, { data: XTrendsResponse; ts: number }>();
+const cache = new ReadThroughCache<"ru" | "en", XTrendsResponse>();
 
 type TrendCategory = "world" | "crypto" | "solana";
 
@@ -549,13 +550,13 @@ async function translateTextBatch(texts: string[], lang: string): Promise<string
 
 export async function GET(request: Request) {
   const url = new URL(request.url);
-  const lang = url.searchParams.get("lang") || "en";
-  const cacheKey = `x-trends-memecoin-v2-${lang}`;
-  const cached = cache.get(cacheKey);
-  if (cached && Date.now() - cached.ts < CACHE_TTL) {
-    return NextResponse.json(cached.data, { headers: { "Cache-Control": "public, max-age=120" } });
-  }
+  // Only Russian is translated; all other language values already behave as English.
+  const lang = url.searchParams.get("lang") === "ru" ? "ru" : "en";
+  const data = await cache.get(lang, CACHE_TTL, () => loadXTrends(lang));
+  return NextResponse.json(data, { headers: { "Cache-Control": "public, max-age=120" } });
+}
 
+async function loadXTrends(lang: "ru" | "en"): Promise<XTrendsResponse> {
   const [twitterResults, memeData, fearGreed] = await Promise.all([
     Promise.allSettled(TWITTER_TREND_QUERIES.map((item) => fetchTwitterTrendItems(item.category, item.query, item.weight, item.limit))),
     fetchDexScreenerMemes(),
@@ -628,7 +629,6 @@ export async function GET(request: Request) {
     memecoins,
   };
 
-  cache.set(cacheKey, { data, ts: Date.now() });
-  return NextResponse.json(data, { headers: { "Cache-Control": "public, max-age=120" } });
+  return data;
 }
 

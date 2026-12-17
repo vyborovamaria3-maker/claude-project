@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowLeft, Bell, Clock3, ExternalLink, MessageSquareText, Plug, Sparkles, Twitter, TrendingUp, Users } from "lucide-react";
 
@@ -533,57 +533,73 @@ function SectionTitle({
 
 export default function MarketOverviewPage() {
   const [period, setPeriod] = useState<MarketPeriod>("30D");
-  const [data, setData] = useState<MarketOverviewData | null>(null);
+  const [marketState, setMarketState] = useState<{
+    period: MarketPeriod;
+    data: MarketOverviewData | null;
+    loading: boolean;
+    error: string | null;
+  }>({ period: "30D", data: null, loading: true, error: null });
+  // Only the six fixed periods, scoped to this mounted page, not localStorage.
+  const recentPeriods = useRef(new Map<MarketPeriod, { data: MarketOverviewData; fetchedAt: number }>());
+  const matchesPeriod = marketState.period === period;
+  const data = matchesPeriod ? marketState.data : null;
+  const loading = !matchesPeriod || marketState.loading;
+  const error = matchesPeriod ? marketState.error : null;
   const [xTrends, setXTrends] = useState<XTrendsResponse | null>(null);
   const [xTrendsLoading, setXTrendsLoading] = useState(true);
   const [xTrendsError, setXTrendsError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
   useEffect(() => {
-    let alive = true;
+    const cached = recentPeriods.current.get(period);
+    // Match the existing API's 30-second browser cache policy without persisting user data.
+    if (cached && Date.now() - cached.fetchedAt < 30_000) {
+      setMarketState({ period, data: cached.data, loading: false, error: null });
+      return;
+    }
+    const controller = new AbortController();
+    setMarketState({ period, data: null, loading: true, error: null });
     async function load() {
-      setLoading(true);
-      setError(null);
       try {
-        const res = await fetch(`/api/market-overview?timeframe=${TIMEFRAME_MAP[period]}`, { cache: "no-store" });
+        const res = await fetch(`/api/market-overview?timeframe=${TIMEFRAME_MAP[period]}`, {
+          cache: "no-store", signal: controller.signal,
+        });
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || "Failed to fetch market overview");
-        if (alive) setData(json as MarketOverviewData);
+        if (controller.signal.aborted) return;
+        const snapshot = json as MarketOverviewData;
+        recentPeriods.current.set(period, { data: snapshot, fetchedAt: Date.now() });
+        setMarketState({ period, data: snapshot, loading: false, error: null });
       } catch (err) {
-        if (alive) setError(err instanceof Error ? err.message : "Failed to fetch market overview");
-      } finally {
-        if (alive) setLoading(false);
+        if (controller.signal.aborted) return;
+        setMarketState({
+          period, data: null, loading: false,
+          error: err instanceof Error ? err.message : "Failed to fetch market overview",
+        });
       }
     }
-    load();
-    return () => {
-      alive = false;
-    };
+    void load();
+    return () => controller.abort();
   }, [period]);
 
   useEffect(() => {
-    let alive = true;
+    const controller = new AbortController();
 
     async function loadXTrends() {
       setXTrendsLoading(true);
       setXTrendsError(null);
       try {
-        const res = await fetch("/api/x-analysis/trends?lang=ru", { cache: "no-store" });
+        const res = await fetch("/api/x-analysis/trends?lang=ru", { cache: "no-store", signal: controller.signal });
         const json = await res.json();
         if (!res.ok) throw new Error(json?.error || "Failed to load X analysis");
-        if (alive) setXTrends(json as XTrendsResponse);
+        if (!controller.signal.aborted) setXTrends(json as XTrendsResponse);
       } catch (err) {
-        if (alive) setXTrendsError(err instanceof Error ? err.message : "Failed to load X analysis");
+        if (!controller.signal.aborted) setXTrendsError(err instanceof Error ? err.message : "Failed to load X analysis");
       } finally {
-        if (alive) setXTrendsLoading(false);
+        if (!controller.signal.aborted) setXTrendsLoading(false);
       }
     }
 
-    loadXTrends();
-    return () => {
-      alive = false;
-    };
+    void loadXTrends();
+    return () => controller.abort();
   }, []);
 
   const displayedHotKeywords = useMemo(() => {
