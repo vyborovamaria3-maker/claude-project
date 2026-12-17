@@ -27,7 +27,7 @@ export function useSubscription() {
     }
 
     try {
-      const response = await api.getSubscriptionStatus(user.id);
+      const response = await api.getSubscriptionStatus();
       
       if (response.success && response.data) {
         const { active, subscriptionEnd, userExists } = response.data;

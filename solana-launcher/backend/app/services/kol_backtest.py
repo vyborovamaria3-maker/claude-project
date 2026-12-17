@@ -3,6 +3,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from math import isfinite, sqrt
 from typing import Any
 
@@ -207,6 +208,8 @@ async def backtest_kol_signals(
                 .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
                 .where(
                     KOLTradeEvent.occurred_at >= cutoff,
+                    KOLTradeEvent.occurred_at <= now,
+                    KOLTradeEvent.chain == "solana",
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= min_confidence,
                 )
@@ -271,6 +274,7 @@ async def backtest_kol_signals(
                     .where(
                         TokenMetric.token_id.in_(token_ids),
                         TokenMetric.timestamp >= cutoff - timedelta(hours=3),
+                        TokenMetric.timestamp <= now,
                         TokenMetric.price_usd.is_not(None),
                     )
                     .order_by(TokenMetric.token_id.asc(), TokenMetric.timestamp.asc())
@@ -293,15 +297,27 @@ async def backtest_kol_signals(
     raw_signal_triggers = 0
     skipped_no_baseline = 0
     for (token_id, signal_type), raw_events in events_by_token_side.items():
-        events = sorted(raw_events, key=lambda item: item["timestamp"])
+        events = sorted(
+            raw_events,
+            key=lambda item: (
+                item["timestamp"],
+                str(item["handle"]).strip().lstrip("@").casefold(),
+                int(item["eventId"]),
+            ),
+        )
         active: deque[dict[str, Any]] = deque()
         last_signal_at: datetime | None = None
 
-        for signal_event in events:
-            timestamp = signal_event["timestamp"]
+        # Events with the same provider timestamp are simultaneous for this
+        # backtest. Add the whole batch before checking the quorum so DB row order
+        # cannot arbitrarily omit same-time KOL participants.
+        for timestamp, timestamp_events in groupby(
+            events, key=lambda item: item["timestamp"]
+        ):
+            batch = list(timestamp_events)
             while active and timestamp - active[0]["timestamp"] > window:
                 active.popleft()
-            active.append(signal_event)
+            active.extend(batch)
 
             # Count one identity once inside a signal window, retaining its newest
             # event even when it traded through multiple attributed wallets.

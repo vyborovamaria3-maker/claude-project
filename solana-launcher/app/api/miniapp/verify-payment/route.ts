@@ -51,6 +51,9 @@ export async function POST(req: NextRequest) {
     if (order.status !== "pending") {
       return NextResponse.json({ error: "order is no longer payable" }, { status: 409 });
     }
+    if (!order.expires_at || Date.parse(order.expires_at) <= Date.now()) {
+      return NextResponse.json({ error: "payment order has expired" }, { status: 409 });
+    }
     if (order.currency !== "SOL" && order.currency !== "USDT") {
       return NextResponse.json({ error: "order does not require a Solana payment" }, { status: 409 });
     }

@@ -1,7 +1,7 @@
 ﻿import { useState } from 'react';
 import { Wallet, Loader2, CheckCircle } from 'lucide-react';
 import { api } from '../lib/api';
-import { openExternalLink, showError, showSuccess, getTelegramUser } from '../lib/telegram';
+import { openExternalLink, showError, showSuccess, getTelegramUser, getTelegramInitData } from '../lib/telegram';
 
 interface PayButtonProps {
   onPaymentInitiated?: () => void;
@@ -13,18 +13,14 @@ export function PayButton({ onPaymentInitiated }: PayButtonProps) {
 
   const handlePay = async () => {
     const user = getTelegramUser();
-    if (!user) {
-      showError('Please open this app from Telegram');
+    if (!user || !getTelegramInitData()) {
+      showError('Please open this app from Telegram to authenticate');
       return;
     }
 
     setLoading(true);
     try {
-      const response = await api.createPayment({
-        telegramId: user.id,
-        username: user.username,
-        plan: 'premium',
-      });
+      const response = await api.createPayment({ plan: 'premium' });
 
       if (!response.success || !response.data) {
         showError(response.error || 'Failed to create payment');

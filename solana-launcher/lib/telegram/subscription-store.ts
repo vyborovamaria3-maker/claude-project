@@ -18,7 +18,7 @@ export type SubscriptionOrder = {
   currency: SubscriptionCurrency;
   total_amount: number;
   access_days: number;
-  status: "pending" | "paid" | "cancelled";
+  status: "pending" | "paid" | "cancelled" | "expired";
   password: string | null;
   recipient_wallet: string | null;
   payment_reference: string | null;
@@ -26,6 +26,7 @@ export type SubscriptionOrder = {
   payment_signature: string | null;
   created_at: string;
   updated_at: string;
+  expires_at: string;
   paid_at: string | null;
   subscription_expires_at: string | null;
   already_paid: boolean;
