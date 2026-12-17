@@ -8,7 +8,6 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
 from psycopg.types.json import Jsonb
 
 from intelligence.core.models import IntelligenceDocument
@@ -29,47 +28,15 @@ class PostgresDocumentStore:
         self,
         dsn: str,
         *,
-        connect_factory: Callable[..., Any] | None = None,
-        pool_factory: Callable[..., Any] = ConnectionPool,
-        pool_min_size: int = 1,
-        pool_max_size: int = 8,
-        pool_timeout: float = 5.0,
+        connect_factory: Callable[..., Any] = psycopg.connect,
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("PostgreSQL DSN must be a non-empty string")
-        if pool_min_size < 0 or pool_max_size < 1 or pool_min_size > pool_max_size:
-            raise ValueError("invalid PostgreSQL pool size")
-        if pool_timeout <= 0:
-            raise ValueError("PostgreSQL pool timeout must be positive")
         self._dsn = dsn.strip()
-        # Explicit connect_factory preserves deterministic unit-test injection.
         self._connect_factory = connect_factory
-        self._pool = None
-        self._closed = False
-        if connect_factory is None:
-            try:
-                self._pool = pool_factory(
-                    self._dsn,
-                    kwargs={"row_factory": dict_row, "connect_timeout": 5},
-                    min_size=pool_min_size,
-                    max_size=pool_max_size,
-                    timeout=pool_timeout,
-                    max_waiting=32,
-                    max_lifetime=1800,
-                    max_idle=300,
-                    open=False,
-                )
-            except Exception as exc:
-                raise StorageError("failed to configure PostgreSQL intelligence pool") from exc
 
     def close(self) -> None:
-        """Close the shared pool; safe to call more than once during shutdown."""
-        if self._closed:
-            return
-        self._closed = True
-        pool, self._pool = self._pool, None
-        if pool is not None:
-            pool.close()
+        """Kept for runtime lifecycle compatibility; connections are per-operation."""
 
     def save(self, document: IntelligenceDocument) -> IntelligenceDocument:
         validate_document_integrity(document)
@@ -179,12 +146,6 @@ class PostgresDocumentStore:
             raise StorageError("failed to lookup intelligence document hash in PostgreSQL") from exc
 
     def _connect(self) -> Any:
-        if self._closed:
-            raise StorageError("PostgreSQL intelligence store is closed")
-        if self._pool is not None:
-            return self._pool.connection()
-        if self._connect_factory is None:
-            raise StorageError("PostgreSQL intelligence pool is unavailable")
         try:
             return self._connect_factory(
                 self._dsn,

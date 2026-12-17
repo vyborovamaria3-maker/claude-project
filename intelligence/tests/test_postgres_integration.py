@@ -41,7 +41,6 @@ class PostgresIntegrationTests(unittest.TestCase):
 
     def test_document_round_trip_and_raw_hash_dedup(self) -> None:
         store = PostgresDocumentStore(self.dsn)
-        self.addCleanup(store.close)
         collected_at = datetime.now(timezone.utc)
         first = IntelligenceDocument(
             id=f"doc-{uuid4()}",

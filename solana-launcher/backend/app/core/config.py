@@ -32,6 +32,13 @@ class Settings(BaseSettings):
         default="sqlite+aiosqlite:///./potapoff.db",
         alias="DATABASE_URL",
     )
+    database_pool_size: int = Field(default=10, ge=1, le=50, alias="DATABASE_POOL_SIZE")
+    database_max_overflow: int = Field(default=10, ge=0, le=100, alias="DATABASE_MAX_OVERFLOW")
+    database_pool_timeout_seconds: int = Field(default=30, ge=1, le=120, alias="DATABASE_POOL_TIMEOUT_SECONDS")
+    database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400, alias="DATABASE_POOL_RECYCLE_SECONDS")
+    redis_socket_connect_timeout_seconds: float = Field(default=3.0, gt=0, le=30, alias="REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS")
+    redis_socket_timeout_seconds: float = Field(default=3.0, gt=0, le=30, alias="REDIS_SOCKET_TIMEOUT_SECONDS")
+    redis_cache_max_connections: int = Field(default=16, ge=1, le=128, alias="REDIS_CACHE_MAX_CONNECTIONS")
     redis_url: str = Field(default="redis://127.0.0.1:6379/0", alias="REDIS_URL")
     celery_broker_url: str = Field(
         default="amqp://127.0.0.1:5672//",

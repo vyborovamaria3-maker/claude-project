@@ -94,20 +94,6 @@ class ConnectFactory:
         return self.connections.pop(0)
 
 
-class FakePool:
-    def __init__(self, connection: FakeConnection, *args: Any, **kwargs: Any) -> None:
-        self.connection_value = connection
-        self.args = args
-        self.kwargs = kwargs
-        self.close_calls = 0
-
-    def connection(self) -> FakeConnection:
-        return self.connection_value
-
-    def close(self) -> None:
-        self.close_calls += 1
-
-
 class PostgresDocumentStoreTests(unittest.TestCase):
     def test_save_inserts_native_jsonb_and_returns_document(self) -> None:
         connection = FakeConnection([FakeResult(one=row())])
@@ -191,34 +177,6 @@ class PostgresDocumentStoreTests(unittest.TestCase):
         self.assertNotIn("super-secret", message)
         self.assertNotIn("dsn-secret", message)
         self.assertNotIn("internal-db", message)
-
-    def test_default_store_uses_bounded_lazy_pool_and_closes_it(self) -> None:
-        connection = FakeConnection([FakeResult(one=row())])
-        created: list[FakePool] = []
-
-        def pool_factory(*args: Any, **kwargs: Any) -> FakePool:
-            pool = FakePool(connection, *args, **kwargs)
-            created.append(pool)
-            return pool
-
-        store = PostgresDocumentStore("postgresql://db/intelligence", pool_factory=pool_factory)
-        self.assertEqual(store.get("doc-1").id, "doc-1")
-        self.assertEqual(len(created), 1)
-        self.assertEqual(created[0].args, ("postgresql://db/intelligence",))
-        self.assertEqual(created[0].kwargs["min_size"], 1)
-        self.assertEqual(created[0].kwargs["max_size"], 8)
-        self.assertEqual(created[0].kwargs["max_waiting"], 32)
-        self.assertFalse(created[0].kwargs["open"])
-        store.close()
-        store.close()
-        self.assertEqual(created[0].close_calls, 1)
-        with self.assertRaises(StorageError):
-            store.get("doc-1")
-
-    def test_pool_configuration_rejects_unsafe_sizes(self) -> None:
-        for kwargs in ({"pool_min_size": 9, "pool_max_size": 8}, {"pool_max_size": 0}, {"pool_timeout": 0}):
-            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
-                PostgresDocumentStore("postgresql://db/intelligence", **kwargs)
 
     def test_empty_dsn_is_rejected(self) -> None:
         with self.assertRaises(ValueError):

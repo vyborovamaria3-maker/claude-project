@@ -19,6 +19,7 @@ from app.db.session import create_engine_and_sessionmaker
 from app.metrics import instrument_app
 from app.schemas.token import Message
 from app.services.etl import get_or_create_jobs
+from app.services.cache import close_redis_client
 from app.services.telegram_runtime import TelegramMonitorManager
 from app.services.users import ensure_admin_user
 
@@ -26,7 +27,14 @@ from app.services.users import ensure_admin_user
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings: Settings = app.state.settings
-    app.state.redis = Redis.from_url(settings.redis_url, decode_responses=True)
+    app.state.redis = Redis.from_url(
+        settings.redis_url,
+        decode_responses=True,
+        socket_connect_timeout=settings.redis_socket_connect_timeout_seconds,
+        socket_timeout=settings.redis_socket_timeout_seconds,
+        health_check_interval=30,
+        max_connections=32,
+    )
     app.state.rate_limiter = RateLimiter(app.state.redis)
     if settings.environment == "development" and settings.database_url.startswith("sqlite"):
         async with app.state.engine.begin() as conn:
@@ -46,6 +54,7 @@ async def lifespan(app: FastAPI):
 
     yield
     await app.state.telegram_intelligence.close()
+    await close_redis_client()
     if app.state.redis is not None:
         await app.state.redis.aclose()
     await app.state.engine.dispose()
