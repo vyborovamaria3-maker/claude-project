@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
-from itertools import groupby
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 from math import isfinite, sqrt
 from typing import Any
 
