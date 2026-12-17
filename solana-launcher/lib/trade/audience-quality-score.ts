@@ -285,7 +285,8 @@ export function computeAQS(
   const s4 = computeS4(coefficientOfVariation, spikeRatio, postCount);
   const s5 = computeS5(avgLikes, followers, recentPosts.length);
 
-  const aqs = clamp(
+  // A profile with neither followers nor posts has no audience to score.
+  const aqs = followers === 0 && recentPosts.length === 0 ? 0 : clamp(
     0.15 * s1 +
       0.20 * s2 +
       0.25 * s3 +
