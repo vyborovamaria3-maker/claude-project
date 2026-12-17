@@ -8,7 +8,7 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 from psycopg.types.json import Jsonb
 
 from intelligence.errors.exceptions import QueueError
@@ -103,7 +103,7 @@ class PostgresJobQueue:
             return _row_to_job(row)
         except QueueError:
             raise
-        except (psycopg.Error, TypeError, ValueError) as exc:
+        except (psycopg.Error, PoolTimeout, TypeError, ValueError) as exc:
             raise QueueError("failed to submit PostgreSQL intelligence job") from exc
 
     def get(self, job_id: str) -> IntelligenceJob | None:
@@ -116,7 +116,7 @@ class PostgresJobQueue:
             return _row_to_job(row) if row is not None else None
         except QueueError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise QueueError("failed to read PostgreSQL intelligence job") from exc
 
     def update_status(self, job_id: str, status: JobStatus, error: str | None = None) -> None:
@@ -175,7 +175,7 @@ class PostgresJobQueue:
                     raise QueueError("intelligence job status changed concurrently")
         except QueueError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise QueueError("failed to update PostgreSQL intelligence job status") from exc
 
     def set_results(self, job_id: str, document_ids: list[str]) -> None:
@@ -202,7 +202,7 @@ class PostgresJobQueue:
                     raise QueueError("results require a running or completed intelligence job")
         except QueueError:
             raise
-        except (psycopg.Error, TypeError, ValueError) as exc:
+        except (psycopg.Error, PoolTimeout, TypeError, ValueError) as exc:
             raise QueueError("failed to persist PostgreSQL intelligence job results") from exc
 
     def claim_next(self) -> IntelligenceJob | None:
@@ -245,7 +245,7 @@ class PostgresJobQueue:
                 return _row_to_job(claimed)
         except QueueError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise QueueError("failed to claim PostgreSQL intelligence job") from exc
 
     def _connect(self) -> Any:
@@ -261,7 +261,7 @@ class PostgresJobQueue:
                 row_factory=dict_row,
                 connect_timeout=5,
             )
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise QueueError("failed to connect to PostgreSQL intelligence queue") from exc
 
 

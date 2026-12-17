@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import psycopg
 from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout
 
 from intelligence.errors.exceptions import QueueError
 from intelligence.worker.postgres_queue import PostgresJobQueue
@@ -219,6 +220,22 @@ class PostgresJobQueueTests(unittest.TestCase):
         for kwargs in ({"pool_min_size": 5, "pool_max_size": 4}, {"pool_max_size": 0}, {"pool_timeout": float("inf")}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 PostgresJobQueue("postgresql://db/intelligence", **kwargs)
+
+    def test_pool_checkout_timeout_is_wrapped_without_leaking_pool_details(self) -> None:
+        class TimeoutPool:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+            def open(self, *, wait: bool = False) -> None:
+                pass
+            def connection(self):
+                raise PoolTimeout("pool checkout timed out")
+            def close(self) -> None:
+                pass
+
+        queue = PostgresJobQueue("postgresql://user:secret@db/intelligence", pool_factory=TimeoutPool)
+        with self.assertRaises(QueueError) as captured:
+            queue.get("job-1")
+        self.assertNotIn("secret", str(captured.exception))
 
     def test_connection_error_does_not_expose_dsn_or_driver_message(self) -> None:
         class FailingFactory:
