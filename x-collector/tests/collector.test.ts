@@ -66,13 +66,19 @@ CREATE TABLE IF NOT EXISTS tweet_entities (
 `);
  const base={id:'1234567890123456789',text:'Solana',mentions:['Bob'],relatedPostIds:['9999999999999999999'],authorHandle:'alice',authorDisplayName:null,url:'https://x.com/alice/status/1234567890123456789',views:null,likes:5,retweets:null,replies:0,isVerified:false,postedAt:Date.parse('2025-01-01')};
  await persistTweets(null,[{...base,observedAt:Date.parse('2025-01-02')}]);
- await persistTweets(null,[{...base,likes:2,observedAt:Date.parse('2025-01-03')}]);
+ await persistTweets(null,[{...base,text:'$SOL @alice',likes:2,observedAt:Date.parse('2025-01-03')}]);
  const current=(await db.query<{likes:number;views:null}>('SELECT * FROM twitter_tweets')).rows[0];assert.equal(current.views,null);assert.equal(current.likes,2);
  assert.equal((await db.query('SELECT * FROM twitter_tweet_observations')).rows.length,2);
  assert.equal((await db.query('SELECT * FROM archive_metrics')).rows.length,2);
  assert.equal((await db.query('SELECT * FROM twitter_entity_links')).rows.length,2);
- await persistTweets(null,[{...base,likes:1,observedAt:Date.parse('2025-01-01')}]);
+ await persistTweets(null,[{...base,text:'$OLD @old',likes:1,observedAt:Date.parse('2025-01-01')}]);
  assert.equal((await db.query<{likes:number}>('SELECT likes FROM twitter_tweets')).rows[0].likes,2);
+ const currentEntities=async()=> (await db.query<{value:string}>(
+   'SELECT value FROM tweet_entities WHERE tweet_id=$1 ORDER BY entity_type',[base.id])).rows.map(r=>r.value);
+ assert.deepEqual(await currentEntities(),['alice','SOL'], 'a stale replay must preserve the newer entity set');
+ assert.equal((await db.query('SELECT * FROM twitter_tweet_observations WHERE tweet_id=$1',[base.id])).rows.length,3);
+ await persistTweets(null,[{...base,text:'plain text',observedAt:Date.parse('2025-01-04')}]);
+ assert.deepEqual(await currentEntities(),[], 'an accepted edit with no entities must clear the old set');
   await persistTweets(null,[{...base,id:'3234567890123456789',observedAt:Date.parse('2024-12-31')}]);
   assert.equal((await db.query("SELECT * FROM twitter_tweets WHERE tweet_id='3234567890123456789'")).rows.length,1);
  await persistTweets(null,[],null,undefined,undefined,undefined,{rawResponse:{data:[{malformed:true}]}});

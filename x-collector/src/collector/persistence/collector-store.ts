@@ -1,5 +1,5 @@
 import { TweetSchema, ProfileSchema } from "../../../lib/trade/schemas";
-import { processTweetEntities } from "../../intelligence/entities/processor";
+import { replaceCurrentTweetEntities } from "../../intelligence/entities/processor";
 import { tx } from "../../../lib/trade/pg";
 import { log } from "../../../lib/trade/logger";
 import { source, sourceId, rawPage, recordRawPage, storePage } from "../../../lib/archive/store";
@@ -174,12 +174,8 @@ export async function persistTweets(mint: string | null, tweets: unknown[], sour
         SELECT x.id,x.observed_at,x.raw FROM jsonb_to_recordset($1::jsonb) AS x(id text,observed_at timestamptz,raw jsonb)
         ON CONFLICT(tweet_id,observed_at) DO NOTHING`, [JSON.stringify(snapshots)]);
 
-      for (const t of chunk) {
-        await processTweetEntities({
-          tweet_id: t.id,
-          text: t.text ?? null,
-        }, client);
-      }
+      // Older observations stay in the archive but cannot replace current entities.
+      await replaceCurrentTweetEntities(client, chunk, genuinelyWrittenIds);
       const entities = chunk.flatMap(t => [
         ...(t.mentions??[]).map(value=>({id:t.id,kind:"mention_handle",value:value.toLowerCase()})),
         ...(t.hashtags??[]).map(value=>({id:t.id,kind:"hashtag",value:value.toLowerCase()})),
