@@ -221,9 +221,25 @@ class PostgresDocumentStoreTests(unittest.TestCase):
             store.get("doc-1")
 
     def test_pool_configuration_rejects_unsafe_sizes(self) -> None:
-        for kwargs in ({"pool_min_size": 9, "pool_max_size": 8}, {"pool_max_size": 0}, {"pool_timeout": 0}):
+        for kwargs in ({"pool_min_size": 9, "pool_max_size": 8}, {"pool_max_size": 0}, {"pool_max_size": 65}, {"pool_timeout": 0}, {"pool_timeout": float("inf")}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 PostgresDocumentStore("postgresql://db/intelligence", **kwargs)
+
+    def test_pool_is_closed_if_startup_fails(self) -> None:
+        class FailingPool(FakePool):
+            def open(self, *, wait: bool = False) -> None:
+                raise RuntimeError("pool start failed")
+
+        created: list[FailingPool] = []
+
+        def pool_factory(*args: Any, **kwargs: Any) -> FailingPool:
+            pool = FailingPool(FakeConnection([]), *args, **kwargs)
+            created.append(pool)
+            return pool
+
+        with self.assertRaises(StorageError):
+            PostgresDocumentStore("postgresql://db/intelligence", pool_factory=pool_factory)
+        self.assertEqual(created[0].close_calls, 1)
 
 
     def test_pool_checkout_timeout_is_wrapped_without_exposing_connection_details(self) -> None:
