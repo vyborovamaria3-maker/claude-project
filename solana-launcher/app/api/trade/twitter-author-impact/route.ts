@@ -283,14 +283,16 @@ export async function GET(request: NextRequest) {
         tweet.authorPostsCount != null,
     ) || posts[0];
 
-  const followers = Number(profilePost.authorFollowers || 0);
-  const following = Number(profilePost.authorFollowing || 0);
-  const postsCount = Number(profilePost.authorPostsCount || 0);
-  const listedCount = Number(profilePost.authorListedCount || 0);
-  const favouritesCount = Number(
-    profilePost.authorFavouritesCount || 0,
-  );
-  const mediaCount = Number(profilePost.authorMediaCount || 0);
+  const followers =
+    profilePost.authorFollowers != null &&
+    Number.isFinite(profilePost.authorFollowers)
+      ? profilePost.authorFollowers
+      : 0;
+  const following = profilePost.authorFollowing;
+  const postsCount = profilePost.authorPostsCount;
+  const listedCount = profilePost.authorListedCount;
+  const favouritesCount = profilePost.authorFavouritesCount;
+  const mediaCount = profilePost.authorMediaCount;
 
   const reactionInput = posts.map((tweet) => ({
     id: tweet.id,
@@ -314,25 +316,29 @@ export async function GET(request: NextRequest) {
     ? new Date(parsedCreatedAt).toISOString()
     : null;
 
-  const aqs = computeAQS({
-    followers,
-    following,
-    postsCount,
-    createdAt,
-    verified: Boolean(profilePost.isVerified),
-    blueVerified: Boolean(profilePost.authorIsBlueVerified),
-    listedCount,
-    favouritesCount,
-    mediaCount,
-    recentPosts: posts.map((tweet) => ({
-      views: tweet.viewsKnown ? tweet.views : null,
-      likes: tweet.likes,
-      retweets: tweet.retweets,
-      replies: tweet.replies,
-      quotes: tweet.quotes,
-      bookmarks: tweet.bookmarks,
-    })),
-  });
+  const aqs =
+    profilePost.authorFollowers != null &&
+    Number.isFinite(profilePost.authorFollowers)
+      ? computeAQS({
+          followers: profilePost.authorFollowers,
+          following,
+          postsCount,
+          createdAt,
+          verified: Boolean(profilePost.isVerified),
+          blueVerified: Boolean(profilePost.authorIsBlueVerified),
+          listedCount,
+          favouritesCount,
+          mediaCount,
+          recentPosts: posts.map((tweet) => ({
+            views: tweet.viewsKnown ? tweet.views : null,
+            likes: tweet.likes,
+            retweets: tweet.retweets,
+            replies: tweet.replies,
+            quotes: tweet.quotes,
+            bookmarks: tweet.bookmarks,
+          })),
+        })
+      : null;
 
   const classifiedPosts = posts.map((tweet) => ({
     tweet,

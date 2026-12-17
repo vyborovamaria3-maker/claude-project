@@ -13,6 +13,15 @@ type FlowWindow = {
   gross_sell_value_usd: number | null;
   net_flow_usd: number | null;
   handles: string[];
+  valuation_coverage?: {
+    event_count: number;
+    buy_events: number;
+    sell_events: number;
+    unvalued_buy_events: number;
+    unvalued_sell_events: number;
+    complete: boolean;
+    totals_finite: boolean;
+  };
 };
 
 type TokenKOLResponse = {
@@ -65,6 +74,7 @@ export default function KOLTokenFlowPanel() {
     if (!value) return;
     setLoading(true);
     setError(null);
+    setData(null);
     try {
       const response = await fetch(`/api/kols/token/${encodeURIComponent(value)}`, { cache: "no-store" });
       const payload = (await response.json()) as TokenKOLResponse;
@@ -122,9 +132,12 @@ export default function KOLTokenFlowPanel() {
           </div>
         ) : null}
 
-        {data?.status === "no_local_token_history" ? (
+        {data?.status === "no_local_trade_history" ||
+        data?.status === "no_recent_local_trade_history" ? (
           <div className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/5 p-3 text-xs text-content-muted">
-            Для этого mint пока нет локальной истории `wallet_trades`. Сигнал не выдумывается — появится после того, как collector увидит сделки отслеживаемых wallets.
+            {data?.status === "no_recent_local_trade_history"
+              ? "Локальная история есть, но сделок KOL за последние 7 дней не обнаружено. Недавний сигнал не формируется."
+              : "Для этого mint пока нет локальной истории KOL-сделок. Сигнал появится после того, как collector увидит сделки отслеживаемых wallets."}
           </div>
         ) : null}
 
@@ -151,6 +164,29 @@ export default function KOLTokenFlowPanel() {
                       <div className="flex justify-between gap-3"><span>Net flow</span><span className="font-mono text-content">{money(row.net_flow_usd)}</span></div>
                       <div className="flex justify-between gap-3"><span>High-conf buyers</span><span className="font-mono text-content">{row.high_confidence_buyers}</span></div>
                       <div className="flex justify-between gap-3"><span>Buy/Sell KOL ratio</span><span className="font-mono text-content">{row.buyer_seller_ratio.toFixed(2)}</span></div>
+                      {row.valuation_coverage ? (
+                        <>
+                          <div className="flex justify-between gap-3">
+                            <span>USD valuation</span>
+                            <span className="font-mono text-content">
+                              {row.valuation_coverage.event_count > 0
+                                ? `${row.valuation_coverage.buy_events + row.valuation_coverage.sell_events}/${row.valuation_coverage.event_count}`
+                                : "—"}
+                            </span>
+                          </div>
+                          {row.valuation_coverage.event_count > 0 &&
+                          (!row.valuation_coverage.complete || !row.valuation_coverage.totals_finite) ? (
+                            <div className="pt-1 text-[9px] leading-4 text-amber-300">
+                              Directional flow withheld: {
+                                row.valuation_coverage.unvalued_buy_events +
+                                row.valuation_coverage.unvalued_sell_events > 0
+                                  ? `${row.valuation_coverage.unvalued_buy_events + row.valuation_coverage.unvalued_sell_events} event(s) lack valid USD valuation`
+                                  : "the USD total exceeded the finite numeric range"
+                              }.
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
                     </div>
                   </div>
                 );
