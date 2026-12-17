@@ -628,7 +628,8 @@ def test_subscription_expiry_migration_preserves_legacy_writes():
                 initial.upgrade()
                 connection.execute(text(
                     "INSERT INTO subscription_orders "
-                    "(payload, telegram_user_id, login, currency, total_amount, status, created_at) "
+                    "(payload, telegram_user_id, login, currency, total_amount, "
+                    "status, created_at) "
                     "VALUES ('old', 1, 'old_login', 'SOL', 1, 'paid', '2026-01-01 10:00:00')"
                 ))
                 expiry.upgrade()
