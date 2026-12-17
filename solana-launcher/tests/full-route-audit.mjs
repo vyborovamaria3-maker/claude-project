@@ -39,9 +39,11 @@ async function run() {
   const browser = await chromium.launch({ headless: true });
   const failures = [];
   try {
-    const page = await browser.newPage();
-    try {
-      for (const route of routes) {
+    for (const route of routes) {
+      // Isolate each direct navigation from redirects, timers, and service
+      // workers left behind by previously audited pages.
+      const page = await browser.newPage();
+      try {
         const pageErrors = [];
         const onError = error => pageErrors.push(error.message);
         page.on("pageerror", onError);
@@ -51,7 +53,7 @@ async function run() {
           });
           await page.waitForLoadState("load", { timeout: 15_000 });
           if (!response || response.status() >= 400) {
-            failures.push(`${route}: HTTP ${response?.status() ?? "no response"}`);
+            failures.push(`${route}: HTTP ${response?.status() ?? "no response"} (final URL: ${page.url()})`);
           }
           if (pageErrors.length) failures.push(`${route}: ${pageErrors.join(" | ")}`);
         } catch (error) {
@@ -59,9 +61,9 @@ async function run() {
         } finally {
           page.off("pageerror", onError);
         }
+      } finally {
+        await page.close();
       }
-    } finally {
-      await page.close();
     }
   } finally {
     await browser.close();
