@@ -116,32 +116,51 @@ function validateSolTransfer(
   return received === expectedLamports;
 }
 
+function validateSolSettlement(
+  transaction: NonNullable<Awaited<ReturnType<Connection["getParsedTransaction"]>>>,
+  recipient: string,
+  expectedLamports: bigint,
+): boolean {
+  const index = transaction.transaction.message.accountKeys.findIndex(
+    key => key.pubkey.toBase58() === recipient,
+  );
+  if (index < 0 || !transaction.meta) return false;
+  const before = transaction.meta.preBalances?.[index];
+  const after = transaction.meta.postBalances?.[index];
+  if (typeof before !== "number" || typeof after !== "number" ||
+      !Number.isSafeInteger(before) || !Number.isSafeInteger(after) ||
+      before < 0 || after < 0) return false;
+  // The merchant must actually receive the full amount, not only appear
+  // as the destination of a transfer instruction.
+  return BigInt(after) - BigInt(before) === expectedLamports;
+}
+
 function validateUsdtTransfer(
   meta: NonNullable<Awaited<ReturnType<Connection["getParsedTransaction"]>>>["meta"],
   recipient: string,
   expectedAmount: bigint
 ): boolean {
   if (!meta) return false;
-  const preBalances = meta.preTokenBalances || [];
-  const postBalances = meta.postTokenBalances || [];
-  let received = 0n;
+  if (!meta.preTokenBalances || !meta.postTokenBalances) return false;
 
-  for (const post of postBalances) {
-    if (post.mint !== USDT_SOLANA_MINT || post.owner !== recipient) continue;
-    const pre = preBalances.find(
-      (candidate) =>
-        candidate.accountIndex === post.accountIndex && candidate.mint === USDT_SOLANA_MINT
-    );
-    try {
-      const postAmount = BigInt(post.uiTokenAmount.amount);
-      const preAmount = BigInt(pre?.uiTokenAmount.amount || "0");
-      received += postAmount - preAmount;
-    } catch {
-      return false;
+  function total(balances: NonNullable<typeof meta.preTokenBalances>): bigint | null {
+    let result = 0n;
+    const seen = new Set<number>();
+    for (const balance of balances) {
+      if (balance.mint !== USDT_SOLANA_MINT || balance.owner !== recipient) continue;
+      if (seen.has(balance.accountIndex) || balance.uiTokenAmount.decimals !== 6 ||
+          !/^\d+$/.test(balance.uiTokenAmount.amount)) return null;
+      seen.add(balance.accountIndex);
+      result += BigInt(balance.uiTokenAmount.amount);
     }
+    return result;
   }
 
-  return received === expectedAmount;
+  // Include merchant accounts present only in pre-balances as well: a closed
+  // or reassigned account must not disappear from the net settlement calculation.
+  const before = total(meta.preTokenBalances);
+  const after = total(meta.postTokenBalances);
+  return before !== null && after !== null && after - before === expectedAmount;
 }
 
 const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -357,7 +376,7 @@ export async function findVerifiedSolanaPayment(input: {
               ],
               recipient,
               expectedAmount
-            )
+            ) && validateSolSettlement(transaction, recipient, expectedAmount)
           : validateUsdtTransfer(transaction.meta, recipient, expectedAmount);
 
       if (valid) return signatureInfo.signature;

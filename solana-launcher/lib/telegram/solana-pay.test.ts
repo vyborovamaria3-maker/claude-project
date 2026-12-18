@@ -91,7 +91,7 @@ function rawSolTransfer(includeReference = true, inner = false, amount = 1_000_0
   } as never;
 }
 
-function verifiedSolTransfer(inner = false) {
+function verifiedSolTransfer(inner = false, netCredit = 1_000_000_000) {
   const parsedInstruction = {
     program: "system",
     programId: SystemProgram.programId,
@@ -104,11 +104,17 @@ function verifiedSolTransfer(inner = false) {
     blockTime: Math.floor(Date.now() / 1000),
     meta: {
       err: null,
+      preBalances: [2_000_000_000, 0],
+      postBalances: [2_000_000_000 + netCredit, 0],
       innerInstructions: inner ? [{ index: 0, instructions: [parsedInstruction] }] : [],
     },
     transaction: {
       message: {
         accountKeys: [{
+          pubkey: new PublicKey(recipient),
+          signer: false,
+          writable: true,
+        }, {
           pubkey: new PublicKey(reference),
           signer: false,
           writable: false,
@@ -421,5 +427,18 @@ describe("USDT finalized transfer evidence", () => {
     { finalized: false },
   ])("rejects incomplete or mismatched payment evidence: %j", async (options) => {
     expect(await fixture(options)).toBeNull();
+  });
+});
+
+
+describe("SOL net settlement evidence", () => {
+  it.each([0, 999_999_999, 1_000_000_001])("rejects unexpected merchant net credit %s", async (netCredit) => {
+    const now = Math.floor(Date.now() / 1000);
+    vi.spyOn(Connection.prototype, "getSignaturesForAddress")
+      .mockResolvedValueOnce([signatureInfo(paymentSignature, now)] as never);
+    vi.spyOn(Connection.prototype, "getTransaction").mockResolvedValue(rawSolTransfer());
+    vi.spyOn(Connection.prototype, "getParsedTransaction").mockResolvedValue(verifiedSolTransfer(false, netCredit));
+    expect(await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString())))
+      .toBeNull();
   });
 });
