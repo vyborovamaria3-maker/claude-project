@@ -763,3 +763,56 @@ async def test_payment_evidence_is_durable_scoped_and_does_not_activate(client, 
     assert (await client.get(
         "/api/v1/subscriptions/payment-evidence", headers=admin_headers,
     )).json() == []
+
+
+async def test_closed_checkout_evidence_does_not_reopen_order(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    from tests.conftest import TEST_SUBSCRIPTION_ADMIN_KEY
+
+    payload = order_payload("6")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload, telegram_user_id=99106, login="closed_evidence", ref="closed-ref",
+        ),
+    )
+    assert created.status_code == 201
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+    closed = await client.get(f"/api/v1/subscriptions/orders/{payload}", headers=INTERNAL_HEADERS)
+    assert closed.json()["status"] == "expired"
+    path = f"/api/v1/subscriptions/orders/{payload}/payment-evidence"
+    signature = "7" * 88
+    admin_headers = {"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY}
+    assert (await client.post(
+        path, headers=admin_headers, json={"payment_signature": signature},
+    )).status_code == 403
+    assert (await client.post(
+        path, headers=INTERNAL_HEADERS, json={"payment_signature": "invalid"},
+    )).status_code == 422
+    observed = await client.post(
+        path, headers=INTERNAL_HEADERS, json={"payment_signature": signature},
+    )
+    assert observed.status_code == 200
+    assert observed.json()["order_status"] == "expired"
+    assert observed.json()["settled"] is False
+    rejected = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "J" * 32, "payment_signature": signature},
+    )
+    assert rejected.status_code == 409
+    review = await client.get("/api/v1/subscriptions/payment-evidence", headers=admin_headers)
+    assert review.status_code == 200
+    assert review.json()[0]["order_payload"] == payload
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        assert order.status == "expired"
+        assert order.payment_signature is None
+        assert (await session.execute(
+            select(User).where(User.telegram_id == "99106")
+        )).scalar_one_or_none() is None
