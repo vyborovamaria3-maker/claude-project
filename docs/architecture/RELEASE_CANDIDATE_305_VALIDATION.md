@@ -33,3 +33,11 @@ Before release, the product owner must approve a policy for payments verified af
 - Verified staging migration/restore, Redis availability and MFA locking.
 - Approved reconciliation policy, staging payment results and recorded API/browser measurements.
 - Explicit release approval; no automatic merge or deployment.
+
+
+## Code-review remediation additions
+
+- Alembic 0031 preserves expired/cancelled demo history while enforcing one live or used demo per user. Downgrade refuses historical duplicates rather than deleting rows. Alembic 0032 persists verified payment evidence; downgrade refuses nonempty evidence history.
+- The checkout verifier reports evidence before attempting completion, including evidence found for closed orders. The scoped administrative GET /api/v1/subscriptions/payment-evidence lists unresolved observations without exposing passwords. One row per order/signature pair preserves conflicts across orders; the existing completion signature uniqueness remains unchanged. This is trusted verifier evidence, not an independent on-chain accounting or refund service. It cannot discover a transfer nobody requests to verify.
+- For maintenance reminders and expiry notifications, migrate the Prisma schema before starting new workers and stop old maintenance workers before cutover. Expiry transition and enqueue share a transaction; period-specific keys deduplicate events, claims use leases, retries are bounded, DEAD rows require review. Delivery is at-least-once on ambiguous provider or commit failure; Telegram does not supply an idempotency key. No old expiry messages are replayed. Other notification paths are not migrated to this outbox.
+- The PostgreSQL outbox rehearsal uses a dedicated ephemeral CI database and mocked Telegram delivery. It exercises rollback, concurrent enqueue/claim, retry, obsolete event and exhausted lease handling. Passing it is not proof of real Telegram delivery.

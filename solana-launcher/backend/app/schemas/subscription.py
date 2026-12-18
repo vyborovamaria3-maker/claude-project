@@ -78,7 +78,9 @@ class SubscriptionOrderRead(BaseModel):
 
 
 class SubscriptionPaymentEvidenceCreate(BaseModel):
-    payment_signature: str = Field(min_length=64, max_length=128, pattern=r"^[1-9A-HJ-NP-Za-km-z]+$")
+    payment_signature: str = Field(
+        min_length=64, max_length=128, pattern=r"^[1-9A-HJ-NP-Za-km-z]+$"
+    )
 
 
 class SubscriptionPaymentEvidenceRead(BaseModel):

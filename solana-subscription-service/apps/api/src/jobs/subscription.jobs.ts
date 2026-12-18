@@ -2,7 +2,7 @@ import { Queue, Worker, type ConnectionOptions } from "bullmq";
 import { NotificationType, PaymentStatus, SubscriptionStatus } from "@prisma/client";
 import { redis } from "../lib/redis";
 import { prisma } from "../lib/prisma";
-import { drainSubscriptionNotifications, enqueueSubscriptionNotification } from "../services/notification-outbox";
+import { drainSubscriptionNotifications, enqueueSubscriptionNotification, expireSubscriptionAndEnqueue } from "../services/notification-outbox";
 import { processKeysetBatches } from "./batch";
 
 const bullConnection = redis as unknown as ConnectionOptions;
@@ -77,17 +77,9 @@ async function expireSubscriptions() {
     async (subscription) => {
       const endsAt = subscription.endsAt;
       if (!endsAt) return;
-      await prisma.$transaction(async tx => {
-        const claimed = await tx.subscription.updateMany({
-          where: { id: subscription.id, status: SubscriptionStatus.ACTIVE, endsAt },
-          data: { status: SubscriptionStatus.EXPIRED }
-        });
-        if (claimed.count !== 1) return;
-        await enqueueSubscriptionNotification(tx, {
-          subscriptionId: subscription.id, endsAt,
-          message: `Your ${subscription.plan.name} subscription has expired. Premium access is now locked until renewal.`,
-          type: NotificationType.SUBSCRIPTION_EXPIRED,
-        });
+      await expireSubscriptionAndEnqueue({
+        subscriptionId: subscription.id, endsAt,
+        message: `Your ${subscription.plan.name} subscription has expired. Premium access is now locked until renewal.`,
       });
     }
   );

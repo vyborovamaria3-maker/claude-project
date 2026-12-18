@@ -35,6 +35,20 @@ export async function enqueueSubscriptionNotification(tx: Prisma.TransactionClie
   await tx.notificationOutbox.createMany({ data: [{ id, ...input }], skipDuplicates: true });
 }
 
+export async function expireSubscriptionAndEnqueue(input: {
+  subscriptionId: string; endsAt: Date; message: string;
+}) {
+  return prisma.$transaction(async tx => {
+    const claimed = await tx.subscription.updateMany({
+      where: { id: input.subscriptionId, status: "ACTIVE", endsAt: input.endsAt },
+      data: { status: "EXPIRED" },
+    });
+    if (claimed.count !== 1) return false;
+    await enqueueSubscriptionNotification(tx, { ...input, type: "SUBSCRIPTION_EXPIRED" });
+    return true;
+  });
+}
+
 export async function drainSubscriptionNotifications(limit = 50) {
   const now = new Date();
   // A worker can crash after claiming its last attempt. Keep that event visible
