@@ -32,7 +32,7 @@ describe("Telegram notification delivery result", () => {
   });
 
   it("returns true and records SENT after a successful Telegram response", async () => {
-    vi.mocked(fetch).mockResolvedValue({ ok: true } as Response);
+    vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => ({ ok: true }) } as Response);
     const { sendTelegramMessage } = await import("../src/services/telegram.service");
     const { prisma } = await import("../src/lib/prisma");
     await expect(sendTelegramMessage(
@@ -57,5 +57,41 @@ describe("Telegram notification delivery result", () => {
     expect(prisma.notificationLog.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "FAILED", userId: "user-1" }),
     }));
+  });
+});
+
+
+describe("maintenance notification identity and retry policy", () => {
+  it("deduplicates only identical period/type events and skips obsolete reminders", async () => {
+    const { notificationKey, notificationStillRelevant, retryDelayMs } =
+      await import("../src/services/notification-outbox");
+    const endsAt = new Date("2026-12-20T00:00:00Z");
+    const now = new Date("2026-12-18T00:00:00Z");
+    const input = {
+      type: "RENEWAL_REMINDER" as const, endsAt, currentEndsAt: endsAt,
+      status: "ACTIVE" as const, reminderSentAt: null,
+    };
+    expect(notificationKey("sub", endsAt, "RENEWAL_REMINDER"))
+      .not.toBe(notificationKey("sub", endsAt, "SUBSCRIPTION_EXPIRED"));
+    expect(notificationStillRelevant(input, now)).toBe(true);
+    expect(notificationStillRelevant({ ...input, currentEndsAt: now }, now)).toBe(false);
+    expect(notificationStillRelevant({ ...input, reminderSentAt: now }, now)).toBe(false);
+    expect(notificationStillRelevant(input, endsAt)).toBe(false);
+    expect(retryDelayMs(1)).toBe(30_000);
+    expect(retryDelayMs(8)).toBeLessThanOrEqual(3_600_000);
+  });
+
+  it("does not report a successful provider delivery as failed when audit logging fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => ({ ok: true }) }));
+    const { prisma } = await import("../src/lib/prisma");
+    const { sendTelegramMessage } = await import("../src/services/telegram.service");
+    vi.mocked(prisma.notificationLog.create).mockRejectedValueOnce(new Error("database down"));
+    try {
+      await expect(sendTelegramMessage(
+        { id: "user-1", telegramId: "123" }, "Reminder", "RENEWAL_REMINDER",
+      )).resolves.toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
