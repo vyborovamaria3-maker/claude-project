@@ -1,5 +1,6 @@
 "use client";
 
+import { solQuoteStatus } from "@/lib/market-quote";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@/lib/react-query";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -53,6 +54,7 @@ interface MarketOverviewData {
     reason: string | null;
     updatedAt: number;
     solPriceUsd: number;
+    solPriceUpdatedAt?: number | null;
     sampledMarketCaps: number;
     bitqueryConfigured: boolean;
     collectorConfigured?: boolean;
@@ -533,7 +535,7 @@ function SectionTitle({
 }
 
 function marketSnapshotUpdatedAt(data: MarketOverviewData): number {
-  return data.meta.fallback ? 0 : data.meta.updatedAt;
+  return data.meta.fallback || solQuoteStatus(data.meta.solPriceUpdatedAt) !== "live" ? 0 : data.meta.updatedAt;
 }
 
 export default function MarketOverviewPage() {
@@ -657,6 +659,13 @@ export default function MarketOverviewPage() {
                     <span className="inline-flex items-center gap-2 rounded-full border border-primary-border bg-[linear-gradient(180deg,var(--theme-bg-elevated),var(--theme-bg-card))] px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-content-muted">
                       Updated {lastUpdatedLabel}
                     </span>
+                    {solQuoteStatus(data.meta.solPriceUpdatedAt) !== "live" && (
+                      <span className="rounded-full border border-amber-400/30 px-3 py-1 text-[11px] text-amber-200">
+                        {solQuoteStatus(data.meta.solPriceUpdatedAt) === "stale"
+                          ? "Курс SOL устарел — конвертация приблизительная"
+                          : "Курс SOL недоступен — конвертация условная"}
+                      </span>
+                    )}
                   </>
                 )}
                 <span className="inline-flex items-center gap-2 rounded-full border border-primary-border bg-primary-soft px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-content">

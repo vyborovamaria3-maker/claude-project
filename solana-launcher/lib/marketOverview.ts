@@ -1,3 +1,4 @@
+import { SOL_QUOTE_TTL_MS } from "./market-quote";
 import {
   getMarketOverviewAggregate,
   getMarketEventSeries,
@@ -59,6 +60,7 @@ export interface MarketOverviewData {
     reason: string | null;
     updatedAt: number;
     solPriceUsd: number;
+    solPriceUpdatedAt: number | null;
     sampledMarketCaps: number;
     bitqueryConfigured: boolean;
     collectorConfigured: boolean;
@@ -117,7 +119,7 @@ const SOL_MINT = "So11111111111111111111111111111111111111112";
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const cache = new Map<string, { data: MarketOverviewData; timestamp: number }>();
 const inFlight = new Map<string, Promise<MarketOverviewData>>();
-const SOL_PRICE_CACHE_TTL = 30_000;
+const SOL_PRICE_CACHE_TTL = SOL_QUOTE_TTL_MS;
 let solPriceCache: { price: number; timestamp: number } | null = null;
 let solPriceInFlight: Promise<number> | null = null;
 
@@ -264,6 +266,7 @@ function buildFallbackData(timeframe: MarketOverviewTimeframe, reason: string): 
       reason,
       updatedAt: Date.now(),
       solPriceUsd: solPrice,
+      solPriceUpdatedAt: null,
       sampledMarketCaps: 0,
       bitqueryConfigured: Boolean(BITQUERY_KEY),
       collectorConfigured: true,
@@ -330,6 +333,7 @@ function buildSqliteData(timeframe: MarketOverviewTimeframe, solPrice: number): 
       reason: null,
       updatedAt: Date.now(),
       solPriceUsd: solPrice,
+      solPriceUpdatedAt: solPriceCache?.price === solPrice ? solPriceCache.timestamp : null,
       sampledMarketCaps: agg.sampledMarketCaps,
       bitqueryConfigured: Boolean(BITQUERY_KEY),
       collectorConfigured: true,
@@ -740,6 +744,7 @@ async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe): 
       reason: null,
       updatedAt: Date.now(),
       solPriceUsd,
+      solPriceUpdatedAt: solPriceCache?.price === solPriceUsd ? solPriceCache.timestamp : null,
       sampledMarketCaps,
       bitqueryConfigured: true,
       collectorConfigured: true,
@@ -777,7 +782,9 @@ async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promis
           void fetchSolPriceUsd()
             .then((price) => {
               const current = cache.get(timeframe);
-              if (current?.data !== snapshot || price === priceAtRender) return;
+              if (current?.data !== snapshot) return;
+              const quoteTime = solPriceCache?.price === price ? solPriceCache.timestamp : null;
+              if (price === priceAtRender && quoteTime === snapshot.meta.solPriceUpdatedAt) return;
 
               const updated: MarketOverviewData = {
                 ...snapshot,
@@ -788,6 +795,7 @@ async function refreshMarketOverview(timeframe: MarketOverviewTimeframe): Promis
                 meta: {
                   ...snapshot.meta,
                   solPriceUsd: price,
+                  solPriceUpdatedAt: quoteTime,
                   // updatedAt describes the market snapshot, not the quote.
                 },
               };

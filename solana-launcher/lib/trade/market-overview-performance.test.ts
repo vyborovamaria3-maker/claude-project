@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { solQuoteCacheControl, solQuoteStatus } from "../market-quote";
 
 type TradeDb = ReturnType<typeof import("./db")["getDb"]>;
 
@@ -132,5 +133,19 @@ describe("market overview database performance", () => {
     expect(names.has("idx_wallet_stats_first_seen")).toBe(true);
     expect(names.has("idx_twitter_social_discovered")).toBe(true);
     expect(names.has("idx_twitter_social_timeline")).toBe(true);
+  });
+});
+
+
+describe("SOL quote provenance", () => {
+  it("does not advertise estimated or stale conversions as publicly cacheable", () => {
+    const now = 100_000;
+    expect(solQuoteStatus(null, now)).toBe("estimated");
+    expect(solQuoteStatus(101_000, now)).toBe("estimated");
+    expect(solQuoteStatus(70_000, now)).toBe("stale");
+    expect(solQuoteCacheControl(false, null, now)).toBe("no-store");
+    expect(solQuoteCacheControl(false, 70_000, now)).toBe("no-store");
+    expect(solQuoteCacheControl(false, 90_000, now)).toBe("public, max-age=20");
+    expect(solQuoteCacheControl(true, 90_000, now)).toBe("no-store");
   });
 });

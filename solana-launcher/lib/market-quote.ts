@@ -1,0 +1,17 @@
+// Quote provenance is independent of the market snapshot's source and age.
+export const SOL_QUOTE_TTL_MS = 30_000;
+
+export function solQuoteStatus(timestamp: number | null | undefined, now = Date.now()) {
+  if (timestamp == null || !Number.isFinite(timestamp) || timestamp <= 0 || timestamp > now) {
+    return "estimated" as const;
+  }
+  return now - timestamp < SOL_QUOTE_TTL_MS ? "live" as const : "stale" as const;
+}
+
+export function solQuoteCacheControl(
+  fallback: boolean, timestamp: number | null | undefined, now = Date.now(),
+): string {
+  if (fallback || solQuoteStatus(timestamp, now) !== "live" || timestamp == null) return "no-store";
+  const seconds = Math.floor((SOL_QUOTE_TTL_MS - (now - timestamp)) / 1000);
+  return seconds > 0 ? `public, max-age=${seconds}` : "no-store";
+}

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getMarketOverview } from "@/lib/marketOverview";
+import { solQuoteCacheControl, solQuoteStatus } from "@/lib/market-quote";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,9 +20,8 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json(data, {
     headers: {
-      "Cache-Control": data.meta.fallback
-        ? "no-store"
-        : "public, max-age=30, stale-while-revalidate=120",
+      "Cache-Control": solQuoteCacheControl(data.meta.fallback, data.meta.solPriceUpdatedAt),
+      "X-SOL-Quote-Status": solQuoteStatus(data.meta.solPriceUpdatedAt),
       "Server-Timing": `market-overview;dur=${durationMs.toFixed(1)}`,
       "X-Data-Source": data.meta.source,
       "X-Data-Updated-At": String(data.meta.updatedAt),
