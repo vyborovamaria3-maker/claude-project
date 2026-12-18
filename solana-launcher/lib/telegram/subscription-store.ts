@@ -154,3 +154,15 @@ export async function markSubscriptionPaid(input: {
     }
   );
 }
+
+
+export async function recordSubscriptionPaymentEvidence(input: {
+  payload: string;
+  paymentSignature: string;
+}): Promise<void> {
+  await requestBackend<unknown>(`/orders/${encodeURIComponent(input.payload)}/payment-evidence`, {
+    method: "POST",
+    body: JSON.stringify({ payment_signature: input.paymentSignature }),
+    signal: AbortSignal.timeout(10_000),
+  });
+}

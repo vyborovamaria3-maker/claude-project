@@ -711,3 +711,55 @@ async def test_abandoned_demo_can_retry_but_paid_demo_cannot(client, test_app):
     async with test_app.state.sessionmaker() as session:
         assert (await session.get(SubscriptionOrder, first)).status == "expired"
         assert (await session.get(SubscriptionOrder, second)).status == "paid"
+
+
+async def test_payment_evidence_is_durable_scoped_and_does_not_activate(client, test_app):
+    from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
+    from tests.conftest import TEST_SUBSCRIPTION_ADMIN_KEY
+
+    payload = order_payload("4")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload, telegram_user_id=99104, login="evidence_user", ref="ref-evidence",
+        ),
+    )
+    assert created.status_code == 201
+    path = f"/api/v1/subscriptions/orders/{payload}/payment-evidence"
+    signature = "5" * 88
+    body = {"payment_signature": signature}
+    assert (await client.post(path, json=body)).status_code == 403
+    first = await client.post(path, headers=INTERNAL_HEADERS, json=body)
+    second = await client.post(path, headers=INTERNAL_HEADERS, json=body)
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert first.json()["settled"] is False
+    assert (await client.get(
+        "/api/v1/subscriptions/payment-evidence", headers=INTERNAL_HEADERS,
+    )).status_code == 403
+    admin_headers = {"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY}
+    review = await client.get("/api/v1/subscriptions/payment-evidence", headers=admin_headers)
+    assert review.status_code == 200
+    assert len(review.json()) == 1
+    assert review.json()[0]["payment_signature"] == signature
+    assert "password" not in review.json()[0]
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        assert order.status == "pending"
+        assert order.payment_signature is None
+        rows = (await session.execute(select(SubscriptionPaymentEvidence))).scalars().all()
+        assert len(rows) == 1
+        users = (await session.execute(
+            select(User).where(User.telegram_id == "99104")
+        )).scalars().all()
+        assert not users
+    completed = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "H" * 32, "payment_signature": signature},
+    )
+    assert completed.status_code == 200
+    assert (await client.get(
+        "/api/v1/subscriptions/payment-evidence", headers=admin_headers,
+    )).json() == []

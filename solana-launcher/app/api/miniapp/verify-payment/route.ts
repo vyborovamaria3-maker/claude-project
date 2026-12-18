@@ -4,6 +4,7 @@ import { getDevTelegramUser, verifyTelegramInitData } from "@/lib/telegram/init-
 import {
   getSubscriptionOrder,
   markSubscriptionPaid,
+  recordSubscriptionPaymentEvidence,
   SubscriptionStoreError,
 } from "@/lib/telegram/subscription-store";
 import {
@@ -49,15 +50,15 @@ export async function POST(req: NextRequest) {
         paymentSignature: order.payment_signature,
       });
     }
-    if (order.status !== "pending" ||
-        !Number.isFinite(Date.parse(order.expires_at)) ||
-        Date.parse(order.expires_at) <= Date.now()) {
-      return NextResponse.json({
-        status: "checkout_closed",
-        error: "This checkout is closed. If you already sent funds, do not pay again; contact support with the transaction signature.",
-      }, { status: 409 });
-    }
+    const closed = order.status !== "pending" ||
+      !Number.isFinite(Date.parse(order.expires_at)) ||
+      Date.parse(order.expires_at) <= Date.now();
+    const checkoutClosed = () => NextResponse.json({
+      status: "checkout_closed",
+      error: "This checkout is closed. If you already sent funds, do not pay again; contact support with the transaction signature.",
+    }, { status: 409 });
     if (order.currency !== "SOL" && order.currency !== "USDT") {
+      if (closed) return checkoutClosed();
       return NextResponse.json({ error: "order does not require a Solana payment" }, { status: 409 });
     }
     if (!order.payment_reference || !order.recipient_wallet) {
@@ -74,7 +75,18 @@ export async function POST(req: NextRequest) {
     });
 
     if (!signature) {
-      return NextResponse.json({ status: "pending" }, { status: 202 });
+      return closed ? checkoutClosed() : NextResponse.json({ status: "pending" }, { status: 202 });
+    }
+
+    // Persist evidence first: even a process crash or completion conflict leaves
+    // an audit record. Only the existing backend completion path grants access.
+    await recordSubscriptionPaymentEvidence({ payload: order.payload, paymentSignature: signature });
+    if (closed) {
+      return NextResponse.json({
+        status: "reconciliation_required",
+        error: "Payment found for a closed checkout. Do not pay again; contact support with the transaction signature.",
+        paymentSignature: signature,
+      }, { status: 409 });
     }
 
     let completed;
