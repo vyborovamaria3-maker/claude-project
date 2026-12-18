@@ -41,6 +41,7 @@ class PostgresIntegrationTests(unittest.TestCase):
 
     def test_document_round_trip_and_raw_hash_dedup(self) -> None:
         store = PostgresDocumentStore(self.dsn)
+        self.addCleanup(store.close)
         collected_at = datetime.now(timezone.utc)
         first = IntelligenceDocument(
             id=f"doc-{uuid4()}",
@@ -83,6 +84,8 @@ class PostgresIntegrationTests(unittest.TestCase):
     def test_two_workers_claim_distinct_jobs_with_skip_locked(self) -> None:
         queue_a = PostgresJobQueue(self.dsn)
         queue_b = PostgresJobQueue(self.dsn)
+        self.addCleanup(queue_a.close)
+        self.addCleanup(queue_b.close)
         submitted = {
             queue_a.submit({"provider": "web", "query": "https://example.com/a"}).id,
             queue_a.submit({"provider": "web", "query": "https://example.com/b"}).id,

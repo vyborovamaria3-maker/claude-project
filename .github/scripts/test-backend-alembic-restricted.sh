@@ -61,6 +61,32 @@ PY
 
 # Never use the bootstrap account or production DSN for the real Alembic run.
 export DATABASE_URL='postgresql+asyncpg://role_ci_migration:ci-role-migration-only@127.0.0.1:55433/potapoff_role_ci'
+# Exercise the real upgrade from populated pre-expiry schema, not just empty DDL.
+alembic upgrade 0029_tg_dataset_ckpt
+python - <<'PY'
+import asyncio
+import asyncpg
+
+async def seed():
+    conn = await asyncpg.connect(
+        host="127.0.0.1", port=55433, database="potapoff_role_ci",
+        user="role_ci_migration", password="ci-role-migration-only",
+    )
+    try:
+        await conn.execute(
+            "INSERT INTO subscription_orders "
+            "(payload, telegram_user_id, login, currency, total_amount, status, created_at) "
+            "VALUES ('ci_old_paid', 90001, 'ci_old_paid', 'SOL', 100, 'paid', "
+            "'2026-01-01 10:00:00+00'), "
+            "('ci_old_pending', 90002, 'ci_old_pending', 'USDT', 100, 'pending', "
+            "'2026-01-01 11:00:00+00')"
+        )
+    finally:
+        await conn.close()
+
+asyncio.run(seed())
+PY
+
 alembic upgrade heads
 expected="$(alembic heads | awk '{print $1}')"
 actual="$(alembic current | awk '/^[0-9][0-9]/ {print $1}')"
@@ -98,6 +124,16 @@ async def inspect():
             "SELECT version_num FROM public.alembic_version"
         )
         assert version, "Migration ledger missing"
+        rows = await migration.fetch(
+            "SELECT payload, status, expires_at = created_at + INTERVAL '30 minutes' AS correct "
+            "FROM subscription_orders WHERE payload IN ('ci_old_paid', 'ci_old_pending') "
+            "ORDER BY payload"
+        )
+        assert len(rows) == 2 and all(row["correct"] for row in rows)
+        assert [row["status"] for row in rows] == ["paid", "pending"]
+        assert await migration.fetchval(
+            "SELECT to_regclass('public.ix_subscription_orders_status_expires_at') IS NOT NULL"
+        )
         await migration.execute(
             "GRANT CONNECT ON DATABASE potapoff_role_ci TO role_ci_runtime"
         )
@@ -144,6 +180,25 @@ async def inspect():
             "UPDATE public.alembic_version SET version_num='tampered'"
         )
         await denied("SET ROLE role_ci_migration")
+        # A legacy writer omits the new field; the restricted runtime role
+        # must still be able to create an order without schema privileges.
+        legacy = await runtime.fetchrow(
+            "INSERT INTO subscription_orders "
+            "(payload, telegram_user_id, login, currency, total_amount) "
+            "VALUES ('ci_legacy', 90003, 'ci_legacy', 'SOL', 100) "
+            "RETURNING expires_at = created_at + INTERVAL '30 minutes' AS correct, status"
+        )
+        assert legacy and legacy["correct"] and legacy["status"] == "pending"
+        try:
+            await runtime.execute(
+                "INSERT INTO subscription_orders "
+                "(payload, telegram_user_id, login, currency, total_amount) "
+                "VALUES ('ci_duplicate', 90004, 'ci_legacy', 'SOL', 100)"
+            )
+        except asyncpg.UniqueViolationError:
+            pass
+        else:
+            raise AssertionError("Pending login uniqueness was lost after migration")
     finally:
         await runtime.close()
     print("REAL_ALEMBIC_RESTRICTED_ROLE_OK disposable_pg16_only")

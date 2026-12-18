@@ -43,6 +43,7 @@ from app.models.social_intelligence import (
     TelegramUser,
 )
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.telegram_invite_consent import TelegramInviteConsent, TelegramInviteJob
 from app.models.telegram_invite_session import TelegramInviteSession
@@ -73,6 +74,7 @@ __all__ = [
     "WalletTrade",
     "User",
     "SubscriptionOrder",
+    "SubscriptionPaymentEvidence",
     "SubscriptionSettings",
     "TelegramInviteSession",
     "TelegramInviteConsent",

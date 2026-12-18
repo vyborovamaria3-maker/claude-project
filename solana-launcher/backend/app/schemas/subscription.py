@@ -71,6 +71,23 @@ class SubscriptionOrderRead(BaseModel):
     payment_signature: str | None
     created_at: datetime
     updated_at: datetime
+    expires_at: datetime
     paid_at: datetime | None
     subscription_expires_at: datetime | None = None
     already_paid: bool = False
+
+
+class SubscriptionPaymentEvidenceCreate(BaseModel):
+    payment_signature: str = Field(
+        min_length=64, max_length=128, pattern=r"^[1-9A-HJ-NP-Za-km-z]+$"
+    )
+
+
+class SubscriptionPaymentEvidenceRead(BaseModel):
+    order_payload: str
+    payment_signature: str
+    observed_at: datetime
+    order_status: str
+    currency: str
+    total_amount: int
+    settled: bool

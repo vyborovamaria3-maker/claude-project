@@ -86,14 +86,14 @@ export async function GET(request: NextRequest) {
 
     const audience = computeAQS({
       followers: profilePost.authorFollowers,
-      following: profilePost.authorFollowing ?? 0,
-      postsCount: profilePost.authorPostsCount ?? 0,
+      following: profilePost.authorFollowing,
+      postsCount: profilePost.authorPostsCount,
       createdAt,
       verified: Boolean(profilePost.isVerified),
       blueVerified: Boolean(profilePost.authorIsBlueVerified),
-      listedCount: profilePost.authorListedCount ?? 0,
-      favouritesCount: profilePost.authorFavouritesCount ?? 0,
-      mediaCount: profilePost.authorMediaCount ?? 0,
+      listedCount: profilePost.authorListedCount,
+      favouritesCount: profilePost.authorFavouritesCount,
+      mediaCount: profilePost.authorMediaCount,
       recentPosts: posts.map((tweet) => ({
         views: tweet.viewsKnown ? tweet.views : null,
         likes: tweet.likes,
@@ -120,12 +120,14 @@ export async function GET(request: NextRequest) {
         posts: posts.length,
         viewsKnown: audience.metrics.viewsSampleCount,
         viewsCoverage: audience.metrics.viewsCoverage,
+        profileMetadataCoverage: audience.metrics.profileMetadataCoverage,
         historyMode: timeline.historyMode,
       },
       methodology: {
         estimate: "heuristic_range_not_verified_follower_identity",
         signals: "profile health, observed reach, engagement, consistency and engagement per follower",
         missingViews: "unknown observations are excluded from reach averages, not counted as zero views",
+        missingProfileMetrics: "unknown profile counters use a neutral score and reduce metadata coverage; they are not treated as zero",
         limitation: "This does not inspect individual followers and cannot prove that any follower is real or fake.",
       },
     });

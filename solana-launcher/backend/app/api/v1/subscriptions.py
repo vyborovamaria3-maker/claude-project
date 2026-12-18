@@ -2,19 +2,23 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.session import get_db
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
 from app.schemas.subscription import (
     SubscriptionOrderComplete,
     SubscriptionOrderCreate,
     SubscriptionOrderRead,
+    SubscriptionPaymentEvidenceCreate,
+    SubscriptionPaymentEvidenceRead,
     SubscriptionSettingsRead,
     SubscriptionSettingsUpdate,
 )
@@ -93,12 +97,24 @@ async def _as_response(
     already_paid: bool = False,
     password: str | None = None,
 ) -> SubscriptionOrderRead:
-    if password is None and order.status == "paid":
-        password = decrypt_order_password(
-            order.password_ciphertext,
-            _password_encryption_key(settings),
-            legacy_encryption_key=settings.secret_key,
+    if order.status == "paid":
+        owner_result = await session.execute(
+            select(User)
+            .where(User.telegram_id == str(order.telegram_user_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
+        owner = owner_result.scalar_one_or_none()
+        if owner is None or not owner.is_active:
+            raise SubscriptionConflictError(
+                "Paid subscription belongs to a disabled or missing account"
+            )
+        if password is None:
+            password = decrypt_order_password(
+                order.password_ciphertext,
+                _password_encryption_key(settings),
+                legacy_encryption_key=settings.secret_key,
+            )
     return SubscriptionOrderRead(
         payload=order.payload,
         telegram_user_id=order.telegram_user_id,
@@ -115,6 +131,7 @@ async def _as_response(
         payment_signature=order.payment_signature,
         created_at=order.created_at,
         updated_at=order.updated_at,
+        expires_at=order.expires_at,
         paid_at=order.paid_at,
         subscription_expires_at=await _subscription_expiry(session, order),
         already_paid=already_paid,
@@ -175,7 +192,10 @@ async def create_order(
         order = await create_subscription_order(session, payload)
     except SubscriptionConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    return await _as_response(session, order, settings=settings)
+    try:
+        return await _as_response(session, order, settings=settings)
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @router.get("/orders/{payload}", response_model=SubscriptionOrderRead)
@@ -193,6 +213,8 @@ async def read_order(
         )
     try:
         return await _as_response(session, order, settings=settings)
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except SubscriptionPasswordError as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -225,10 +247,87 @@ async def complete_order(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=str(exc),
         ) from exc
-    return await _as_response(
-        session,
-        order,
-        settings=settings,
-        already_paid=already_paid,
-        password=password,
+    try:
+        return await _as_response(
+            session,
+            order,
+            settings=settings,
+            already_paid=already_paid,
+            password=password,
+        )
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+def _payment_evidence_response(
+    evidence: SubscriptionPaymentEvidence, order: SubscriptionOrder,
+) -> SubscriptionPaymentEvidenceRead:
+    return SubscriptionPaymentEvidenceRead(
+        order_payload=evidence.order_payload,
+        payment_signature=evidence.payment_signature,
+        observed_at=evidence.observed_at,
+        order_status=order.status,
+        currency=order.currency,
+        total_amount=order.total_amount,
+        settled=order.status == "paid" and order.payment_signature == evidence.payment_signature,
     )
+
+
+@router.post("/orders/{payload}/payment-evidence", response_model=SubscriptionPaymentEvidenceRead)
+async def record_payment_evidence(
+    payload: str,
+    body: SubscriptionPaymentEvidenceCreate,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+) -> SubscriptionPaymentEvidenceRead:
+    # Only the trusted server-side verifier may report evidence. This endpoint
+    # deliberately does not grant access, reopen orders, or issue refunds.
+    _require_checkout_access(request)
+    order = await session.get(SubscriptionOrder, payload)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Subscription order not found")
+    if order.currency not in {"SOL", "USDT"}:
+        raise HTTPException(status_code=409, detail="Order does not require payment")
+
+    key = (payload, body.payment_signature)
+    evidence = await session.get(SubscriptionPaymentEvidence, key)
+    if evidence is None:
+        evidence = SubscriptionPaymentEvidence(
+            order_payload=payload, payment_signature=body.payment_signature,
+        )
+        session.add(evidence)
+        try:
+            await session.commit()
+        except IntegrityError:
+            await session.rollback()
+            evidence = await session.get(SubscriptionPaymentEvidence, key)
+            if evidence is None:
+                raise
+        await session.refresh(evidence)
+    await session.refresh(order)
+    return _payment_evidence_response(evidence, order)
+
+
+@router.get("/payment-evidence", response_model=list[SubscriptionPaymentEvidenceRead])
+async def list_payment_evidence(
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    session: AsyncSession = Depends(get_db),
+) -> list[SubscriptionPaymentEvidenceRead]:
+    _require_admin_access(request)
+    evidence = SubscriptionPaymentEvidence
+    order = SubscriptionOrder
+    result = await session.execute(
+        select(evidence, order)
+        .join(order, order.payload == evidence.order_payload)
+        .where(
+            (order.status != "paid")
+            | order.payment_signature.is_(None)
+            | (order.payment_signature != evidence.payment_signature)
+        )
+        .order_by(evidence.observed_at.desc(), evidence.order_payload, evidence.payment_signature)
+        .offset(offset)
+        .limit(limit)
+    )
+    return [_payment_evidence_response(row, source_order) for row, source_order in result.all()]

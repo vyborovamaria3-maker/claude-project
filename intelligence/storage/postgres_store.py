@@ -8,6 +8,7 @@ from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool, PoolTimeout
 from psycopg.types.json import Jsonb
 
 from intelligence.core.models import IntelligenceDocument
@@ -22,21 +23,66 @@ published_at, entities_json, metrics_json, raw_hash
 
 
 class PostgresDocumentStore:
-    """DocumentStore implementation using short-lived psycopg connections."""
+    """DocumentStore implementation backed by a bounded shared psycopg pool."""
 
     def __init__(
         self,
         dsn: str,
         *,
-        connect_factory: Callable[..., Any] = psycopg.connect,
+        connect_factory: Callable[..., Any] | None = None,
+        pool_factory: Callable[..., Any] = ConnectionPool,
+        pool_min_size: int = 1,
+        pool_max_size: int = 8,
+        pool_timeout: float = 5.0,
     ) -> None:
         if not isinstance(dsn, str) or not dsn.strip():
             raise ValueError("PostgreSQL DSN must be a non-empty string")
+        if (
+            not isinstance(pool_min_size, int) or isinstance(pool_min_size, bool)
+            or not isinstance(pool_max_size, int) or isinstance(pool_max_size, bool)
+            or pool_min_size < 0 or pool_max_size < 1 or pool_min_size > pool_max_size
+            or pool_max_size > 64
+        ):
+            raise ValueError("invalid PostgreSQL pool size")
+        if not isinstance(pool_timeout, (int, float)) or not 0 < pool_timeout < float("inf"):
+            raise ValueError("PostgreSQL pool timeout must be positive and finite")
         self._dsn = dsn.strip()
         self._connect_factory = connect_factory
+        self._pool = None
+        self._closed = False
+        if connect_factory is None:
+            pool = None
+            try:
+                pool = pool_factory(
+                    self._dsn,
+                    kwargs={"row_factory": dict_row, "connect_timeout": 5},
+                    min_size=pool_min_size,
+                    max_size=pool_max_size,
+                    timeout=pool_timeout,
+                    max_waiting=32,
+                    max_lifetime=1800,
+                    max_idle=300,
+                    open=False,
+                )
+                # open(wait=False) starts workers without blocking startup on DB availability.
+                pool.open(wait=False)
+                self._pool = pool
+            except Exception as exc:
+                if pool is not None:
+                    try:
+                        pool.close()
+                    except Exception:
+                        pass
+                raise StorageError("failed to configure PostgreSQL intelligence pool") from exc
 
     def close(self) -> None:
-        """Kept for runtime lifecycle compatibility; connections are per-operation."""
+        """Close the shared pool; safe to call more than once during shutdown."""
+        if self._closed:
+            return
+        self._closed = True
+        pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.close()
 
     def save(self, document: IntelligenceDocument) -> IntelligenceDocument:
         validate_document_integrity(document)
@@ -80,7 +126,7 @@ class PostgresDocumentStore:
                 raise StorageError("PostgreSQL document insert returned no row")
         except StorageError:
             raise
-        except (psycopg.Error, TypeError, ValueError) as exc:
+        except (psycopg.Error, PoolTimeout, TypeError, ValueError) as exc:
             raise StorageError("failed to save intelligence document in PostgreSQL") from exc
 
     def get(self, document_id: str) -> IntelligenceDocument | None:
@@ -93,7 +139,7 @@ class PostgresDocumentStore:
             return _row_to_document(row) if row is not None else None
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to read intelligence document from PostgreSQL") from exc
 
     def list_all(self) -> list[IntelligenceDocument]:
@@ -109,7 +155,7 @@ class PostgresDocumentStore:
             return [_row_to_document(row) for row in rows]
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to list intelligence documents from PostgreSQL") from exc
 
     def list_recent(self, limit: int) -> list[IntelligenceDocument]:
@@ -129,7 +175,7 @@ class PostgresDocumentStore:
             return [_row_to_document(row) for row in rows]
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to list recent intelligence documents from PostgreSQL") from exc
 
     def find_by_hash(self, raw_hash: str) -> IntelligenceDocument | None:
@@ -142,17 +188,23 @@ class PostgresDocumentStore:
             return _row_to_document(row) if row is not None else None
         except StorageError:
             raise
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to lookup intelligence document hash in PostgreSQL") from exc
 
     def _connect(self) -> Any:
+        if self._closed:
+            raise StorageError("PostgreSQL intelligence store is closed")
+        if self._pool is not None:
+            return self._pool.connection()
+        if self._connect_factory is None:
+            raise StorageError("PostgreSQL intelligence pool is unavailable")
         try:
             return self._connect_factory(
                 self._dsn,
                 row_factory=dict_row,
                 connect_timeout=5,
             )
-        except psycopg.Error as exc:
+        except (psycopg.Error, PoolTimeout) as exc:
             raise StorageError("failed to connect to PostgreSQL intelligence store") from exc
 
 

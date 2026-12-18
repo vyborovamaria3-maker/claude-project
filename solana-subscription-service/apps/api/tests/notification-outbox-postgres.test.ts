@@ -1,0 +1,92 @@
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { prisma } from "../src/lib/prisma";
+import { deliverTelegramMessage } from "../src/services/telegram.service";
+import {
+  drainSubscriptionNotifications, enqueueSubscriptionNotification,
+  expireSubscriptionAndEnqueue, notificationKey,
+} from "../src/services/notification-outbox";
+
+vi.mock("../src/services/telegram.service", () => ({
+  deliverTelegramMessage: vi.fn(),
+}));
+
+const enabled = process.env.GITHUB_ACTIONS === "true" &&
+  process.env.OUTBOX_PG_REHEARSAL === "1" &&
+  process.env.DATABASE_URL === "postgresql://outbox_ci:ci-outbox-fixture@127.0.0.1:55439/outbox_ci";
+
+describe.skipIf(!enabled)("disposable PostgreSQL notification outbox", () => {
+  afterAll(async () => { await prisma.$disconnect(); });
+
+  it("atomically records expiry, retries failures, fences duplicate claims and retains terminal records", async () => {
+    const plan = await prisma.subscriptionPlan.create({
+      data: { id: "BASIC", name: "Fixture", description: "Fixture",
+        monthlySol: 1, yearlySol: 10, features: [] },
+    });
+    const user = await prisma.user.create({ data: { telegramId: "9910701" } });
+    const endsAt = new Date(Date.now() - 60_000);
+    const subscription = await prisma.subscription.create({
+      data: { userId: user.id, planId: plan.id, status: "ACTIVE", endsAt },
+    });
+    const input = { subscriptionId: subscription.id, endsAt, message: "Fixture expired" };
+    const key = notificationKey(subscription.id, endsAt, "SUBSCRIPTION_EXPIRED");
+    // Real database rollback: neither the status update nor outbox row survives.
+    await expect(prisma.$transaction(async tx => {
+      await tx.subscription.update({ where: { id: subscription.id }, data: { status: "EXPIRED" } });
+      await enqueueSubscriptionNotification(tx, { ...input, type: "SUBSCRIPTION_EXPIRED" });
+      throw new Error("fixture rollback");
+    })).rejects.toThrow("fixture rollback");
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: subscription.id } })).status)
+      .toBe("ACTIVE");
+    expect(await prisma.notificationOutbox.count({ where: { id: key } })).toBe(0);
+
+    const results = await Promise.all([
+      expireSubscriptionAndEnqueue(input), expireSubscriptionAndEnqueue(input),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(await prisma.notificationOutbox.count({ where: { id: key } })).toBe(1);
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: subscription.id } })).status)
+      .toBe("EXPIRED");
+
+    vi.mocked(deliverTelegramMessage).mockResolvedValueOnce(false).mockResolvedValue(true);
+    await drainSubscriptionNotifications();
+    expect(await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: key } }))
+      .toMatchObject({ state: "PENDING", attempts: 1, finishedAt: null });
+    await prisma.notificationOutbox.update({
+      where: { id: key }, data: { nextAttemptAt: new Date(Date.now() - 1_000) },
+    });
+    await Promise.all([drainSubscriptionNotifications(), drainSubscriptionNotifications()]);
+    expect(await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: key } }))
+      .toMatchObject({ state: "SENT", attempts: 2, leaseToken: null });
+    expect(deliverTelegramMessage).toHaveBeenCalledTimes(2);
+    expect(await prisma.notificationLog.count({ where: { userId: user.id, status: "SENT" } }))
+      .toBe(1);
+
+    // A reminder for a different period is not sent.
+    const oldPeriod = new Date(Date.now() + 60_000);
+    const staleKey = notificationKey(subscription.id, oldPeriod, "RENEWAL_REMINDER");
+    await enqueueSubscriptionNotification(prisma, {
+      subscriptionId: subscription.id, endsAt: oldPeriod,
+      type: "RENEWAL_REMINDER", message: "Obsolete reminder",
+    });
+    await drainSubscriptionNotifications();
+    expect(await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: staleKey } }))
+      .toMatchObject({ state: "SKIPPED" });
+    expect(deliverTelegramMessage).toHaveBeenCalledTimes(2);
+
+    // A crash during the final claimed attempt must not leave SENDING forever.
+    const deadPeriod = new Date(Date.now() - 120_000);
+    const deadKey = notificationKey(subscription.id, deadPeriod, "SUBSCRIPTION_EXPIRED");
+    await enqueueSubscriptionNotification(prisma, {
+      subscriptionId: subscription.id, endsAt: deadPeriod,
+      type: "SUBSCRIPTION_EXPIRED", message: "Uncertain delivery",
+    });
+    await prisma.notificationOutbox.update({ where: { id: deadKey }, data: {
+      state: "SENDING", attempts: 8, leaseUntil: new Date(Date.now() - 1_000),
+      leaseToken: "abandoned-fixture",
+    } });
+    await drainSubscriptionNotifications();
+    expect(await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: deadKey } }))
+      .toMatchObject({ state: "DEAD", attempts: 8, leaseToken: null });
+    expect(deliverTelegramMessage).toHaveBeenCalledTimes(2);
+  });
+});

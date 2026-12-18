@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -23,7 +24,7 @@ function fixture() {
 async function fullChain(db: PGlite) {
   await db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (filename TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())");
   for (const name of REQUIRED) {
-    await db.exec(await fs.readFile("migrations/" + name, "utf8"));
+    await execFixtureMigration(db, await fs.readFile("migrations/" + name, "utf8"));
     await db.query("INSERT INTO schema_migrations(filename) VALUES ($1)", [name]);
   }
 }
@@ -62,7 +63,7 @@ test("hardening: health reports unavailable when required migrations are missing
   const { db, c } = fixture();
   try {
     for (const name of ["023_intelligence_platform.sql", "024_intelligence_temporal.sql", "036_investigations.sql", "037_intelligence_audit.sql"]) {
-      await db.exec(await fs.readFile("migrations/" + name, "utf8"));
+      await execFixtureMigration(db, await fs.readFile("migrations/" + name, "utf8"));
     }
     const health = await checkIntelligenceHealth(c);
     assert.equal(health.status, "degraded");

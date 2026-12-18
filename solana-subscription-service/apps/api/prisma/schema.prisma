@@ -153,6 +153,7 @@ model Subscription {
   plan       SubscriptionPlan   @relation(fields: [planId], references: [id])
   /// Payments that have activated or renewed this subscription.
   payments   PaymentTransaction[]
+  notificationOutbox NotificationOutbox[]
 
   @@index([userId, status])
   @@index([endsAt])
@@ -225,4 +226,34 @@ model NotificationLog {
 
   @@index([userId, type])
   @@index([createdAt])
+}
+
+
+enum NotificationOutboxState {
+  PENDING
+  SENDING
+  SENT
+  SKIPPED
+  DEAD
+}
+
+model NotificationOutbox {
+  id             String                  @id
+  subscriptionId String
+  endsAt         DateTime
+  type           NotificationType
+  message        String
+  state          NotificationOutboxState @default(PENDING)
+  attempts       Int                     @default(0)
+  nextAttemptAt  DateTime                @default(now())
+  leaseUntil     DateTime?
+  leaseToken     String?
+  lastError      String?
+  createdAt      DateTime                @default(now())
+  finishedAt     DateTime?
+  subscription   Subscription            @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([state, nextAttemptAt])
+  @@index([state, leaseUntil])
+  @@index([subscriptionId])
 }

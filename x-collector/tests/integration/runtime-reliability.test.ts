@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib";
 import { Pool } from "pg";
 import { chromium } from "playwright";
 import { REQUIRED } from "../../lib/trade/migrations";
+import { migrationChecksum, runMigrations } from "../../lib/trade/migration-integrity";
 import { getPool, closePool, q } from "../../lib/trade/pg";
 import { enqueueTask, claimTasks, finishTask, extendLease, failTask, QueueBackpressureError } from "../../lib/trade/tasks";
 import { pickAccount, releaseAccount, extendAccountLease } from "../../lib/trade/account-manager";
@@ -36,7 +37,71 @@ test("real PostgreSQL: migration replay, parallel leases, restart fencing, trans
     url.searchParams.set("options", "-c search_path=" + schema + ",public");
     process.env.DATABASE_URL = url.toString(); process.env.MASTER_KEY = "ab".repeat(32); clearKeyCache();
     process.env.ARCHIVE_RAW_DIR = root; process.env.ARCHIVE_MIN_FREE_GB = "0"; process.env.X_LOGIN_BROWSER = "chromium";
-    for (const name of REQUIRED) await getPool().query(await fs.readFile("migrations/"+name,"utf8"));
+    const migrationFiles = await Promise.all(REQUIRED.map(async filename => ({
+      filename, sql: await fs.readFile("migrations/" + filename, "utf8"),
+    })));
+    // Exercise the production migration runner on one dedicated session:
+    // concurrent index DDL must run outside a transaction and individually.
+    const migrationClient = await getPool().connect();
+    try {
+      const indexMigration = migrationFiles.find(file =>
+        file.filename === "051_intelligence_query_indexes.sql");
+      assert(indexMigration, "The concurrent index migration must be in the catalog");
+      const previousMigrations = migrationFiles.slice(0, migrationFiles.indexOf(indexMigration));
+      await runMigrations(migrationClient, previousMigrations);
+
+      // Inject a failure after PostgreSQL has committed the first concurrent
+      // index build, but before the migration can record its checksum.
+      let builtFirstIndex = false;
+      await assert.rejects(runMigrations({
+        query: async (sql, params) => {
+          const result = await migrationClient.query(sql, params);
+          if (/^CREATE INDEX CONCURRENTLY idx_ip_relation_evidence_relation_created\b/m.test(sql)) {
+            builtFirstIndex = true;
+            throw new Error("fixture interruption after first concurrent index");
+          }
+          return result;
+        },
+      }, migrationFiles), /fixture interruption after first concurrent index/);
+      assert(builtFirstIndex);
+      const partial = await migrationClient.query(
+        "SELECT filename FROM schema_migrations WHERE filename=$1",
+        [indexMigration.filename],
+      );
+      assert.equal(partial.rows.length, 0, "Incomplete migration must not be marked applied");
+      const firstIndex = await migrationClient.query(
+        "SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid " +
+        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname=$1",
+        ["idx_ip_relation_evidence_relation_created"],
+      );
+      assert.equal(firstIndex.rows[0]?.indisvalid, true);
+
+      // Retry must replace the partially built index and complete the ledger.
+      // A third run proves that the completed migration is not replayed.
+      await runMigrations(migrationClient, migrationFiles);
+      await runMigrations(migrationClient, migrationFiles);
+      const ledger = await migrationClient.query("SELECT filename, checksum FROM schema_migrations");
+      assert.equal(ledger.rows.length, migrationFiles.length);
+      const checksums = new Map(ledger.rows.map(row => [row.filename, row.checksum]));
+      for (const file of migrationFiles) assert.equal(checksums.get(file.filename), migrationChecksum(file.sql));
+      const indexes = await migrationClient.query(
+        "SELECT i.indisvalid FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid " +
+        "JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname = ANY($1::text[])",
+        [[
+          "idx_ip_relation_evidence_relation_created",
+          "idx_ip_relation_active_source_weight",
+          "idx_ip_relation_active_target_weight",
+          "idx_ip_relation_active_target_source",
+          "idx_ip_entity_profiles_influence",
+          "idx_ip_embeddings_model_dimensions",
+          "idx_ip_entities_type_id",
+        ]],
+      );
+      assert.equal(indexes.rows.length, 7);
+      assert(indexes.rows.every(row => row.indisvalid === true));
+    } finally {
+      migrationClient.release();
+    }
     // Repeat additive migrations on the same populated schema.
     for (const name of ["015_collector_observations.sql","016_collector_task_results.sql","017_collector_live.sql","048_signal_registry_versions.sql","049_raw_retention_author_id.sql"])
       await getPool().query(await fs.readFile("migrations/"+name,"utf8"));

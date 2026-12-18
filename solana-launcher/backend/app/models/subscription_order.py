@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import BigInteger, DateTime, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -9,6 +9,7 @@ from app.db.base import Base
 class SubscriptionOrder(Base):
     __tablename__ = "subscription_orders"
     __table_args__ = (
+        Index("ix_subscription_orders_status_expires_at", "status", "expires_at"),
         Index(
             "uq_subscription_orders_pending_login",
             "login",
@@ -20,8 +21,8 @@ class SubscriptionOrder(Base):
             "uq_subscription_orders_demo_user",
             "telegram_user_id",
             unique=True,
-            postgresql_where=text("currency = 'DEMO'"),
-            sqlite_where=text("currency = 'DEMO'"),
+            postgresql_where=text("currency = 'DEMO' AND status IN ('pending', 'paid')"),
+            sqlite_where=text("currency = 'DEMO' AND status IN ('pending', 'paid')"),
         ),
     )
 
@@ -41,6 +42,11 @@ class SubscriptionOrder(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(UTC) + timedelta(minutes=30),
         nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(

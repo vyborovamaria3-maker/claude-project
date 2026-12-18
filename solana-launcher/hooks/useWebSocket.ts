@@ -41,7 +41,7 @@ export function useWebSocket({
   onStatusRef.current = onStatusChange;
 
   const connect = useCallback(() => {
-    if (unmounted.current || !enabled || pollingMode.current) return;
+    if (unmounted.current || !enabled || pollingMode.current || wsRef.current) return;
 
     // Clear any existing connection timer
     if (connectionTimer.current) {
@@ -65,19 +65,19 @@ export function useWebSocket({
 
     // Set connection timeout
     connectionTimer.current = setTimeout(() => {
-      if (ws.readyState !== WebSocket.OPEN) {
+      if (wsRef.current === ws && ws.readyState !== WebSocket.OPEN) {
         if (errorCount.current < MAX_ERROR_LOGS) {
           console.warn("[WebSocket] Connection timeout after 8s, switching to polling");
           errorCount.current++;
         }
-        ws.close();
         pollingMode.current = true; // Stop future reconnection attempts
+        ws.close();
         onStatusRef.current("polling");
       }
     }, CONNECTION_TIMEOUT);
 
     ws.onopen = () => {
-      if (unmounted.current) { ws.close(); return; }
+      if (unmounted.current || wsRef.current !== ws) { ws.close(); return; }
       // Clear connection timeout on successful open
       if (connectionTimer.current) {
         clearTimeout(connectionTimer.current);
@@ -89,7 +89,7 @@ export function useWebSocket({
     };
 
     ws.onmessage = (ev) => {
-      if (unmounted.current) return;
+      if (unmounted.current || wsRef.current !== ws) return;
       try {
         const data = typeof ev.data === "string" ? JSON.parse(ev.data) : ev.data;
         onMessageRef.current(data);
@@ -99,11 +99,13 @@ export function useWebSocket({
     };
 
     ws.onerror = () => {
+      if (wsRef.current !== ws) return;
       // Silently track errors - logging is too noisy
       errorCount.current++;
     };
 
     ws.onclose = () => {
+      if (wsRef.current !== ws) return;
       wsRef.current = null;
       // Clear connection timeout
       if (connectionTimer.current) {
@@ -148,8 +150,15 @@ export function useWebSocket({
   const disconnect = useCallback(() => {
     if (reconnectTimer.current) { clearTimeout(reconnectTimer.current); reconnectTimer.current = null; }
     if (connectionTimer.current) { clearTimeout(connectionTimer.current); connectionTimer.current = null; }
-    wsRef.current?.close();
+    const ws = wsRef.current;
     wsRef.current = null;
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      ws.close();
+    }
     pollingMode.current = false; // Reset polling mode on disconnect
     attempt.current = 0;
     errorCount.current = 0;

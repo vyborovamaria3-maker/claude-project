@@ -39,11 +39,11 @@ def source_summary(registry: SourceRegistry) -> list[dict[str, Any]]:
         if health["ok"]:
             try:
                 tables = source.tables()
-                for table in tables:
-                    try:
-                        row_total += source.estimate_count(table)
-                    except Exception as exc:
-                        errors.append(f"{table}: {str(exc)[:120]}")
+                for item in source.estimate_counts(tables):
+                    if item["rows"] is None:
+                        errors.append(f"{item['name']}: {item['error'][:120]}")
+                    else:
+                        row_total += item["rows"]
             except Exception as exc:
                 errors.append(str(exc)[:300])
         output.append(
@@ -192,7 +192,7 @@ def global_search(registry: SourceRegistry, query: str, *, limit_per_table: int 
                 break
             scanned += 1
             try:
-                page = source.rows(table, page=1, page_size=limit_per_table, search=needle)
+                page = source.rows(table, page=1, page_size=limit_per_table, search=needle, include_total=False)
             except Exception:
                 continue
             for row in page.get("rows", []):

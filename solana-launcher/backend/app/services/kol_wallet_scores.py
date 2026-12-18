@@ -20,6 +20,11 @@ from app.services.kol_intelligence import _as_utc, canonical_kol_event_rows
 from app.services.kol_metrics import _fifo_realized, utcnow
 
 
+def _utc_isoformat(value: datetime | None) -> str | None:
+    normalized = _as_utc(value)
+    return normalized.isoformat() if normalized is not None else None
+
+
 def _median_datetime(values: list[datetime]) -> datetime:
     ordered = sorted(values)
     middle = len(ordered) // 2
@@ -61,6 +66,7 @@ async def build_kol_wallet_scores(
                     KOLTradeEvent.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
                     KOLTradeEvent.occurred_at >= cutoff,
+                    KOLTradeEvent.occurred_at <= now,
                 )
                 .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
             )
@@ -125,8 +131,13 @@ async def build_kol_wallet_scores(
             )
         ).scalars().all()
     ) if analytics_wallet_ids else []
+    sync_state_by_wallet = {
+        int(state.analytics_wallet_id): state for state in sync_states
+    }
     complete_wallet_ids = {
-        int(state.analytics_wallet_id) for state in sync_states if state.backfill_complete
+        wallet_id
+        for wallet_id, state in sync_state_by_wallet.items()
+        if state.backfill_complete
     }
 
     history_events_by_wallet: dict[int, list[KOLTradeEvent]] = defaultdict(list)
@@ -138,6 +149,7 @@ async def build_kol_wallet_scores(
                     .where(
                         KOLTradeEvent.analytics_wallet_id.in_(complete_wallet_ids),
                         KOLTradeEvent.chain == "solana",
+                        KOLTradeEvent.occurred_at <= now,
                     )
                     .order_by(KOLTradeEvent.occurred_at.asc(), KOLTradeEvent.id.asc())
                 )
@@ -176,8 +188,9 @@ async def build_kol_wallet_scores(
     scores: list[dict[str, Any]] = []
     consistency_coverage = 0
     for attribution_id, info in attribution_info.items():
-        history_complete = int(info["analyticsWalletId"]) in complete_wallet_ids
         analytics_wallet_id = int(info["analyticsWalletId"])
+        sync_state = sync_state_by_wallet.get(analytics_wallet_id)
+        history_complete = analytics_wallet_id in complete_wallet_ids
         first_seen_at = info["firstSeenAt"]
         events = sorted(
             history_events_by_wallet.get(analytics_wallet_id, []),
@@ -244,6 +257,17 @@ async def build_kol_wallet_scores(
                 ),
                 "consistencySampleTrades": closed,
                 "historyComplete": history_complete,
+                "lastSuccessfulSyncAt": (
+                    _utc_isoformat(sync_state.last_success_at)
+                    if sync_state
+                    else None
+                ),
+                "lastSyncStatus": sync_state.status if sync_state else None,
+                "lastSyncAttemptAt": (
+                    _utc_isoformat(sync_state.last_attempt_at)
+                    if sync_state
+                    else None
+                ),
                 "winRatePct": round(win_rate, 2) if win_rate is not None else None,
                 "profitableDaysPct": (
                     round(profitable_day_rate, 2)

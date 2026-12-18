@@ -8,6 +8,7 @@ import {
   parseWalletPageSize,
 } from "../../../../lib/trade/wallet-summary";
 import { checkRateLimit, getClientIp } from "../../../../lib/rateLimit";
+import { walletPageTokenRollup } from "../../../../lib/trade/wallet-page-sql";
 
 export const dynamic = "force-dynamic";
 
@@ -291,6 +292,7 @@ export async function GET(req: NextRequest) {
   }
 
   const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const rollup = walletPageTokenRollup(sortBy);
   const rows = db.prepare(`
     SELECT
       m.wallet,
@@ -310,10 +312,10 @@ export async function GET(req: NextRequest) {
       ws.total_sells,
       ws.first_seen,
       ws.last_updated_at,
-      token_rollup.chain_win_rate AS chain_win_rate,
+      ${rollup.winRate} AS chain_win_rate,
       NULL AS fresh_rate,
       NULL AS wash_rate,
-      token_rollup.bundle_rows AS bundle_rows,
+      ${rollup.bundleRows} AS bundle_rows,
       NULL AS positive_token_rows,
       NULL AS wallet_token_rows,
       NULL AS wallet_tokens_updated_at,
@@ -321,17 +323,10 @@ export async function GET(req: NextRequest) {
     FROM database_wallet_summary m
     LEFT JOIN wallet_stats ws ON ws.address = m.wallet
     LEFT JOIN wallet_tags wt ON wt.wallet = m.wallet
-    LEFT JOIN (
-      SELECT
-        address,
-        AVG(CASE WHEN pnl_sol > 0 THEN 1.0 ELSE 0.0 END) AS chain_win_rate,
-        SUM(CASE WHEN bundle_id IS NOT NULL THEN 1 ELSE 0 END) AS bundle_rows
-      FROM wallet_token_stats
-      GROUP BY address
-    ) token_rollup ON token_rollup.address = m.wallet
+    ${rollup.join}
     ${whereSql}
-    GROUP BY m.wallet, token_rollup.chain_win_rate, token_rollup.bundle_rows
-    ORDER BY (${sortExpr} IS NULL) ASC, ${sortExpr} ${sortDir}
+    GROUP BY ${rollup.groupBy}
+    ORDER BY (${sortExpr} IS NULL) ASC, ${sortExpr} ${sortDir}, m.wallet ASC
     LIMIT ? OFFSET ?
   `).all(...params, limit, offset) as WalletRow[];
 
@@ -431,14 +426,14 @@ export async function GET(req: NextRequest) {
         MAX(timestamp) AS last_trade_at
       FROM (
         SELECT mint,signature,trader,type,amount_sol,timestamp FROM token_trade_fills
+        WHERE mint IN (SELECT token_address FROM parsed_base)
         UNION ALL
         SELECT l.mint,l.signature,l.trader,l.type,l.amount_sol,l.timestamp
-        FROM token_trades l WHERE NOT EXISTS (
+        FROM token_trades l WHERE l.mint IN (SELECT token_address FROM parsed_base) AND NOT EXISTS (
           SELECT 1 FROM token_trade_fills f
           WHERE f.mint=l.mint AND f.signature=l.signature
         )
       ) effective
-      WHERE mint IN (SELECT token_address FROM parsed_base)
       GROUP BY mint
     )
     SELECT

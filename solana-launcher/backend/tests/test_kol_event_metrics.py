@@ -67,6 +67,7 @@ async def test_token_to_token_swap_counts_one_wallet_trade_and_one_notional(test
             confidence=95,
             verified=True,
             source_count=1,
+            first_seen_at=now,
         )
         session.add(attribution)
         await session.flush()

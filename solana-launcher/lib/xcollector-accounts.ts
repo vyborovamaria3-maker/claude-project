@@ -7,18 +7,58 @@ import { Pool } from 'pg';
 export class AccountError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
+type CachedSettings = {
+  url: string | undefined;
+  key: string | undefined;
+  filename: string | null;
+  modifiedAt: number | null;
+  size: number | null;
+  envUrl: string | undefined;
+  envKey: string | undefined;
+};
+
+let cachedSettings: CachedSettings | null = null;
+
 function settings() {
   const cwd = process.cwd();
-  const candidates = process.env.X_COLLECTOR_ENV
-    ? [path.resolve(process.env.X_COLLECTOR_ENV)]
+  const explicitPath = process.env.X_COLLECTOR_ENV?.trim();
+  const candidates = explicitPath
+    ? [path.resolve(explicitPath)]
     : [path.resolve(cwd, '../x-collector/.env'), path.resolve(cwd, 'x-collector/.env')];
-  const filename = candidates.find(p => fs.existsSync(p));
-  if (process.env.X_COLLECTOR_ENV && !filename) throw new AccountError('Файл X_COLLECTOR_ENV не найден', 503);
+  const filename = candidates.find(p => fs.existsSync(p)) ?? null;
+  if (explicitPath && !filename) throw new AccountError('Файл X_COLLECTOR_ENV не найден', 503);
+
+  const stat = filename ? fs.statSync(filename) : null;
+  const modifiedAt = stat?.mtimeMs ?? null;
+  const size = stat?.size ?? null;
+  const envUrl = process.env.X_COLLECTOR_DATABASE_URL;
+  const envKey = process.env.X_COLLECTOR_MASTER_KEY;
+
+  if (
+    cachedSettings &&
+    cachedSettings.filename === filename &&
+    cachedSettings.modifiedAt === modifiedAt &&
+    cachedSettings.size === size &&
+    cachedSettings.envUrl === envUrl &&
+    cachedSettings.envKey === envKey
+  ) {
+    return cachedSettings;
+  }
+
   const env = filename ? dotenv.parse(fs.readFileSync(filename)) : {};
-  return { url: env.DATABASE_URL || process.env.X_COLLECTOR_DATABASE_URL,
-    key: env.MASTER_KEY || process.env.X_COLLECTOR_MASTER_KEY };
+  cachedSettings = {
+    url: env.DATABASE_URL || envUrl,
+    key: env.MASTER_KEY || envKey,
+    filename,
+    modifiedAt,
+    size,
+    envUrl,
+    envKey,
+  };
+  return cachedSettings;
 }
 let pool: Pool | undefined, poolUrl: string | undefined;
+let roleColumnCache: { promise: Promise<boolean>; checkedAt: number } | null = null;
 export function collectorDatabase() {
   const { url } = settings();
   if (!url) throw new AccountError('Укажите DATABASE_URL в x-collector/.env', 503);
@@ -56,8 +96,22 @@ function encryptedSession(session: string) {
   } finally { key.fill(0); }
 }
 async function hasRole() {
-  const r = await database().query("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='x_accounts' AND column_name='role'");
-  return r.rows.length > 0;
+  const now = Date.now();
+  if (roleColumnCache && now - roleColumnCache.checkedAt < 60_000) {
+    return roleColumnCache.promise;
+  }
+
+  const promise = database()
+    .query("SELECT 1 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='x_accounts' AND column_name='role'")
+    .then((result) => result.rows.length > 0);
+  roleColumnCache = { promise, checkedAt: now };
+
+  try {
+    return await promise;
+  } catch (error) {
+    if (roleColumnCache?.promise === promise) roleColumnCache = null;
+    throw error;
+  }
 }
 
 function publicProxy(raw:unknown) {

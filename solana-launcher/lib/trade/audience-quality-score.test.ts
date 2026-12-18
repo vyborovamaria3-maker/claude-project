@@ -225,8 +225,58 @@ describe("computeAQS", () => {
     const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
     expect(result.flags).not.toContain("very young account");
   });
-});
 
+  it("does not treat missing profile counters as zero or a perfect following ratio", () => {
+    const input: ProfileInput = {
+      followers: 10_000,
+      following: null,
+      postsCount: 2_000,
+      createdAt: null,
+      verified: false,
+      blueVerified: false,
+      listedCount: null,
+      favouritesCount: null,
+      mediaCount: null,
+      recentPosts: Array.from({ length: 20 }, () => post(5_000, 250, 20)),
+    };
+
+    const result = computeAQS(input, Date.parse("2026-09-21T12:00:00Z"));
+
+    expect(result.metrics.profileMetadataCoverage).toBeCloseTo(0.15 / 0.9, 8);
+    expect(result.confidence).toBe("Low");
+    expect(result.flags).toContain("incomplete profile metadata");
+    expect(result.flags).not.toContain("follow-for-follow pattern");
+    expect(result.signals.s1).toBeCloseTo(43.5, 8);
+  });
+
+  it("uses a neutral profile-health value for unavailable listed counts", () => {
+    const base: ProfileInput = {
+      followers: 25_000,
+      following: 900,
+      postsCount: 4_000,
+      createdAt: "2018-01-01",
+      verified: false,
+      blueVerified: false,
+      listedCount: 250,
+      favouritesCount: null,
+      mediaCount: null,
+      recentPosts: Array.from({ length: 20 }, () => post(8_000, 300, 25)),
+    };
+
+    const knownListed = computeAQS(base, Date.parse("2026-09-21T12:00:00Z"));
+    const unknownListed = computeAQS(
+      { ...base, listedCount: null },
+      Date.parse("2026-09-21T12:00:00Z"),
+    );
+
+    expect(unknownListed.signals.s1).toBe(knownListed.signals.s1);
+    expect(unknownListed.metrics.profileMetadataCoverage).toBeLessThan(
+      knownListed.metrics.profileMetadataCoverage,
+    );
+    expect(unknownListed.confidence).toBe("High");
+  });
+
+});
 
 
 describe("audience quality numeric stability", () => {

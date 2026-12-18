@@ -1,7 +1,7 @@
 // data-tag: page.trade.history
 "use client";
 
-import { Fragment, useEffect, useState, useCallback } from "react";
+import { Fragment, useEffect, useState, useCallback, useRef } from "react";
 import Link from "next/link";
 import { History as HistoryIcon, Coins, Wallet as WalletIcon, ExternalLink, Search } from "lucide-react";
 import clsx from "clsx";
@@ -39,50 +39,120 @@ interface WalletDetail {
 
 type Tab = "mints" | "wallets";
 
+const HISTORY_CACHE_TTL_MS = 30_000;
+const WALLET_DETAIL_CACHE_TTL_MS = 60_000;
+const WALLET_DETAIL_CACHE_MAX_ENTRIES = 50;
+const historyMintsCache: { current: { data: MintRow[]; cachedAt: number } | null } = { current: null };
+const historyWalletsCache = new Map<string, { data: WalletRow[]; cachedAt: number }>();
+const historyWalletDetailsCache = new Map<string, { data: WalletDetail; cachedAt: number }>();
+
 export default function HistoryPage() {
   const [tab, setTab] = useState<Tab>("mints");
-  const [mints, setMints] = useState<MintRow[] | null>(null);
-  const [wallets, setWallets] = useState<WalletRow[] | null>(null);
+  const [mints, setMints] = useState<MintRow[] | null>(() => historyMintsCache.current?.data ?? null);
+  const [wallets, setWallets] = useState<WalletRow[] | null>(
+    () => historyWalletsCache.get("pnl")?.data ?? null
+  );
   const [walletOrder, setWalletOrder] = useState<"pnl" | "volume">("pnl");
   const [filter, setFilter] = useState("");
   const [openWallet, setOpenWallet] = useState<string | null>(null);
   const [walletDetail, setWalletDetail] = useState<WalletDetail | null>(null);
   const [loading, setLoading] = useState(false);
+  const activeTabRef = useRef(tab);
+  const activeWalletOrderRef = useRef(walletOrder);
+  const openWalletRef = useRef(openWallet);
+  activeTabRef.current = tab;
+  activeWalletOrderRef.current = walletOrder;
+  openWalletRef.current = openWallet;
 
   const loadMints = useCallback(async () => {
-    setLoading(true);
+    const cached = historyMintsCache.current;
+    if (cached) {
+      setMints(cached.data);
+      setLoading(false);
+      if (Date.now() - cached.cachedAt < HISTORY_CACHE_TTL_MS) return;
+    } else {
+      setLoading(true);
+    }
+
     try {
-      const r = await fetch("/api/trade/history?kind=mints&limit=200");
+      const r = await fetch("/api/trade/history?kind=mints&limit=200", { cache: "no-store" });
+      if (!r.ok) throw new Error("Failed to load token history");
       const j = await r.json();
-      setMints(j.mints ?? []);
-    } finally { setLoading(false); }
+      const nextData = (j.mints ?? []) as MintRow[];
+      historyMintsCache.current = { data: nextData, cachedAt: Date.now() };
+      if (activeTabRef.current === "mints") setMints(nextData);
+    } catch {
+      if (!cached && activeTabRef.current === "mints") setMints([]);
+    } finally {
+      if (activeTabRef.current === "mints") setLoading(false);
+    }
   }, []);
 
   const loadWallets = useCallback(async () => {
-    setLoading(true);
+    const cacheKey = walletOrder;
+    const cached = historyWalletsCache.get(cacheKey);
+    if (cached) {
+      setWallets(cached.data);
+      setLoading(false);
+      if (Date.now() - cached.cachedAt < HISTORY_CACHE_TTL_MS) return;
+    } else {
+      setLoading(true);
+    }
+
     try {
-      const r = await fetch(`/api/trade/history?kind=wallets&order=${walletOrder}&limit=200`);
+      const r = await fetch(`/api/trade/history?kind=wallets&order=${walletOrder}&limit=200`, { cache: "no-store" });
+      if (!r.ok) throw new Error("Failed to load wallet history");
       const j = await r.json();
-      setWallets(j.wallets ?? []);
-    } finally { setLoading(false); }
+      const nextData = (j.wallets ?? []) as WalletRow[];
+      historyWalletsCache.set(cacheKey, { data: nextData, cachedAt: Date.now() });
+      if (activeTabRef.current === "wallets" && activeWalletOrderRef.current === cacheKey) {
+        setWallets(nextData);
+      }
+    } catch {
+      if (!cached && activeTabRef.current === "wallets" && activeWalletOrderRef.current === cacheKey) {
+        setWallets([]);
+      }
+    } finally {
+      if (activeTabRef.current === "wallets" && activeWalletOrderRef.current === cacheKey) {
+        setLoading(false);
+      }
+    }
   }, [walletOrder]);
 
   useEffect(() => {
-    if (tab === "mints" && mints === null) loadMints();
-    if (tab === "wallets") loadWallets();
-  }, [tab, walletOrder, loadMints, loadWallets, mints]);
+    if (tab === "mints") void loadMints();
+    if (tab === "wallets") void loadWallets();
+  }, [tab, walletOrder, loadMints, loadWallets]);
 
   const toggleWallet = async (addr: string) => {
-    if (openWallet === addr) {
+    if (openWalletRef.current === addr) {
+      openWalletRef.current = null;
       setOpenWallet(null);
       setWalletDetail(null);
       return;
     }
+    openWalletRef.current = addr;
     setOpenWallet(addr);
-    setWalletDetail(null);
-    const r = await fetch(`/api/trade/history?kind=wallet&address=${addr}`);
-    const j = await r.json();
-    setWalletDetail(j);
+    const cached = historyWalletDetailsCache.get(addr);
+    if (cached) setWalletDetail(cached.data);
+    else setWalletDetail(null);
+    if (cached && Date.now() - cached.cachedAt < WALLET_DETAIL_CACHE_TTL_MS) return;
+
+    try {
+      const r = await fetch(`/api/trade/history?kind=wallet&address=${addr}`, { cache: "no-store" });
+      if (!r.ok) throw new Error("Failed to load wallet details");
+      const j = await r.json() as WalletDetail;
+      historyWalletDetailsCache.delete(addr);
+      historyWalletDetailsCache.set(addr, { data: j, cachedAt: Date.now() });
+      while (historyWalletDetailsCache.size > WALLET_DETAIL_CACHE_MAX_ENTRIES) {
+        const oldestAddress = historyWalletDetailsCache.keys().next().value;
+        if (oldestAddress === undefined) break;
+        historyWalletDetailsCache.delete(oldestAddress);
+      }
+      if (openWalletRef.current === addr) setWalletDetail(j);
+    } catch {
+      if (!cached) setWalletDetail(null);
+    }
   };
 
   const filteredMints = mints?.filter((m) =>
