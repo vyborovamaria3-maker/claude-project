@@ -10,7 +10,6 @@ assert.ok(match, "service worker must declare an explicit public API allowlist")
 const paths = [...match[1].matchAll(/"([^"]+)"/g)].map((entry) => entry[1]);
 assert.deepEqual(paths, [
   "/api/trending",
-  "/api/market-overview",
   "/api/x-analysis/trends",
 ]);
 assert.match(source, /new workbox\.strategies\.StaleWhileRevalidate\(/);
@@ -21,7 +20,7 @@ assert.match(source, /private\|no-store\|no-cache/);
 assert.match(source, /!request\.headers\.has\("Authorization"\)/);
 assert.match(source, /maxAgeSeconds: 60/);
 assert.match(source, /new workbox\.strategies\.NetworkOnly\(\)/);
-assert.match(source, /const CACHE_PREFIX = "potapoff-v5"/);
+assert.match(source, /const CACHE_PREFIX = "potapoff-v6"/);
 assert.doesNotMatch(source, /new workbox\.strategies\.NetworkFirst\([\s\S]*?pathname\.startsWith\("\/api\/"\)/);
 
 // Execute actual route matchers and cache admission logic without a browser,
@@ -53,7 +52,8 @@ async function verifyBehavior() {
     };
     return routes.find(route => route.match({ url, request }))?.handler;
   }
-  const market = matchRoute("/api/market-overview?timeframe=30d");
+  assert.equal(matchRoute("/api/market-overview?timeframe=30d").name, "network");
+  const market = matchRoute("/api/trending");
   assert.equal(market.name, "swr");
   assert.match(market.options.cacheName, /public-api$/);
   for (const pathname of ["/api/wallet", "/api/admin/users", "/api/intelligence/entities"]) {
@@ -62,6 +62,7 @@ async function verifyBehavior() {
   }
   for (const cache of ["no-store", "no-cache", "reload"]) {
     assert.equal(matchRoute("/api/market-overview", { cache }).name, "network");
+    assert.equal(matchRoute("/api/trending", { cache }).name, "network");
   }
   assert.equal(matchRoute("/api/trending", {
     headers: new Headers({ Authorization: "Bearer test" }),

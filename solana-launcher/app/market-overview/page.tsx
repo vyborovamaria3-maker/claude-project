@@ -1,7 +1,7 @@
 "use client";
 
 import { solQuoteStatus } from "@/lib/market-quote";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@/lib/react-query";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowLeft, Bell, Clock3, ExternalLink, MessageSquareText, Plug, Sparkles, Twitter, TrendingUp, Users } from "lucide-react";
@@ -535,7 +535,9 @@ function SectionTitle({
 }
 
 function marketSnapshotUpdatedAt(data: MarketOverviewData): number {
-  return data.meta.fallback || solQuoteStatus(data.meta.solPriceUpdatedAt) !== "live" ? 0 : data.meta.updatedAt;
+  const quoteTime = data.meta.solPriceUpdatedAt;
+  return data.meta.fallback || quoteTime == null || solQuoteStatus(quoteTime) !== "live"
+    ? 0 : Math.min(data.meta.updatedAt, quoteTime);
 }
 
 export default function MarketOverviewPage() {
@@ -571,6 +573,31 @@ export default function MarketOverviewPage() {
     refetchOnMount: true,
   });
   const data = marketQuery.data ?? null;
+  const [quoteClock, setQuoteClock] = useState(Date.now);
+  const refreshMarket = useRef(marketQuery.refetch);
+  refreshMarket.current = marketQuery.refetch;
+  const marketState = useRef({ data, isFetching: marketQuery.isFetching });
+  marketState.current = { data, isFetching: marketQuery.isFetching };
+  useEffect(() => {
+    const tick = () => {
+      const now = Date.now();
+      setQuoteClock(now);
+      if (document.visibilityState !== "visible") return;
+      const current = marketState.current;
+      if (!current.isFetching && (!current.data ||
+          solQuoteStatus(current.data.meta.solPriceUpdatedAt, now) !== "live" ||
+          now - current.data.meta.updatedAt >= 30_000)) {
+        void refreshMarket.current().catch(() => undefined);
+      }
+    };
+    // A quote can age out while the user remains on the same tab.
+    const timer = window.setInterval(tick, 10_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, []);
   const loading = marketQuery.isPending;
   const error = marketQuery.error instanceof Error ? marketQuery.error.message
     : marketQuery.error ? "Failed to fetch market overview" : null;
@@ -659,9 +686,9 @@ export default function MarketOverviewPage() {
                     <span className="inline-flex items-center gap-2 rounded-full border border-primary-border bg-[linear-gradient(180deg,var(--theme-bg-elevated),var(--theme-bg-card))] px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-content-muted">
                       Updated {lastUpdatedLabel}
                     </span>
-                    {solQuoteStatus(data.meta.solPriceUpdatedAt) !== "live" && (
+                    {solQuoteStatus(data.meta.solPriceUpdatedAt, quoteClock) !== "live" && (
                       <span className="rounded-full border border-amber-400/30 px-3 py-1 text-[11px] text-amber-200">
-                        {solQuoteStatus(data.meta.solPriceUpdatedAt) === "stale"
+                        {solQuoteStatus(data.meta.solPriceUpdatedAt, quoteClock) === "stale"
                           ? "Курс SOL устарел — конвертация приблизительная"
                           : "Курс SOL недоступен — конвертация условная"}
                       </span>

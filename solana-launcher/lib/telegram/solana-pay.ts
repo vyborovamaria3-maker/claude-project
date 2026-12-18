@@ -143,7 +143,9 @@ function validateUsdtTransfer(
   if (!meta) return false;
   if (!meta.preTokenBalances || !meta.postTokenBalances) return false;
 
-  function total(balances: NonNullable<typeof meta.preTokenBalances>): bigint | null {
+  const preBalances = meta.preTokenBalances;
+  const postBalances = meta.postTokenBalances;
+  function total(balances: typeof preBalances): bigint | null {
     let result = 0n;
     const seen = new Set<number>();
     for (const balance of balances) {
@@ -158,8 +160,8 @@ function validateUsdtTransfer(
 
   // Include merchant accounts present only in pre-balances as well: a closed
   // or reassigned account must not disappear from the net settlement calculation.
-  const before = total(meta.preTokenBalances);
-  const after = total(meta.postTokenBalances);
+  const before = total(preBalances);
+  const after = total(postBalances);
   return before !== null && after !== null && after - before === expectedAmount;
 }
 

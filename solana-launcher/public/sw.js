@@ -1,16 +1,17 @@
 /* eslint-disable no-undef */
 importScripts("https://storage.googleapis.com/workbox-cdn/releases/7.1.0/workbox-sw.js");
 
-const CACHE_PREFIX = "potapoff-v5";
+const CACHE_PREFIX = "potapoff-v6";
 const STATIC_CACHE = `${CACHE_PREFIX}-static`;
 const PUBLIC_API_CACHE = `${CACHE_PREFIX}-public-api`;
 const ACTIVE_CACHES = new Set([STATIC_CACHE, PUBLIC_API_CACHE]);
 
 // Only these endpoints return shared, non-user-specific market data.
+// Market overview is deliberately network-only here: its quote can expire
+// before the generic stale-while-revalidate cache does.
 // Authenticated, admin, account, wallet and intelligence APIs stay NetworkOnly.
 const PUBLIC_API_PATHS = new Set([
   "/api/trending",
-  "/api/market-overview",
   "/api/x-analysis/trends",
 ]);
 
