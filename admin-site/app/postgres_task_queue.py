@@ -19,6 +19,21 @@ from .postgres_schema_policy import preprovisioned_schema_enabled
 logger = logging.getLogger(__name__)
 
 
+def _completion_error_is_retryable(error: psycopg.Error) -> bool:
+    code = error.sqlstate
+    if code is None:
+        return isinstance(error, (psycopg.OperationalError, psycopg.InterfaceError))
+    # Retry connection/transaction failures, resource pressure and restart/lock errors.
+    return code[:2] in {"08", "40", "53"} or code in {
+        "55P03", "57P01", "57P02", "57P03",
+    }
+
+
+def _serialize_task_result(result: Any) -> str:
+    # PostgreSQL JSONB rejects NaN and Infinity even though json.dumps accepts them.
+    return json.dumps(result, ensure_ascii=False, default=str, allow_nan=False)
+
+
 class TaskState(str, Enum):
     QUEUED = "queued"
     RUNNING = "running"
@@ -302,7 +317,7 @@ class PostgresTaskQueue:
                        SET state='completed', result_json=%s::jsonb, error=NULL, finished_at=now(),
                            lease_owner=NULL, lease_expires_at=NULL
                        WHERE id=%s AND lease_owner=%s""",
-                    (json.dumps(result, ensure_ascii=False, default=str), task_id, lease_token),
+                    (_serialize_task_result(result), task_id, lease_token),
                 )
 
     def _finish_with_retry(
@@ -323,7 +338,16 @@ class PostgresTaskQueue:
             try:
                 self._finish(task_id, lease_token, result=result, failed=failed)
                 return True
-            except psycopg.Error:
+            except psycopg.Error as error:
+                if not _completion_error_is_retryable(error):
+                    logger.error(
+                        "Permanent admin task completion error",
+                        extra={"task_id": task_id, "sqlstate": error.sqlstate},
+                    )
+                    # Invalid result data can be terminalized without the bad JSON.
+                    if not failed and error.sqlstate and error.sqlstate.startswith("22"):
+                        return self._finish_with_retry(task_id, lease_token, failed=True)
+                    return False
                 logger.warning(
                     "Unable to persist admin task completion; retrying",
                     extra={"task_id": task_id, "failed": failed, "retry_delay_seconds": delay},
@@ -376,7 +400,7 @@ class PostgresTaskQueue:
                     try:
                         # Validate serialization before entering the retry loop. A
                         # non-serializable result is a task failure, not a DB outage.
-                        json.dumps(result, ensure_ascii=False, default=str)
+                        _serialize_task_result(result)
                     except (TypeError, ValueError, RecursionError):
                         logger.exception("Admin task returned a non-serializable result", extra={"task_id": task_id})
                         self._finish_with_retry(task_id, lease_token, failed=True)

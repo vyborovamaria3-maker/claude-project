@@ -10,7 +10,7 @@ import psycopg
 ADMIN_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ADMIN_ROOT))
 
-from app.postgres_task_queue import PostgresTaskQueue
+from app.postgres_task_queue import PostgresTaskQueue, _serialize_task_result
 
 
 class PostgresTaskQueueFinishRetryTests(unittest.TestCase):
@@ -43,6 +43,36 @@ class PostgresTaskQueueFinishRetryTests(unittest.TestCase):
         self.assertTrue(completed)
         self.assertEqual(attempts, 2)
         self.assertEqual(persisted, [("task-1", "lease-1", {"ok": True}, False)])
+
+    def test_nonfinite_result_is_not_valid_jsonb(self) -> None:
+        for value in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(ValueError):
+                _serialize_task_result({"nested": [value]})
+
+    def test_permanent_data_error_marks_task_failed_without_retrying_result(self) -> None:
+        queue = self._queue()
+        attempts = []
+
+        def finish(task_id, lease_token, *, result=None, failed=False):
+            attempts.append(failed)
+            if not failed:
+                raise psycopg.errors.InvalidTextRepresentation("invalid JSONB")
+
+        queue._finish = finish  # type: ignore[method-assign]
+        self.assertTrue(queue._finish_with_retry("task", "lease", result={"bad": True}))
+        self.assertEqual(attempts, [False, True])
+
+    def test_permanent_schema_error_releases_worker(self) -> None:
+        queue = self._queue()
+        attempts = []
+
+        def finish(task_id, lease_token, *, result=None, failed=False):
+            attempts.append(failed)
+            raise psycopg.errors.UndefinedTable("schema missing")
+
+        queue._finish = finish  # type: ignore[method-assign]
+        self.assertFalse(queue._finish_with_retry("task", "lease", result={"ok": True}))
+        self.assertEqual(attempts, [False])
 
     def test_shutdown_stops_completion_retry_without_killing_process(self) -> None:
         queue = self._queue()

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKols } from "@/lib/kols/resolver";
+import { ReadCacheBusyError, ReadThroughCache } from "@/lib/read-through-cache.mjs";
 import type { KolListResponse, KolProfile, KolWallet } from "@/lib/kols/types";
 
 export const runtime = "nodejs";
@@ -69,7 +70,7 @@ const KOL_RESPONSE_TTL_MS = 20_000;
 const KOL_RESPONSE_MAX_STALE_MS = 120_000;
 const KOL_RESPONSE_MAX_ENTRIES = 64;
 const kolResponseCache = new Map<string, { payload: KolListResponse; cachedAt: number }>();
-const kolRequestsInFlight = new Map<string, Promise<KolListResponse>>();
+const kolRequestsInFlight = new ReadThroughCache<string, KolListResponse>(Date.now, { maxEntries: 0, maxPending: 8 });
 
 function canonicalizeProfileForPersistence(profile: KolProfile): KolProfile {
   return {
@@ -228,10 +229,7 @@ async function mergeTradeCoverage(payload: KolListResponse) {
 }
 
 async function refreshKols(key: string, options: KolQueryOptions): Promise<KolListResponse> {
-  const pending = kolRequestsInFlight.get(key);
-  if (pending) return pending;
-
-  const request = (async () => {
+  return kolRequestsInFlight.get(key, 0, async () => {
     const { exactQuery, ...queryOptions } = options;
     const payload = await getKols(queryOptions);
     await persistKols(payload, exactQuery);
@@ -248,25 +246,25 @@ async function refreshKols(key: string, options: KolQueryOptions): Promise<KolLi
       kolResponseCache.delete(oldestKey);
     }
     return payload;
-  })().finally(() => {
-    kolRequestsInFlight.delete(key);
   });
-
-  kolRequestsInFlight.set(key, request);
-  return request;
 }
 
 export async function GET(request: NextRequest) {
   const startedAt = performance.now();
   const params = request.nextUrl.searchParams;
   const query = params.get("query")?.trim() || "";
+  if (query.length > 160) {
+    return NextResponse.json({ error: "Search query is too long" }, {
+      status: 400, headers: { "cache-control": "private, no-store" },
+    });
+  }
   const timeframe = parseTimeframe(params.get("timeframe"));
   const rawLimit = Number(params.get("limit") || 100);
   const rawMinConfidence = Number(params.get("minConfidence") || 0);
   const options: KolQueryOptions = {
     query,
     timeframe,
-    limit: Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, rawLimit)) : 100,
+    limit: Number.isFinite(rawLimit) ? Math.max(1, Math.min(200, Math.trunc(rawLimit))) : 100,
     minConfidence: Number.isFinite(rawMinConfidence) ? Math.max(0, Math.min(100, rawMinConfidence)) : 0,
     verifiedOnly: parseBoolean(params.get("verifiedOnly")),
     exactQuery: Boolean(query),
@@ -287,7 +285,9 @@ export async function GET(request: NextRequest) {
 
     if (cached && age < KOL_RESPONSE_MAX_STALE_MS) {
       void refreshKols(key, options).catch((error) => {
-        console.warn("[kols] Background refresh failed:", error);
+        if (!(error instanceof ReadCacheBusyError)) {
+          console.warn("[kols] Background refresh failed:", error);
+        }
       });
       return NextResponse.json(cached.payload, { headers: headers("STALE") });
     }
@@ -295,6 +295,11 @@ export async function GET(request: NextRequest) {
     const payload = await refreshKols(key, options);
     return NextResponse.json(payload, { headers: headers("MISS") });
   } catch (error) {
+    if (error instanceof ReadCacheBusyError) {
+      return NextResponse.json({ error: "KOL lookup busy; retry shortly" }, {
+        status: 503, headers: { "cache-control": "private, no-store", "Retry-After": "2" },
+      });
+    }
     return NextResponse.json(
       {
         error: error instanceof Error ? error.message : "KOL lookup failed",
