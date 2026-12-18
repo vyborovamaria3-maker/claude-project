@@ -203,8 +203,20 @@ async def create_subscription_order(
         )
         if same_checkout:
             return pending_order
-        pending_order.status = "cancelled"
-        await session.commit()
+        # Do not overwrite a checkout that completed after the initial read.
+        # Cancellation and insertion of its replacement commit together.
+        cancelled = await session.execute(
+            update(SubscriptionOrder)
+            .where(
+                SubscriptionOrder.payload == pending_order.payload,
+                SubscriptionOrder.status == "pending",
+            )
+            .values(status="cancelled", updated_at=datetime.now(UTC))
+            .returning(SubscriptionOrder.payload)
+        )
+        if cancelled.scalar_one_or_none() is None:
+            await session.rollback()
+            raise SubscriptionConflictError("Checkout changed; reload before creating another")
 
     order = SubscriptionOrder(
         payload=payload.payload,

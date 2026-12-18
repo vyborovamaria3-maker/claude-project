@@ -816,3 +816,29 @@ async def test_closed_checkout_evidence_does_not_reopen_order(client, test_app):
         assert (await session.execute(
             select(User).where(User.telegram_id == "99106")
         )).scalar_one_or_none() is None
+
+
+async def test_failed_replacement_preserves_previous_pending_checkout(client, test_app):
+    old = order_payload("8")
+    other = order_payload("9")
+    replacement = order_payload("0")
+    path = "/api/v1/subscriptions/orders"
+
+    async def create(payload, user_id, login, ref, currency="SOL"):
+        return await client.post(
+            path, headers=INTERNAL_HEADERS,
+            json=paid_order_body(
+                payload=payload, telegram_user_id=user_id, login=login,
+                ref=ref, currency=currency,
+            ),
+        )
+
+    assert (await create(old, 99108, "atomic_old", "atomic-old-ref")).status_code == 201
+    assert (await create(other, 99109, "atomic_other", "atomic-other-ref")).status_code == 201
+    # Force an insert conflict after the existing checkout has been conditionally
+    # cancelled. The cancellation must roll back with the replacement.
+    failed = await create(replacement, 99108, "atomic_old", "atomic-other-ref", "USDT")
+    assert failed.status_code == 409
+    async with test_app.state.sessionmaker() as session:
+        assert (await session.get(SubscriptionOrder, old)).status == "pending"
+        assert await session.get(SubscriptionOrder, replacement) is None
