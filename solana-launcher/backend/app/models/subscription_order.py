@@ -21,8 +21,8 @@ class SubscriptionOrder(Base):
             "uq_subscription_orders_demo_user",
             "telegram_user_id",
             unique=True,
-            postgresql_where=text("currency = 'DEMO'"),
-            sqlite_where=text("currency = 'DEMO'"),
+            postgresql_where=text("currency = 'DEMO' AND status IN ('pending', 'paid')"),
+            sqlite_where=text("currency = 'DEMO' AND status IN ('pending', 'paid')"),
         ),
     )
 

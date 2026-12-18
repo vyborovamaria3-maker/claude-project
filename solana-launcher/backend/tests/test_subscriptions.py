@@ -665,3 +665,49 @@ def test_subscription_expiry_migration_preserves_legacy_writes():
                 assert count.scalar() == 2
     finally:
         engine.dispose()
+
+
+async def test_abandoned_demo_can_retry_but_paid_demo_cannot(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    first = order_payload("1")
+    second = order_payload("2")
+    third = order_payload("3")
+    login = "demo_retry"
+    user_id = 99101
+
+    async def create(payload):
+        return await client.post(
+            "/api/v1/subscriptions/orders",
+            headers=INTERNAL_HEADERS,
+            json=demo_order_body(payload=payload, telegram_user_id=user_id, login=login),
+        )
+
+    assert (await create(first)).status_code == 201
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, first)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    replacement = await create(second)
+    assert replacement.status_code == 201
+    assert replacement.json()["payload"] == second
+    assert (await create(third)).json()["payload"] == second
+
+    abandoned = await client.post(
+        f"/api/v1/subscriptions/orders/{first}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "F" * 32, "payment_signature": None},
+    )
+    assert abandoned.status_code == 409
+
+    paid = await client.post(
+        f"/api/v1/subscriptions/orders/{second}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "G" * 32, "payment_signature": None},
+    )
+    assert paid.status_code == 200
+    assert (await create(third)).status_code == 409
+    async with test_app.state.sessionmaker() as session:
+        assert (await session.get(SubscriptionOrder, first)).status == "expired"
+        assert (await session.get(SubscriptionOrder, second)).status == "paid"

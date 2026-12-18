@@ -94,6 +94,7 @@ async def _existing_demo_order(
         select(SubscriptionOrder)
         .where(SubscriptionOrder.telegram_user_id == telegram_user_id)
         .where(SubscriptionOrder.currency == "DEMO")
+        .where(SubscriptionOrder.status.in_(("pending", "paid")))
         .limit(1)
     )
     return result.scalar_one_or_none()
