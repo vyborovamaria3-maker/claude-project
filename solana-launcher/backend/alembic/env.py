@@ -14,6 +14,7 @@ from app.models import auth_log  # noqa: F401
 from app.models import intelligence_memory  # noqa: F401
 from app.models import social_intelligence  # noqa: F401
 from app.models import subscription_order  # noqa: F401
+from app.models import subscription_order_audit_event  # noqa: F401
 from app.models import subscription_payment_evidence  # noqa: F401
 from app.models import subscription_settings  # noqa: F401
 from app.models import twitter_crawler_run  # noqa: F401
