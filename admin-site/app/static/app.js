@@ -21,7 +21,11 @@ const appView = $("#appView");
 function escapeHtml(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#039;");
 }
-function formatNumber(value) { return new Intl.NumberFormat("ru-RU", { notation: Number(value) > 999999 ? "compact" : "standard", maximumFractionDigits: 1 }).format(Number(value || 0)); }
+const numberFormatters = {
+  compact: new Intl.NumberFormat("ru-RU", { notation: "compact", maximumFractionDigits: 1 }),
+  standard: new Intl.NumberFormat("ru-RU", { notation: "standard", maximumFractionDigits: 1 }),
+};
+function formatNumber(value) { return numberFormatters[Number(value) > 999999 ? "compact" : "standard"].format(Number(value || 0)); }
 function formatDate(value) { if (!value) return "—"; const date = new Date(value); return Number.isNaN(date.getTime()) ? String(value) : new Intl.DateTimeFormat("ru-RU", { dateStyle: "short", timeStyle: "medium" }).format(date); }
 function toast(message, isError = false) { const el = $("#toast"); el.textContent = message; el.className = `toast show${isError ? " error" : ""}`; clearTimeout(toast.timer); toast.timer = setTimeout(() => { el.className = "toast"; }, 3200); }
 

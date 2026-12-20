@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import psycopg
 from psycopg.types.json import Jsonb
+from psycopg_pool import PoolTimeout
 
 from intelligence.errors.exceptions import QueueError
 from intelligence.worker.postgres_queue import PostgresJobQueue
@@ -75,6 +76,24 @@ class ConnectFactory:
         return self.connections.pop(0)
 
 
+class FakePool:
+    def __init__(self, connection: FakeConnection, *args: Any, **kwargs: Any) -> None:
+        self.connection_value = connection
+        self.args = args
+        self.kwargs = kwargs
+        self.open_wait: bool | None = None
+        self.close_calls = 0
+
+    def open(self, *, wait: bool = False) -> None:
+        self.open_wait = wait
+
+    def connection(self) -> FakeConnection:
+        return self.connection_value
+
+    def close(self) -> None:
+        self.close_calls += 1
+
+
 class PostgresJobQueueTests(unittest.TestCase):
     def test_submit_uses_jsonb_and_returns_queued_job(self) -> None:
         connection = FakeConnection([FakeResult(one=job_row())])
@@ -93,12 +112,7 @@ class PostgresJobQueueTests(unittest.TestCase):
 
     def test_claim_uses_skip_locked_and_returns_running_job(self) -> None:
         claimed_row = job_row(status="running", started_at=NOW)
-        connection = FakeConnection(
-            [
-                FakeResult(one=job_row()),
-                FakeResult(one=claimed_row),
-            ]
-        )
+        connection = FakeConnection([FakeResult(one=claimed_row)])
         queue = PostgresJobQueue(
             "postgresql://db/intelligence",
             connect_factory=ConnectFactory([connection]),
@@ -109,8 +123,10 @@ class PostgresJobQueueTests(unittest.TestCase):
         self.assertIsNotNone(claimed)
         assert claimed is not None
         self.assertEqual(claimed.status, JobStatus.RUNNING)
+        self.assertIn("WITH candidate AS", connection.calls[0][0])
         self.assertIn("FOR UPDATE SKIP LOCKED", connection.calls[0][0])
-        self.assertIn("RETURNING", connection.calls[1][0])
+        self.assertIn("RETURNING", connection.calls[0][0])
+        self.assertEqual(len(connection.calls), 1)
 
     def test_claim_returns_none_when_queue_is_empty(self) -> None:
         connection = FakeConnection([FakeResult(one=None)])
@@ -176,6 +192,47 @@ class PostgresJobQueueTests(unittest.TestCase):
         )
         with self.assertRaises(QueueError):
             queue.get("job-1")
+
+    def test_default_queue_uses_bounded_lazy_pool_and_closes_it(self) -> None:
+        connection = FakeConnection([FakeResult(one=job_row())])
+        created: list[FakePool] = []
+
+        def pool_factory(*args: Any, **kwargs: Any) -> FakePool:
+            pool = FakePool(connection, *args, **kwargs)
+            created.append(pool)
+            return pool
+
+        queue = PostgresJobQueue("postgresql://db/intelligence", pool_factory=pool_factory)
+        self.assertEqual(queue.get("job-1").id, "job-1")
+        self.assertEqual(created[0].kwargs["max_size"], 4)
+        self.assertEqual(created[0].kwargs["max_waiting"], 32)
+        self.assertFalse(created[0].open_wait)
+        queue.close()
+        queue.close()
+        self.assertEqual(created[0].close_calls, 1)
+        with self.assertRaises(QueueError):
+            queue.get("job-1")
+
+    def test_pool_configuration_rejects_unsafe_sizes(self) -> None:
+        for kwargs in ({"pool_min_size": 5, "pool_max_size": 4}, {"pool_max_size": 0}, {"pool_timeout": float("inf")}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                PostgresJobQueue("postgresql://db/intelligence", **kwargs)
+
+    def test_pool_checkout_timeout_is_wrapped_without_leaking_pool_details(self) -> None:
+        class TimeoutPool:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+            def open(self, *, wait: bool = False) -> None:
+                pass
+            def connection(self):
+                raise PoolTimeout("pool checkout timed out")
+            def close(self) -> None:
+                pass
+
+        queue = PostgresJobQueue("postgresql://user:secret@db/intelligence", pool_factory=TimeoutPool)
+        with self.assertRaises(QueueError) as captured:
+            queue.get("job-1")
+        self.assertNotIn("secret", str(captured.exception))
 
     def test_connection_error_does_not_expose_dsn_or_driver_message(self) -> None:
         class FailingFactory:

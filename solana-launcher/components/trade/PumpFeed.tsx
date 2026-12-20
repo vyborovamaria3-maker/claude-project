@@ -1,7 +1,7 @@
 "use client";
 // data-tag: components.trade.PumpFeed
 // Live feed of NEW / BONDING / GRADUATED pump.fun tokens (via Moralis).
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { Flame, Sparkles, TrendingUp, RefreshCw, Copy, ExternalLink } from "lucide-react";
 
 type FeedType = "new" | "bonding" | "graduated";
@@ -40,33 +40,70 @@ function timeAgo(iso: string | null): string {
   return `${Math.floor(sec / 86400)}d`;
 }
 
+const FEED_CACHE_TTL_MS = 20_000;
+const feedCache = new Map<FeedType, { tokens: PumpToken[]; cachedAt: number }>();
+const feedInFlight = new Map<FeedType, Promise<PumpToken[]>>();
+
 export default function PumpFeed({ onPickMint }: { onPickMint?: (mint: string) => void }) {
   const [tab, setTab] = useState<FeedType>("new");
-  const [tokens, setTokens] = useState<PumpToken[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [tokens, setTokens] = useState<PumpToken[]>(() => feedCache.get("new")?.tokens ?? []);
+  const [loading, setLoading] = useState(() => !feedCache.has("new"));
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const activeTabRef = useRef(tab);
+  activeTabRef.current = tab;
 
-  const fetchFeed = useCallback(async () => {
-    setLoading(true);
-    try {
-      const r = await fetch(`/api/trade/pumpfun-feed?type=${tab}&limit=50`, { cache: "no-store" });
-      const d = await r.json();
-      setTokens(d.tokens || []);
-    } catch {
-      setTokens([]);
-    } finally {
+  const fetchFeed = useCallback(async (force = false) => {
+    const cached = feedCache.get(tab);
+    if (cached) {
+      setTokens(cached.tokens);
       setLoading(false);
+      if (!force && Date.now() - cached.cachedAt < FEED_CACHE_TTL_MS) return;
+    } else {
+      setLoading(true);
+    }
+
+    if (!force && typeof document !== "undefined" && document.visibilityState === "hidden") return;
+
+    let pending = feedInFlight.get(tab);
+    if (!pending) {
+      pending = fetch(`/api/trade/pumpfun-feed?type=${tab}&limit=50`, { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(`Pump feed HTTP ${response.status}`);
+          const payload = await response.json() as { tokens?: PumpToken[] };
+          return Array.isArray(payload.tokens) ? payload.tokens : [];
+        });
+      feedInFlight.set(tab, pending);
+    }
+
+    try {
+      const nextTokens = await pending;
+      feedCache.set(tab, { tokens: nextTokens, cachedAt: Date.now() });
+      if (activeTabRef.current === tab) setTokens(nextTokens);
+    } catch {
+      if (!cached && activeTabRef.current === tab) setTokens([]);
+    } finally {
+      if (feedInFlight.get(tab) === pending) feedInFlight.delete(tab);
+      if (activeTabRef.current === tab) setLoading(false);
     }
   }, [tab]);
 
   useEffect(() => {
-    fetchFeed();
+    void fetchFeed();
   }, [fetchFeed]);
 
   useEffect(() => {
     if (!autoRefresh) return;
-    const id = setInterval(fetchFeed, 30_000);
-    return () => clearInterval(id);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") void fetchFeed(true);
+    }, 30_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void fetchFeed();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [autoRefresh, fetchFeed]);
 
   return (
@@ -89,7 +126,7 @@ export default function PumpFeed({ onPickMint }: { onPickMint?: (mint: string) =
             Auto {autoRefresh ? "on" : "off"}
           </button>
           <button
-            onClick={fetchFeed}
+            onClick={() => void fetchFeed(true)}
             className="p-1.5 rounded-md bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-bg-border"
             title="Обновить"
           >

@@ -1,6 +1,6 @@
 "use client";
 // data-tag: app.trade.leaderboard
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Trophy, Wallet as WalletIcon, Hammer, RefreshCw, Activity, Play, Square, Copy } from "lucide-react";
 import { authHeaders } from "@/lib/clientAuth";
@@ -54,31 +54,66 @@ function fmtNum(n: number, decimals = 2): string {
   return n.toFixed(decimals);
 }
 
+const LEADERBOARD_CACHE_TTL_MS = 20_000;
+const leaderboardClientCache = new Map<Tab, { items: (WalletItem | DevItem)[]; cachedAt: number }>();
+
 export default function LeaderboardPage() {
   const router = useRouter();
+  const itemsCache = useRef(leaderboardClientCache);
   const [tab, setTab] = useState<Tab>("wallets-pnl");
   const [items, setItems] = useState<(WalletItem | DevItem)[]>([]);
   const [loading, setLoading] = useState(false);
   const [stats, setStats] = useState<IndexerStats | null>(null);
+  const activeTabRef = useRef(tab);
+  activeTabRef.current = tab;
 
-  const fetchData = useCallback(async () => {
-    setLoading(true);
+  const switchTab = useCallback((nextTab: Tab) => {
+    const cached = itemsCache.current.get(nextTab);
+    setItems(cached?.items ?? []);
+    setLoading(!cached);
+    setTab(nextTab);
+  }, []);
+
+  const fetchData = useCallback(async (force = false) => {
+    const requestedTab = tab;
+    const cached = itemsCache.current.get(requestedTab);
+    if (cached) {
+      if (activeTabRef.current === requestedTab) {
+        setItems(cached.items);
+        setLoading(false);
+      }
+      if (!force && Date.now() - cached.cachedAt < LEADERBOARD_CACHE_TTL_MS) return;
+    } else if (activeTabRef.current === requestedTab) {
+      setItems([]);
+      setLoading(true);
+    }
+
     try {
-      const [kind, orderBy] = tab.split("-");
+      const [kind, orderBy] = requestedTab.split("-");
       const r = await fetch(
         `/api/trade/leaderboard?kind=${kind === "devs" ? "devs" : "wallets"}&orderBy=${orderBy}&limit=100`,
         { cache: "no-store" }
       );
+      if (!r.ok) throw new Error("Failed to load leaderboard");
       const d = await r.json();
-      setItems(d.items || []);
+      const nextItems = (d.items || []) as (WalletItem | DevItem)[];
+      itemsCache.current.set(requestedTab, { items: nextItems, cachedAt: Date.now() });
+      if (activeTabRef.current === requestedTab) setItems(nextItems);
+    } catch {
+      if (!cached && activeTabRef.current === requestedTab) setItems([]);
     } finally {
-      setLoading(false);
+      if (activeTabRef.current === requestedTab) setLoading(false);
     }
   }, [tab]);
 
   const fetchStats = useCallback(async () => {
-    const r = await fetch("/api/trade/pump-indexer", { cache: "no-store" });
-    setStats(await r.json());
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    try {
+      const r = await fetch("/api/trade/pump-indexer", { cache: "no-store" });
+      if (r.ok) setStats(await r.json());
+    } catch {
+      // Keep the last known indexer status while the tab is offline or suspended.
+    }
   }, []);
 
   const startIndexer = async () => {
@@ -92,9 +127,16 @@ export default function LeaderboardPage() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => {
-    fetchStats();
-    const id = setInterval(fetchStats, 5_000);
-    return () => clearInterval(id);
+    void fetchStats();
+    const id = setInterval(() => void fetchStats(), 15_000);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void fetchStats();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [fetchStats]);
 
   const isDevs = tab.startsWith("devs");
@@ -110,7 +152,7 @@ export default function LeaderboardPage() {
           <p className="text-xs text-white/40">Топ кошельков и DEV-ов по накопленным данным</p>
         </div>
         <button
-          onClick={fetchData}
+          onClick={() => void fetchData(true)}
           className="p-2 rounded-md bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-bg-border"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
@@ -162,7 +204,7 @@ export default function LeaderboardPage() {
         {TABS.map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => switchTab(t.id)}
             className={`flex items-center gap-1.5 px-3 py-2 rounded-md text-xs font-medium border transition ${
               tab === t.id
                 ? "bg-neon-purple/15 text-neon-purple border-neon-purple/30"

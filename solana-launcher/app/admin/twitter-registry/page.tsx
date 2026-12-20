@@ -184,25 +184,34 @@ export default function TwitterRegistryAdminPage() {
     }
   }, []);
 
-  const loadAllData = useCallback(async () => {
+  const refreshActiveData = useCallback(async () => {
+    const tasks: Promise<void>[] = [fetchOverview()];
+    if (activeTab === "candidates") tasks.push(fetchCandidates());
+    if (activeTab === "accounts") tasks.push(fetchAccounts());
+    if (activeTab === "runs") tasks.push(fetchRuns());
+    if (activeTab === "config") tasks.push(fetchConfig());
+    await Promise.all(tasks);
+  }, [activeTab, fetchOverview, fetchConfig, fetchCandidates, fetchAccounts, fetchRuns]);
+
+  // Load only the lightweight overview and settings on entry. Larger lists are
+  // requested when their tab is opened, instead of delaying the first screen.
+  useEffect(() => {
+    let alive = true;
     setLoading(true);
-    await Promise.all([
-      fetchOverview(),
-      fetchConfig(),
-      fetchCandidates(),
-      fetchAccounts(),
-      fetchRuns(),
-    ]);
-    setLoading(false);
-  }, [fetchOverview, fetchConfig, fetchCandidates, fetchAccounts, fetchRuns]);
+    void Promise.all([fetchOverview(), fetchConfig()]).finally(() => {
+      if (alive) setLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [fetchOverview, fetchConfig]);
 
   useEffect(() => {
-    loadAllData();
-  }, [loadAllData]);
-
-  useEffect(() => {
-    fetchCandidates();
-  }, [candidatePage, candidateStatusFilter, candidateSearch, fetchCandidates]);
+    if (activeTab === "candidates") void fetchCandidates();
+    else if (activeTab === "accounts") void fetchAccounts();
+    else if (activeTab === "runs") void fetchRuns();
+    else if (activeTab === "config" && !config) void fetchConfig();
+  }, [activeTab, candidatePage, candidateStatusFilter, candidateSearch, config, fetchCandidates, fetchAccounts, fetchRuns, fetchConfig]);
 
   const handleRunDiscovery = async () => {
     setActionLoading(true);
@@ -216,7 +225,7 @@ export default function TwitterRegistryAdminPage() {
       const data = await res.json();
       if (res.ok) {
         setNotice({ type: "success", message: `Discovery run completed successfully. Created candidates: ${data.summary?.seed_discovered || 0}` });
-        loadAllData();
+        void refreshActiveData();
       } else {
         setNotice({ type: "error", message: data.detail || "Failed to execute discovery run" });
       }
@@ -237,7 +246,7 @@ export default function TwitterRegistryAdminPage() {
       const data = await res.json();
       if (res.ok) {
         setNotice({ type: "success", message: `Successfully rescored ${data.stats?.rescored || 0} candidates.` });
-        loadAllData();
+        void refreshActiveData();
       } else {
         setNotice({ type: "error", message: data.detail || "Failed to rescore" });
       }
@@ -258,7 +267,7 @@ export default function TwitterRegistryAdminPage() {
       const data = await res.json();
       if (res.ok) {
         setNotice({ type: "success", message: `Candidate successfully promoted to canonical account ID ${data.account_id}` });
-        loadAllData();
+        void refreshActiveData();
       } else {
         setNotice({ type: "error", message: data.detail || "Promotion failed" });
       }
@@ -321,7 +330,7 @@ export default function TwitterRegistryAdminPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <Button variant="outline" onClick={loadAllData} disabled={loading || actionLoading}>
+            <Button variant="outline" onClick={() => void refreshActiveData()} disabled={loading || actionLoading}>
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               Refresh
             </Button>

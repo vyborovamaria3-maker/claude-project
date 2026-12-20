@@ -13,7 +13,7 @@ import {
   Twitter,
   Wallet,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { siteDesign } from "@/lib/siteDesign";
 import type { KolListResponse, KolProfile, KolWallet } from "@/lib/kols/types";
 
@@ -23,6 +23,10 @@ interface KolsTwitterPanelProps {
 }
 
 type PnlValue = { value: number; currency: "USD" | "SOL" } | null;
+
+const KOLS_CLIENT_CACHE_TTL_MS = 20_000;
+const KOLS_CLIENT_CACHE_MAX_ENTRIES = 64;
+const kolsClientCache = new Map<string, { payload: KolListResponse; cachedAt: number }>();
 
 function shortAddress(address: string) {
   return `${address.slice(0, 6)}…${address.slice(-5)}`;
@@ -137,10 +141,9 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
   const [data, setData] = useState<KolListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestControllerRef = useRef<AbortController | null>(null);
 
-  const load = useCallback(async (nextQuery: string) => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (nextQuery: string, signal: AbortSignal, force = false) => {
     const params = new URLSearchParams({
       query: nextQuery.trim(),
       timeframe: String(timeframe),
@@ -148,22 +151,63 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
       verifiedOnly: verifiedOnly ? "1" : "0",
       minConfidence: String(minConfidence),
     });
+    const cacheKey = params.toString();
+    const cached = kolsClientCache.get(cacheKey);
+
+    if (cached) {
+      setData(cached.payload);
+      setError(null);
+      setLoading(false);
+      if (!force && Date.now() - cached.cachedAt < KOLS_CLIENT_CACHE_TTL_MS) return;
+    } else {
+      setData(null);
+      setError(null);
+      setLoading(true);
+    }
 
     try {
-      const response = await fetch(`/api/kols?${params.toString()}`, { cache: "no-store" });
+      const response = await fetch(`/api/kols?${cacheKey}`, { cache: "no-store", signal });
       const payload = (await response.json()) as KolListResponse & { error?: string };
       if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
-      setData(payload);
+      kolsClientCache.delete(cacheKey);
+      kolsClientCache.set(cacheKey, { payload, cachedAt: Date.now() });
+      while (kolsClientCache.size > KOLS_CLIENT_CACHE_MAX_ENTRIES) {
+        const oldestKey = kolsClientCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        kolsClientCache.delete(oldestKey);
+      }
+      if (!signal.aborted) {
+        setData(payload);
+        setError(null);
+      }
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Не удалось загрузить KOL данные");
-      setData(null);
+      if (!signal.aborted && !cached) {
+        setError(loadError instanceof Error ? loadError.message : "Не удалось загрузить KOL данные");
+        setData(null);
+      }
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   }, [detailMode, minConfidence, timeframe, verifiedOnly]);
 
   useEffect(() => {
-    void load(submittedQuery);
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
+    void load(submittedQuery, controller.signal);
+    return () => {
+      controller.abort();
+      if (requestControllerRef.current && requestControllerRef.current !== controller) {
+        requestControllerRef.current.abort();
+      }
+      if (requestControllerRef.current === controller) requestControllerRef.current = null;
+    };
+  }, [load, submittedQuery]);
+
+  const refresh = useCallback(() => {
+    requestControllerRef.current?.abort();
+    const controller = new AbortController();
+    requestControllerRef.current = controller;
+    void load(submittedQuery, controller.signal, true);
   }, [load, submittedQuery]);
 
   const submit = (event: FormEvent) => {
@@ -275,7 +319,7 @@ export default function KolsTwitterPanel({ initialQuery = "", detailMode = false
             </button>
             <button
               type="button"
-              onClick={() => void load(submittedQuery)}
+              onClick={refresh}
               className={siteDesign.controls.iconButtonClassName}
               aria-label="Refresh"
               title="Обновить"
