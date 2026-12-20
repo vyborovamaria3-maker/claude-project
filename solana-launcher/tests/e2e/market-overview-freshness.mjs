@@ -95,7 +95,7 @@ try {
   }));
 
   await page.goto(BASE_URL + "/market-overview", { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "Обзор рынка" }).waitFor({ state: "visible" });
+  await page.getByText("Обзор рынка", { exact: true }).waitFor({ state: "visible" });
   await page.getByText("local", { exact: true }).waitFor({ state: "visible" });
   await page.getByText("Курс SOL устарел — конвертация приблизительная")
     .waitFor({ state: "hidden" });
