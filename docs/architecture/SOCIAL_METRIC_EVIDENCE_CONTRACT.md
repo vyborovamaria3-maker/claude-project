@@ -1,0 +1,93 @@
+# Social metric evidence contract (proposal)
+
+Status: design proposal; not a production schema or enabled producer.
+
+Related: #364, #174.
+
+## Why a separate contract is required
+
+The current Timeline event payloads emitted by the X and Telegram outbox builders are empty objects. The cross-platform daily snapshot query nevertheless reads `copypasta_ratio`, `scam_ratio`, and `bot_ratio` from individual Timeline event payloads.
+
+There are existing upstream metrics, but their scopes differ:
+
+- Telegram's `refreshTokenChannelMetrics()` in `tg-collector/src/analytics/token-intelligence.ts` computes `tg_channel_metrics_daily.copypasta_ratio` at **channel/day** scope. It is not a token-message score.
+- `tg_author_bot_scores` is declared in `tg-collector/sql/011_token_intelligence.sql`; a repository-wide search did not find a producer write. Table existence is not evidence of populated scores.
+- The inspected X Timeline outbox builder does not include a bot ratio. Any account-level bot-risk data must be traced to its actual producer and denominator before it is considered usable.
+- The inspected TG/X outbox builders do not emit scam-ratio observations.
+
+A channel/day or account-level score must never be copied onto every token-linked message. Doing so falsely turns a source-wide metric into token-level evidence and biases token averages.
+
+## Contract shape
+
+Use a separate, versioned `social_metric_observation` record/event rather than adding arbitrary numeric keys to Timeline payload JSON.
+
+Required fields:
+
+| Field | Meaning |
+| --- | --- |
+| `schemaVersion` | Literal contract version, initially `social-metric-v1`. |
+| `observationId` | Stable idempotency key for this immutable observation revision. |
+| `sourceSystem` | `tg` or `x`. |
+| `metric` | Closed enum: `copypasta_ratio`, `scam_ratio`, `bot_ratio`. |
+| `scope` | One of `channel_day`, `author_window`, `token_day`, `message`. |
+| `subjectRef` | Stable canonical reference for the scope subject; never a mutable handle. |
+| `windowStart`, `windowEnd` | UTC half-open measurement window `[start,end)`; required for aggregate scopes. |
+| `numerator`, `denominator` | Nonnegative integer counts when the metric is a rate. Denominator must be positive. |
+| `value` | Finite ratio in [0,1], derived as numerator/denominator and checked against it. |
+| `modelId`, `modelVersion` | Required for model-derived metrics; deterministic rule version for rule-derived metrics. |
+| `observedAt` | When the source system had this result available. |
+| `computedAt` | When the producer computed the observation. |
+| `coverageStatus` | `complete`, `partial`, or `unknown` for the declared subject/window. |
+| `evidenceCount` | Number of eligible source records considered. |
+| `supersedesObservationId` | Optional pointer when a recomputation replaces an earlier observation. |
+| `evidenceRef` | Opaque source evidence reference; no raw post/message body. |
+
+For message-level classifier outputs, numerator/denominator may be omitted only if the model contract defines a calibrated probability rather than a population ratio. The schema must distinguish these meanings; do not mix probabilities and empirical ratios under the same metric key.
+
+## Scope rules
+
+1. `channel_day`: may describe a Telegram channel's full-day copy pattern. It may be used in a channel-quality view, but **must not** be attributed to every token mentioned by that channel.
+2. `author_window`: may describe an author/account over a stated period. It is not proof of automation or human identity and must not be treated as token-specific.
+3. `token_day`: allowed only when the producer computes the numerator and denominator from an explicitly token-attributed eligible population, with the attribution rule and independent-copy handling versioned.
+4. `message`: allowed only when the classifier actually scores that message revision. A message score may be attached to that message's token evidence only when the message-to-token link is independently verified and the metric definition is valid at message scope.
+
+Aggregation code must match exact metric + scope + subject + window. It must not silently promote channel or author observations to token scope.
+
+## Metric definitions and provenance
+
+- **Copypasta ratio**: current TG implementation is channel/day: `1 - unique_copy_clusters / clustered_messages` for messages assigned to an exact-normalized copy cluster. Its denominator excludes unclustered messages. This denominator must be preserved and displayed; do not relabel it as a percentage of all channel messages.
+- **Scam ratio**: no producer was verified in the inspected path. Do not emit a value until a classifier/rule, eligible population, labels, calibration, and denominator are specified.
+- **Bot ratio**: no X Timeline producer was verified in the inspected path. `tg_author_bot_scores` is only a schema declaration in the inspected migration. Do not emit a value until producer, scope, model/rule version, and calibration are verified.
+
+Missing observations remain NULL. A zero value is valid only when a producer has established complete coverage and the denominator/metric definition makes zero meaningful.
+
+## Privacy and integrity
+
+- Never include raw Telegram or X message text, session data, API keys, cookies, or credentials.
+- Use stable canonical references, not mutable usernames/handles.
+- Hashes and opaque evidence references are identifiers, not a substitute for access control.
+- Enforce finite values, ratio bounds, nonnegative counts, positive denominator, valid UTC windows, and `observedAt >= windowEnd` for a completed aggregate.
+- Preserve immutable revisions. Corrections/retractions must be explicit and must not rewrite historical as-of knowledge silently.
+- Keep producer opt-in independent from consumer deployment; no automatic production enablement.
+
+## Required implementation sequence
+
+1. Trace and test the authoritative producer for each metric; document whether it is a rate, probability, or score.
+2. Add a shared typed schema and validation tests.
+3. Add a source-side outbox event in the same transaction as the source observation, with idempotent revision identity.
+4. Add destination persistence with source/scope/window uniqueness and immutable supersession.
+5. Add as-of queries that select only observations known by the requested cutoff.
+6. Update Cross-Platform scoring to consume only explicitly supported scopes. Keep channel/author metrics in their own views until token attribution is defensible.
+7. Add diagnostics by source, metric, scope, day, and NULL reason without exposing source content.
+8. Reconcile delivery/replay/ACK behavior with #174 and document rollout/rollback.
+
+## Acceptance tests
+
+- A channel/day copy ratio cannot appear as a token-level ratio for any token mentioned in that channel.
+- An author-window bot score cannot be joined to a token unless an explicit, documented token attribution exists.
+- Missing scam/bot producer evidence remains NULL, not zero.
+- Numerator/denominator mismatch and out-of-range ratios are rejected.
+- A late-arriving correction is invisible before its `observedAt` and visible after it.
+- Replays are idempotent; superseded observations remain auditable.
+- No raw social content or secrets appear in outbox payloads.
+- Complete coverage with zero eligible events is distinguishable from unknown/partial coverage.
