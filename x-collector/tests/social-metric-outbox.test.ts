@@ -19,7 +19,7 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
       ["1","9223372036854775808123",day,"2",day+1000,"3",day+2000,"4"]);
     await db.query("INSERT INTO tweet_toxicity VALUES ($1,0.8,$2),($3,0.2,$4),($5,0.9,$6)",
       ["1",day+3000,"2",day+4000,"3",day+5000]);
-    const client = { query: (sql: string, params?: unknown[]) => db.query(sql, params) } as unknown as PoolClient;
+    const client = { async query(sql: string, params?: unknown[]) { const result = await db.query(sql, params); return { rows: result.rows, rowCount: result.affectedRows }; } } as unknown as PoolClient;
     assert.equal(await emitXAuthorScamRatioObservations(client), 1);
     let rows = (await db.query<{event_key:string;payload:Record<string,any>}>(
       "SELECT event_key,payload FROM outbox_events")).rows;
