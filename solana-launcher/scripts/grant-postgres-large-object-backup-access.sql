@@ -10,14 +10,17 @@ SELECT (rolsuper AND rolname = :'bootstrap_user') AS caller_is_bootstrap_superus
 FROM pg_roles
 WHERE rolname = current_user
 \gset
-\if :caller_is_superuser
+\if :caller_is_bootstrap_superuser
 \else
   \echo 'Large-object ACL refresh requires the configured bootstrap superuser'
   \quit 3
 \endif
 
 SELECT (
-  :'migrator_user' <> :'backup_user'
+  :'bootstrap_user' <> :'migrator_user'
+  AND :'bootstrap_user' <> :'backup_user'
+  AND :'bootstrap_user' <> :'readonly_user'
+  AND :'migrator_user' <> :'backup_user'
   AND :'migrator_user' <> :'readonly_user'
   AND :'backup_user' <> :'readonly_user'
   AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'migrator_user')
