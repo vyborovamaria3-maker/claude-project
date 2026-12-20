@@ -219,7 +219,7 @@ test("delivery rejects metric events with source or event identity mismatch", as
     schemaVersion: "social-metric-v1",
     createdAt: "2026-10-23T00:05:01Z",
     payload: { observation: base },
-  }), /Invalid social metric outbox envelope/);
+  }), /identity mismatch/);
   await assert.rejects(() => ingestDestinationEvent(tx, {
     sourceSystem: "tg",
     eventKind: "social_metric_observed",
@@ -228,4 +228,46 @@ test("delivery rejects metric events with source or event identity mismatch", as
     createdAt: "2026-10-23T00:05:01Z",
     payload: { observation: base },
   }), /identity mismatch/);
+});
+
+
+test("delivery accepts X author-window scam ratios through the typed evidence store", async () => {
+  const calls = [];
+  const tx = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("INSERT INTO social_metric_observations")) {
+        return { rows: [{ observation_id: values[0] }] };
+      }
+      throw new Error("unexpected query");
+    },
+  };
+  const observation = {
+    ...base,
+    observationId: "x:author:123:scam:2026-10-22:r0123456789abcdef",
+    sourceSystem: "x",
+    metric: "scam_ratio",
+    scope: "author_window",
+    subjectRef: "x:author:123",
+    numerator: 1,
+    denominator: 2,
+    value: 0.5,
+    modelVersion: "heuristic-v1:scam-score-threshold-0.5",
+    observedAt: "2026-10-23T00:05:00Z",
+    computedAt: "2026-10-23T00:04:00Z",
+    coverageStatus: "unknown",
+    evidenceCount: 2,
+    evidenceRef: "x:author-scam:123:2026-10-22:heuristic-v1",
+  };
+  const event = {
+    sourceSystem: "x",
+    eventKind: "social_metric_observed",
+    eventKey: observation.observationId,
+    schemaVersion: "social-metric-v1",
+    createdAt: "2026-10-23T00:05:01Z",
+    payload: { observation },
+  };
+  assert.equal(await ingestDestinationEvent(tx, event), true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /INSERT INTO social_metric_observations/);
 });
