@@ -4,6 +4,7 @@ import {
   validateSocialMetricObservation,
   socialMetricObservationFingerprint,
   recordSocialMetricObservation,
+  ingestDestinationEvent,
 } from "../dist/index.js";
 
 const base = {
@@ -182,4 +183,49 @@ test("returns false for an identical previously stored observation", async () =>
     },
   };
   assert.equal(await recordSocialMetricObservation(tx, base), false);
+});
+
+
+test("delivery routes Telegram social metric events to typed persistence without registry timeline claims", async () => {
+  const calls = [];
+  const tx = {
+    async query(sql, values = []) {
+      calls.push({ sql, values });
+      if (sql.includes("INSERT INTO social_metric_observations")) {
+        return { rows: [{ observation_id: values[0] }] };
+      }
+      throw new Error("unexpected query");
+    },
+  };
+  const event = {
+    sourceSystem: "tg",
+    eventKind: "social_metric_observed",
+    eventKey: base.observationId,
+    schemaVersion: "social-metric-v1",
+    createdAt: "2026-10-23T00:05:01Z",
+    payload: { observation: base },
+  };
+  assert.equal(await ingestDestinationEvent(tx, event), true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].sql, /INSERT INTO social_metric_observations/);
+});
+
+test("delivery rejects metric events with source or event identity mismatch", async () => {
+  const tx = { async query() { throw new Error("must not write"); } };
+  await assert.rejects(() => ingestDestinationEvent(tx, {
+    sourceSystem: "x",
+    eventKind: "social_metric_observed",
+    eventKey: base.observationId,
+    schemaVersion: "social-metric-v1",
+    createdAt: "2026-10-23T00:05:01Z",
+    payload: { observation: base },
+  }), /Invalid social metric outbox envelope/);
+  await assert.rejects(() => ingestDestinationEvent(tx, {
+    sourceSystem: "tg",
+    eventKind: "social_metric_observed",
+    eventKey: "wrong-key",
+    schemaVersion: "social-metric-v1",
+    createdAt: "2026-10-23T00:05:01Z",
+    payload: { observation: base },
+  }), /identity mismatch/);
 });
