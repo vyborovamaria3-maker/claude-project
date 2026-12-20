@@ -19,7 +19,7 @@ Usage: bash run-offhost-recovery-evidence.sh \
 Required: operator-approved ISOLATED host, independently verified encrypted
 off-host source, already decrypted/staged private copy, no production mounts,
 isolated Docker daemon, sufficient free space for two PostgreSQL restores
-and all three SQLite copies, and a trusted manifest digest NOT read from this
+and large SQLite copies, and a trusted manifest digest NOT read from this
 copy. This tool neither decrypts archives nor verifies encryption provenance.
 Evidence records restore-VERIFICATION elapsed seconds, NOT RPO/RTO.
 Never commit logs, backup files, environment files, or operator evidence.
@@ -161,8 +161,7 @@ observed_sha="$(sha256sum -- "$backup/SHA256SUMS" | cut -d ' ' -f1)"
   echo "Independent backup manifest SHA256 mismatch; refusing restore" >&2; exit 1;
 }
 [[ -f "$backup/postgres.dump" && -f "$backup/admin-postgres.dump" &&
-   -f "$backup/trade.db" && -f "$backup/intelligence.sqlite" &&
-   -f "$backup/admin-audit.db" ]] || {
+   -f "$backup/trade.db" && -f "$backup/intelligence.sqlite" ]] || {
   echo "Incomplete backed-up database set" >&2; exit 1;
 }
 # Data volume is intentionally reported in only aggregate bytes.
