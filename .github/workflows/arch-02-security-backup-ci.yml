@@ -31,6 +31,11 @@ on:
       - "docs/architecture/ARCHITECTURE_AUDIT_PLAN.md"
       - "docs/architecture/END_TO_END_AND_RECOVERY_REHEARSAL_20261031.md"
       - "docs/operations/**"
+      - "admin-site/Dockerfile"
+      - "admin-site/docker-compose.yml"
+      - "admin-site/app/audit.py"
+      - "admin-site/app/control.py"
+      - "admin-site/scripts/backup_admin_state_sqlite.py"
   push:
     branches:
       - fix/arch-02-pinned-ssh-backup-restore-20261020
