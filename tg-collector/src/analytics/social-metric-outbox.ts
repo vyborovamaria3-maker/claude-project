@@ -25,7 +25,7 @@ type Observation = Readonly<{
   evidenceRef: string;
 }>;
 
-function utcDayWindow(day: string): { start: string; end: string } {
+function isoTimestamp(value: Date | string): string {\n  const date = value instanceof Date ? value : new Date(value);\n  if (!Number.isFinite(date.getTime())) throw new TypeError("Invalid metric timestamp");\n  return date.toISOString();\n}\n\nfunction utcDayWindow(day: string): { start: string; end: string } {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new TypeError("Invalid UTC metric day");
   const start = new Date(day + "T00:00:00.000Z");
   if (!Number.isFinite(start.getTime()) || start.toISOString().slice(0, 10) !== day) {
