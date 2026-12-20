@@ -516,6 +516,123 @@ async def test_postgres_concurrent_payment_evidence_is_idempotent():
         await engine.dispose()
 
 
+
+@pytest.mark.asyncio
+async def test_postgres_evidence_and_settlement_cannot_claim_signature_cross_table():
+    """A signature cannot be accepted concurrently as evidence and another order's payment."""
+    database_url = _disposable_ci_database_url()
+
+    engine = create_async_engine(database_url, pool_size=6, max_overflow=0)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid4().hex
+    logins = [f"pg{suffix[:18]}a", f"pg{suffix[:18]}b"]
+    telegram_ids = [int(suffix[:12], 16) + 1, int(suffix[12:24], 16) + 1]
+    payloads = [f"sub:{uuid4().hex}", f"sub:{uuid4().hex}"]
+    signature = f"pg-cross-table-signature-{suffix}"
+
+    orders = [
+        SubscriptionOrderCreate(
+            payload=payloads[index],
+            telegram_user_id=telegram_ids[index],
+            username=f"postgres-cross-table-{index}",
+            login=logins[index],
+            currency="SOL",
+            total_amount=250_000_000,
+            access_days=30,
+            recipient_wallet=RECIPIENT,
+            payment_reference=f"pgcross-{suffix[:20]}-{index}",
+            payment_url=f"solana:{RECIPIENT}?reference=pgcross-{suffix[:20]}-{index}",
+        )
+        for index in range(2)
+    ]
+
+    try:
+        async with sessions() as session:
+            session.add_all([
+                User(email=logins[index], telegram_id=str(telegram_ids[index]), is_active=True)
+                for index in range(2)
+            ])
+            await session.commit()
+
+        for checkout in orders:
+            async with sessions() as session:
+                created = await create_subscription_order(session, checkout)
+                assert created.status == "pending"
+
+        async def record_evidence() -> str:
+            async with sessions() as session:
+                try:
+                    await record_subscription_payment_evidence(
+                        session, payloads[0], signature,
+                    )
+                    return "evidence"
+                except SubscriptionConflictError:
+                    return "rejected"
+
+        async def settle_other_order() -> str:
+            async with sessions() as session:
+                try:
+                    await complete_subscription_order(
+                        session,
+                        payloads[1],
+                        SubscriptionOrderComplete(
+                            password="C" * 32,
+                            payment_signature=signature,
+                        ),
+                        encryption_key=f"pg-cross-table-key-{suffix}",
+                    )
+                    return "settled"
+                except SubscriptionConflictError:
+                    return "rejected"
+
+        outcomes = await asyncio.wait_for(
+            asyncio.gather(record_evidence(), settle_other_order()),
+            timeout=20,
+        )
+        assert sorted(outcomes) == ["rejected", "evidence"] or sorted(outcomes) == [
+            "rejected", "settled"
+        ]
+
+        async with sessions() as session:
+            evidence_rows = (
+                await session.scalars(
+                    select(SubscriptionPaymentEvidence).where(
+                        SubscriptionPaymentEvidence.payment_signature == signature
+                    )
+                )
+            ).all()
+            persisted_orders = (
+                await session.scalars(
+                    select(SubscriptionOrder).where(
+                        SubscriptionOrder.payload.in_(payloads)
+                    )
+                )
+            ).all()
+            paid = [order for order in persisted_orders if order.status == "paid"]
+            assert len(evidence_rows) + len(paid) == 1
+            if evidence_rows:
+                assert evidence_rows[0].order_payload == payloads[0]
+                assert not paid
+            else:
+                assert len(paid) == 1
+                assert paid[0].payload == payloads[1]
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(SubscriptionPaymentEvidence).where(
+                    SubscriptionPaymentEvidence.order_payload.in_(payloads)
+                )
+            )
+            await session.execute(
+                delete(SubscriptionOrder).where(
+                    SubscriptionOrder.payload.in_(payloads)
+                )
+            )
+            await session.execute(delete(User).where(User.email.in_(logins)))
+            await session.commit()
+        await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_postgres_concurrent_orders_cannot_claim_the_same_payment_signature():
     """The unique payment-signature constraint must arbitrate simultaneous settlements."""
