@@ -10,8 +10,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.subscription_order import SubscriptionOrder
 from app.models.user import User
-from app.schemas.subscription import SubscriptionOrderCreate
-from app.services.subscriptions import create_subscription_order
+from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
+from app.services.subscriptions import (
+    SubscriptionConflictError,
+    complete_subscription_order,
+    create_subscription_order,
+)
 
 RECIPIENT = "11111111111111111111111111111111"
 
@@ -85,6 +89,109 @@ async def test_concurrent_postgres_checkout_retries_reuse_one_pending_order():
             )
             pending_orders = pending.all()
             assert [order.payload for order in pending_orders] == [original_payload]
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(SubscriptionOrder).where(SubscriptionOrder.login == login)
+            )
+            await session.execute(delete(User).where(User.email == login))
+            await session.commit()
+        await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_payment_completion_races_checkout_replacement_without_deadlock():
+    """Payment completion and checkout replacement must serialize on order -> user locks."""
+    database_url = os.getenv("DATABASE_URL", "")
+    if not database_url.startswith("postgresql+asyncpg://"):
+        pytest.skip("requires the disposable PostgreSQL service configured by predeploy CI")
+
+    engine = create_async_engine(database_url, pool_size=5, max_overflow=0)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid4().hex
+    login = f"pg{suffix[:20]}"
+    telegram_user_id = int(suffix[:12], 16) + 1
+    original_payload = f"sub:{suffix}"
+    replacement_payload = f"sub:{uuid4().hex}"
+    signature = f"pg-concurrency-signature-{suffix}"
+
+    original = SubscriptionOrderCreate(
+        payload=original_payload,
+        telegram_user_id=telegram_user_id,
+        username="postgres-race",
+        login=login,
+        currency="SOL",
+        total_amount=250_000_000,
+        access_days=30,
+        recipient_wallet=RECIPIENT,
+        payment_reference=f"pgrace-{suffix[:24]}-0",
+        payment_url=f"solana:{RECIPIENT}?reference=pgrace-{suffix[:24]}-0",
+    )
+    replacement = original.model_copy(
+        update={
+            "payload": replacement_payload,
+            "currency": "USDT",
+            "total_amount": 50_000_000,
+            "payment_reference": f"pgrace-{suffix[:24]}-1",
+            "payment_url": f"solana:{RECIPIENT}?reference=pgrace-{suffix[:24]}-1",
+        }
+    )
+
+    try:
+        async with sessions() as session:
+            session.add(
+                User(
+                    email=login,
+                    telegram_id=str(telegram_user_id),
+                    is_active=True,
+                )
+            )
+            await session.commit()
+
+        async with sessions() as session:
+            created = await create_subscription_order(session, original)
+            assert created.payload == original_payload
+
+        async def complete_payment() -> str:
+            async with sessions() as session:
+                try:
+                    order, _, _, _ = await complete_subscription_order(
+                        session,
+                        original_payload,
+                        SubscriptionOrderComplete(
+                            password="A" * 32,
+                            payment_signature=signature,
+                        ),
+                        encryption_key=f"pg-test-key-{suffix}",
+                    )
+                    return order.status
+                except SubscriptionConflictError:
+                    return "rejected"
+
+        async def replace_checkout() -> str:
+            async with sessions() as session:
+                order = await create_subscription_order(session, replacement)
+                return order.payload
+
+        completion_result, replacement_result = await asyncio.wait_for(
+            asyncio.gather(complete_payment(), replace_checkout()),
+            timeout=20,
+        )
+        assert replacement_result == replacement_payload
+        assert completion_result in {"paid", "rejected"}
+
+        async with sessions() as session:
+            old_order = await session.get(SubscriptionOrder, original_payload)
+            new_order = await session.get(SubscriptionOrder, replacement_payload)
+            assert old_order is not None and old_order.status in {"paid", "cancelled"}
+            assert new_order is not None and new_order.status == "pending"
+            if old_order.status == "paid":
+                assert completion_result == "paid"
+                assert old_order.payment_signature == signature
+            else:
+                assert completion_result == "rejected"
+                assert old_order.payment_signature is None
     finally:
         async with sessions() as session:
             await session.execute(
