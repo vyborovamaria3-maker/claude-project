@@ -423,8 +423,9 @@ async def test_payment_evidence_is_idempotent_and_does_not_grant_access(client, 
         assert user.subscription_expires_at is None
 
 
-
-async def test_late_payment_evidence_is_retained_for_expired_order_without_reopening(client, test_app):
+async def test_late_payment_evidence_is_retained_for_expired_order_without_reopening(
+    client, test_app
+):
     payload = order_payload("t")
     signature = "1" * 64
 
