@@ -123,7 +123,7 @@ docker exec "$intelligence" test -s /var/lib/potapoff-intelligence/intelligence.
 # Separate synthetic Admin application container and state volume. This
 # exercises the same backup helper shipped in the Admin image and ensures
 # audit/control SQLite is captured independently from Admin PostgreSQL.
-docker run -d --rm --network none --name "$admin_app" -e ADMIN_AUDIT_DB=/var/lib/potapoff-admin/audit.db -v "$scratch/admin-state:/var/lib/potapoff-admin" -v "$root/admin-site:/app:ro" -w /app python:3.12-alpine sleep infinity >/dev/null
+docker run -d --rm --network none --name "$admin_app" -e PYTHONDONTWRITEBYTECODE=1 -e ADMIN_AUDIT_DB=/var/lib/potapoff-admin/audit.db -v "$scratch/admin-state:/var/lib/potapoff-admin" -v "$root/admin-site:/app:ro" -w /app python:3.12-alpine sleep infinity >/dev/null
 docker exec "$admin_app" python -c '
 from app.audit import AuditStore
 from app.control import ControlStore
