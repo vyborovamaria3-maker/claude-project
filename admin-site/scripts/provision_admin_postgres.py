@@ -65,18 +65,23 @@ def _revoke_role_memberships(db: psycopg.Connection[Any], roles: set[str]) -> No
 
 
 def _assert_role_targets_safe(db: psycopg.Connection[Any], roles: set[str]) -> None:
-    """Never ALTER an existing privileged or provider-managed PostgreSQL role."""
+    """Refuse superusers while allowing _ensure_login_role to repair lesser drift."""
     rows = db.execute(
-        "SELECT rolname, rolsuper, rolcreatedb, rolcreaterole, "
-        "rolreplication, rolbypassrls FROM pg_roles "
+        "SELECT rolname, rolsuper FROM pg_roles "
         "WHERE rolname = ANY(%s::text[])",
         (list(roles),),
     ).fetchall()
-    for name, is_superuser, can_create_db, can_create_role, can_replicate, bypass_rls in rows:
-        if any((is_superuser, can_create_db, can_create_role, can_replicate, bypass_rls)):
+    for name, is_superuser in rows:
+        # _ensure_login_role explicitly converges LOGIN, CREATEDB, CREATEROLE,
+        # REPLICATION, BYPASSRLS and INHERIT flags to the least-privilege
+        # contract. Refusing every non-superuser drift made re-provisioning
+        # impossible after a harmless operator change. Superusers remain a
+        # hard stop because demoting an administrator is outside this
+        # provisioner's authority.
+        if is_superuser:
             raise RuntimeError(
                 "Admin PostgreSQL provisioning blocked: refusing to alter existing "
-                f"privileged PostgreSQL role {name!r}"
+                f"superuser PostgreSQL role {name!r}"
             )
 
 
