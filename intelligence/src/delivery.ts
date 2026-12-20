@@ -10,6 +10,7 @@ import { ingestTimelineEvent } from "./timeline.js";
 import { ingestTokenLinkObservation } from "./token-links.js";
 import { ingestBlockchainSwapRevision } from "./blockchain-swaps.js";
 import {queueAnalyticsInvalidation} from "./governance.js";
+import { recordSocialMetricObservation, validateSocialMetricObservation, type SocialMetricObservation } from "./social-metric-evidence.js";
 
 export type OutboxSource = {
   claim(options: ClaimOptions): Promise<ClaimedEvent[]>;
@@ -37,8 +38,9 @@ type DeliveryEvent = Pick<ClaimedEvent,"sourceSystem"|"eventKind"|"eventKey"|"sc
 
 type PreparedDeliveryEvent = Readonly<{
   event: DeliveryEvent;
-  body: RegistryOutboxPayload;
+  body?: RegistryOutboxPayload;
   envelopeSha256?: string;
+  socialMetricObservation?: SocialMetricObservation;
 }>;
 
 export type RegistryOutboxPayload = {
@@ -117,6 +119,26 @@ function extractEnvelope(event: DeliveryEvent): RegistryOutboxPayload {
 // Source outbox created_at is the only authoritative emittedAt; evidence and ingestion clocks stay separate.
 function prepareDeliveryEvent(event: DeliveryEvent): PreparedDeliveryEvent {
   const payload = event.payload;
+  // Social metric observations are typed evidence records, not entity-registry
+  // or timeline events. Keep their ingestion path explicit and scope-safe.
+  if (event.eventKind === "social_metric_observed") {
+    if (event.sourceSystem !== "tg" || event.schemaVersion !== "social-metric-v1" ||
+        event.createdAt === undefined || !payload || typeof payload !== "object" ||
+        !Object.hasOwn(payload, "observation")) {
+      throw new TypeError("Invalid social metric outbox envelope");
+    }
+    const observation = validateSocialMetricObservation(
+      (payload as { observation: SocialMetricObservation }).observation,
+    );
+    if (observation.sourceSystem !== event.sourceSystem ||
+        observation.observationId !== event.eventKey) {
+      throw new TypeError("Social metric outbox identity mismatch");
+    }
+    if (Date.parse(String(event.createdAt)) < Date.parse(observation.observedAt)) {
+      throw new TypeError("Social metric outbox created_at precedes observation");
+    }
+    return { event, socialMetricObservation: observation };
+  }
   if (payload && typeof payload === "object" &&
       Object.hasOwn(payload, "envelopeVersion")) {
     const envelope = validateEventEnvelopeV2(payload);
@@ -315,7 +337,11 @@ async function ingestPreparedDestinationEvent(
   tx: PgTransaction,
   prepared: PreparedDeliveryEvent,
 ): Promise<boolean> {
+  if (prepared.socialMetricObservation) {
+    return recordSocialMetricObservation(tx, prepared.socialMetricObservation);
+  }
   const { event, body, envelopeSha256 } = prepared;
+  if (!body) throw new TypeError("Missing prepared registry payload");
   const fresh = await ingestRegistryEvent(tx, body.registryEvent,
     envelopeSha256 === undefined ? {} : { envelopeSha256 });
   if(event.eventKind==="token_link_verified"||event.eventKind==="token_links_invalidated"){
