@@ -1,0 +1,114 @@
+name: Independent PostgreSQL backup contracts
+on:
+  pull_request:
+    paths:
+      - 'memecoin-intelligence/scripts/backup-postgres.sh'
+      - 'memecoin-intelligence/scripts/restore-check-postgres.sh'
+      - 'memecoin-intelligence/.gitignore'
+      - 'solana-subscription-service/scripts/backup-postgres.sh'
+      - 'solana-subscription-service/scripts/restore-check-postgres.sh'
+      - 'solana-subscription-service/.gitignore'
+      - '.github/workflows/independent-store-backup.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'memecoin-intelligence/scripts/backup-postgres.sh'
+      - 'memecoin-intelligence/scripts/restore-check-postgres.sh'
+      - 'solana-subscription-service/scripts/backup-postgres.sh'
+      - 'solana-subscription-service/scripts/restore-check-postgres.sh'
+      - '.github/workflows/independent-store-backup.yml'
+permissions:
+  contents: read
+jobs:
+  backup-restore:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - store: memecoin
+            directory: memecoin-intelligence
+            database: memecoin_backup_ci
+            archive_prefix: memecoin-postgres
+          - store: solsub
+            directory: solana-subscription-service
+            database: solsub_backup_ci
+            archive_prefix: solsub-postgres
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: backup_ci
+          POSTGRES_PASSWORD: backup_ci_only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U backup_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://backup_ci:backup_ci_only@127.0.0.1:5432/${{ matrix.database }}
+      RESTORE_CHECK_DATABASE_URL: postgresql://backup_ci:backup_ci_only@127.0.0.1:5432/${{ matrix.database }}_restore
+      DB_BACKUP_DIR: ${{ runner.temp }}/${{ matrix.store }}-backups
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL 16 client tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          pg_dump --version | grep -Eq ' 16[.]'
+          pg_restore --version | grep -Eq ' 16[.]'
+      - name: Create disposable source and restore databases
+        run: |
+          set -euo pipefail
+          psql postgresql://backup_ci:backup_ci_only@127.0.0.1:5432/postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE "${{ matrix.database }}"'
+          psql postgresql://backup_ci:backup_ci_only@127.0.0.1:5432/postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE "${{ matrix.database }}_restore"'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c 'CREATE TABLE backup_contract_fixture(id integer PRIMARY KEY, marker text NOT NULL)'
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "INSERT INTO backup_contract_fixture VALUES (1, '${{ matrix.store }}-backup-roundtrip')"
+      - name: Create checksummed archive
+        working-directory: ${{ matrix.directory }}
+        run: |
+          set -euo pipefail
+          bash scripts/backup-postgres.sh
+          archive="$(find "$DB_BACKUP_DIR" -maxdepth 1 -type f -name '${{ matrix.archive_prefix }}-*.dump' -print -quit)"
+          test -n "$archive" && test -s "$archive" && test -s "$archive.sha256"
+          (cd "$DB_BACKUP_DIR" && sha256sum --check "$(basename "$archive").sha256")
+          if find "$DB_BACKUP_DIR" -type f -name '*.partial' -print -quit | grep -q .; then
+            echo "Partial backup artifact remains after publication" >&2
+            exit 1
+          fi
+          echo "BACKUP_ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Reject corrupt and unchecksummed archives, then restore
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          corrupt="$DB_BACKUP_DIR/corrupt.dump"
+          cp "$BACKUP_ARCHIVE" "$corrupt"
+          sed "s|$(basename "$BACKUP_ARCHIVE")|$(basename "$corrupt")|" "$BACKUP_ARCHIVE.sha256" > "$corrupt.sha256"
+          printf '\\0' >> "$corrupt"
+          if RESTORE_CHECK_DATABASE_URL="$RESTORE_CHECK_DATABASE_URL" bash scripts/restore-check-postgres.sh "$corrupt"; then
+            echo "Corrupted archive was accepted" >&2
+            exit 1
+          fi
+          rm -f "$corrupt" "$corrupt.sha256"
+          mv "$BACKUP_ARCHIVE.sha256" "$BACKUP_ARCHIVE.sha256.saved"
+          if RESTORE_CHECK_DATABASE_URL="$RESTORE_CHECK_DATABASE_URL" bash scripts/restore-check-postgres.sh "$BACKUP_ARCHIVE"; then
+            echo "Archive without checksum sidecar was accepted" >&2
+            exit 1
+          fi
+          mv "$BACKUP_ARCHIVE.sha256.saved" "$BACKUP_ARCHIVE.sha256"
+          RESTORE_CHECK_DATABASE_URL="$RESTORE_CHECK_DATABASE_URL" bash scripts/restore-check-postgres.sh "$BACKUP_ARCHIVE"
+          marker="$(psql "$RESTORE_CHECK_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc 'SELECT marker FROM backup_contract_fixture WHERE id=1')"
+          test "$marker" = "${{ matrix.store }}-backup-roundtrip"
+          if RESTORE_CHECK_DATABASE_URL="$RESTORE_CHECK_DATABASE_URL" bash scripts/restore-check-postgres.sh "$BACKUP_ARCHIVE"; then
+            echo "Non-empty restore target was accepted" >&2
+            exit 1
+          fi
+          echo "${{ matrix.store }}_POSTGRES_BACKUP_RESTORE_OK"
