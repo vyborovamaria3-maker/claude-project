@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 
 export type SocialMetricSource = "tg" | "x";
 export type SocialMetricName = "copypasta_ratio" | "scam_ratio" | "bot_ratio";
-export type SocialMetricScope = "channel_day" | "author_window" | "token_day" | "message";
+export type SocialMetricScope = "channel_day" | "author_window" | "author_lifetime" | "token_day" | "message";
 export type SocialMetricValueKind = "ratio" | "probability";
 export type SocialMetricCoverage = "complete" | "partial" | "unknown";
 
@@ -85,7 +85,7 @@ export function validateSocialMetricObservation(
     throw new TypeError("Invalid bot metric source");
   }
   const scope = input.scope;
-  if (!["channel_day", "author_window", "token_day", "message"].includes(scope)) {
+  if (!["channel_day", "author_window", "author_lifetime", "token_day", "message"].includes(scope)) {
     throw new TypeError("Invalid scope");
   }
   const subjectRef = requiredString(input.subjectRef, "subjectRef");
@@ -97,8 +97,8 @@ export function validateSocialMetricObservation(
   }
   const windowStart = input.windowStart === null ? null : timestamp(input.windowStart, "windowStart");
   const windowEnd = input.windowEnd === null ? null : timestamp(input.windowEnd, "windowEnd");
-  if (scope === "message") {
-    if (windowStart !== null || windowEnd !== null) throw new TypeError("Message scope must not declare an aggregate window");
+  if (scope === "message" || scope === "author_lifetime") {
+    if (windowStart !== null || windowEnd !== null) throw new TypeError("Message and author_lifetime scopes must not declare an aggregate window");
   } else if (windowStart === null || windowEnd === null || windowStart >= windowEnd) {
     throw new TypeError("Aggregate scopes require a valid half-open window");
   }
