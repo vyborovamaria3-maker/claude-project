@@ -302,6 +302,9 @@ async def record_subscription_payment_evidence(
     session: AsyncSession,
     payload: str,
     payment_signature: str,
+    *,
+    block_time: int | None = None,
+    slot: int | None = None,
 ) -> tuple[SubscriptionPaymentEvidence, SubscriptionOrder]:
     """Persist trusted on-chain evidence once without granting subscription access."""
     order_result = await session.execute(
@@ -314,6 +317,10 @@ async def record_subscription_payment_evidence(
         raise LookupError("Subscription order not found")
     if order.currency not in {"SOL", "USDT"}:
         raise SubscriptionConflictError("Order does not require payment")
+    if (block_time is None) != (slot is None):
+        raise SubscriptionConflictError("Verified block time and slot must be supplied together")
+    if block_time is not None and (block_time < 0 or slot is None or slot < 0):
+        raise SubscriptionConflictError("Verified Solana chain position is invalid")
     if order.status == "paid" and order.payment_signature != payment_signature:
         raise SubscriptionConflictError(
             "Paid order cannot accept evidence for a different payment signature"
@@ -370,6 +377,19 @@ async def record_subscription_payment_evidence(
                         "Solana payment signature is already recorded for another order"
                     )
                 raise
+        await session.refresh(evidence)
+
+    # Keep the first trusted chain position immutable. A legacy evidence row
+    # without metadata can be enriched by a later finalized verifier response.
+    if evidence.block_time is not None and block_time is not None:
+        if evidence.block_time != block_time or evidence.slot != slot:
+            raise SubscriptionConflictError(
+                "Payment evidence already has a different finalized chain position"
+            )
+    elif block_time is not None:
+        evidence.block_time = block_time
+        evidence.slot = slot
+        await session.commit()
         await session.refresh(evidence)
 
     await session.refresh(order)
