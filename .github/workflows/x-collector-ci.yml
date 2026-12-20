@@ -39,6 +39,21 @@ jobs:
           cache: npm
           cache-dependency-path: x-collector/package-lock.json
       - run: npm ci
+      - name: Parse Windows backup PowerShell script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD "scripts/backup-windows.ps1"),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error $_.Message }
+            exit 1
+          }
+          Write-Output "X_COLLECTOR_WINDOWS_BACKUP_POWERSHELL_PARSE_OK"
       - run: npm audit --omit=dev --audit-level=moderate
       - run: npm run migrate:audit
       - run: npm run typecheck
