@@ -89,7 +89,7 @@ export function validateSocialMetricObservation(
     throw new TypeError("Invalid scope");
   }
   const subjectRef = requiredString(input.subjectRef, "subjectRef");
-  if (/[\\s]/.test(subjectRef) || /https?:\\/\\//i.test(subjectRef)) {
+  if (/\s/.test(subjectRef) || /https?:\/\//i.test(subjectRef)) {
     throw new TypeError("subjectRef must be a stable opaque reference");
   }
   if (scope === "token_day" && !/^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(subjectRef)) {
@@ -131,7 +131,7 @@ export function validateSocialMetricObservation(
   const supersedesObservationId = input.supersedesObservationId === null
     ? null : requiredString(input.supersedesObservationId, "supersedesObservationId", 256);
   const evidenceRef = requiredString(input.evidenceRef, "evidenceRef", 512);
-  if (/[\\s]/.test(evidenceRef) || /https?:\\/\\//i.test(evidenceRef)) {
+  if (/\s/.test(evidenceRef) || /https?:\/\//i.test(evidenceRef)) {
     throw new TypeError("evidenceRef must be an opaque reference");
   }
   if (scope === "message" && valueKind !== "probability") {
