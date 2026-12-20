@@ -122,16 +122,19 @@ function prepareDeliveryEvent(event: DeliveryEvent): PreparedDeliveryEvent {
   // Social metric observations are typed evidence records, not entity-registry
   // or timeline events. Keep their ingestion path explicit and scope-safe.
   if (event.eventKind === "social_metric_observed") {
-    if (event.sourceSystem !== "tg" || event.schemaVersion !== "social-metric-v1" ||
-        event.createdAt === undefined || !payload || typeof payload !== "object" ||
-        !Object.hasOwn(payload, "observation")) {
+    if ((event.sourceSystem !== "tg" && event.sourceSystem !== "x") ||
+        event.schemaVersion !== "social-metric-v1" || event.createdAt === undefined ||
+        !payload || typeof payload !== "object" || !Object.hasOwn(payload, "observation")) {
       throw new TypeError("Invalid social metric outbox envelope");
     }
     const observation = validateSocialMetricObservation(
       (payload as { observation: SocialMetricObservation }).observation,
     );
+    const metricMatchesSource = event.sourceSystem === "tg"
+      ? observation.metric === "copypasta_ratio"
+      : observation.metric === "scam_ratio";
     if (observation.sourceSystem !== event.sourceSystem ||
-        observation.observationId !== event.eventKey) {
+        observation.observationId !== event.eventKey || !metricMatchesSource) {
       throw new TypeError("Social metric outbox identity mismatch");
     }
     if (Date.parse(String(event.createdAt)) < Date.parse(observation.observedAt)) {
