@@ -26,7 +26,7 @@ function poolFixture(overrides={}) {
 test("source claims fail closed when social metric migration 022 is absent",async()=>{
   const pool=poolFixture({social_metric_observations:false});
   await assert.rejects(
-    checkDestination(pool,{requireEnvelopeFingerprint:true,requireSocialMetricEvidence:true}),
+    checkDestination(pool,{requireSocialMetricEvidence:true}),
     /migration 022/,
   );
   assert.equal(pool.calls.length,1,"must reject before any source event can be claimed");
@@ -47,7 +47,7 @@ test("Telegram bot claims fail closed when model registry identity is absent",as
     throw new Error("unexpected query: "+sql);
   };
   await assert.rejects(
-    checkDestination(pool,{requireEnvelopeFingerprint:true,requireSocialMetricEvidence:true,requireTgBotScoreModel:true}),
+    checkDestination(pool,{requireSocialMetricEvidence:true,requireTgBotScoreModel:true}),
     /migration 023/,
   );
   assert.equal(pool.calls.length,2,"model contract is checked before source claims");
@@ -56,7 +56,6 @@ test("Telegram bot claims fail closed when model registry identity is absent",as
 test("Telegram bot claims pass only with the registered source-versioned shadow model",async()=>{
   const pool=poolFixture();
   await checkDestination(pool,{
-    requireEnvelopeFingerprint:true,
     requireSocialMetricEvidence:true,
     requireTgBotScoreModel:true,
   });
