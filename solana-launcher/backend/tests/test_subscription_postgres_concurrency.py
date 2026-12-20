@@ -9,12 +9,14 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.user import User
 from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
 from app.services.subscriptions import (
     SubscriptionConflictError,
     complete_subscription_order,
     create_subscription_order,
+    record_subscription_payment_evidence,
 )
 
 RECIPIENT = "11111111111111111111111111111111"
@@ -207,6 +209,92 @@ async def test_postgres_payment_completion_races_checkout_replacement_without_de
         async with sessions() as session:
             await session.execute(
                 delete(SubscriptionOrder).where(SubscriptionOrder.login == login)
+            )
+            await session.execute(delete(User).where(User.email == login))
+            await session.commit()
+        await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_payment_evidence_is_idempotent():
+    """Concurrent verifier retries must converge on one durable evidence row."""
+    database_url = _disposable_ci_database_url()
+
+    engine = create_async_engine(database_url, pool_size=5, max_overflow=0)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid4().hex
+    login = f"pg{suffix[:20]}"
+    telegram_user_id = int(suffix[:12], 16) + 1
+    payload = f"sub:{suffix}"
+    signature = f"Evidence{suffix}"[:88].ljust(64, "E")
+
+    order_input = SubscriptionOrderCreate(
+        payload=payload,
+        telegram_user_id=telegram_user_id,
+        username="postgres-evidence-race",
+        login=login,
+        currency="SOL",
+        total_amount=250_000_000,
+        access_days=30,
+        recipient_wallet=RECIPIENT,
+        payment_reference=f"pgevidence-{suffix[:20]}",
+        payment_url=f"solana:{RECIPIENT}?reference=pgevidence-{suffix[:20]}",
+    )
+
+    try:
+        async with sessions() as session:
+            session.add(User(
+                email=login,
+                telegram_id=str(telegram_user_id),
+                is_active=True,
+            ))
+            await session.commit()
+
+        async with sessions() as session:
+            created = await create_subscription_order(session, order_input)
+            assert created.status == "pending"
+
+        async def record() -> tuple[str, str]:
+            async with sessions() as session:
+                evidence, order = await record_subscription_payment_evidence(
+                    session, payload, signature,
+                )
+                return evidence.observed_at.isoformat(), order.status
+
+        results = await asyncio.wait_for(
+            asyncio.gather(record(), record()),
+            timeout=20,
+        )
+        assert results[0] == results[1]
+        assert results[0][1] == "pending"
+
+        async with sessions() as session:
+            evidence_rows = (
+                await session.scalars(
+                    select(SubscriptionPaymentEvidence).where(
+                        SubscriptionPaymentEvidence.order_payload == payload,
+                    )
+                )
+            ).all()
+            assert len(evidence_rows) == 1
+            order = await session.get(SubscriptionOrder, payload)
+            user = await session.scalar(select(User).where(User.email == login))
+            assert order is not None and order.status == "pending"
+            assert order.payment_signature is None
+            assert order.password_ciphertext is None
+            assert user is not None
+            assert user.hashed_password is None
+            assert user.subscription_expires_at is None
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(SubscriptionPaymentEvidence).where(
+                    SubscriptionPaymentEvidence.order_payload == payload
+                )
+            )
+            await session.execute(
+                delete(SubscriptionOrder).where(SubscriptionOrder.payload == payload)
             )
             await session.execute(delete(User).where(User.email == login))
             await session.commit()
