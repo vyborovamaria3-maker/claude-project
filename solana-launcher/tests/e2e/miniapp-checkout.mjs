@@ -235,7 +235,7 @@ async function testDelayedVerificationIsSerialized(browser) {
     ]);
 
     // Keep the first RPC verification pending while two more polling intervals elapse.
-    await page.clock.fastForward(8_000);
+    await page.clock.runFor(8_000);
     assert.equal(verifyCalls, 1,
       "Automatic polling must not overlap a delayed verification request");
 
