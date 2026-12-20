@@ -6,7 +6,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0034_payment_chain_pos"
-down_revision = "0033_unique_payment_evidence_signature"
+down_revision = "0033_payment_sig_unique"
 branch_labels = None
 depends_on = None
 
