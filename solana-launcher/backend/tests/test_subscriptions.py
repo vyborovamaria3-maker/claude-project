@@ -5,7 +5,7 @@ from app.models.subscription_order import SubscriptionOrder
 from app.models.user import User
 from sqlalchemy import select
 from sqlalchemy.dialects import postgresql
-from tests.conftest import TEST_SUBSCRIPTION_INTERNAL_KEY
+from tests.conftest import TEST_SUBSCRIPTION_ADMIN_KEY, TEST_SUBSCRIPTION_INTERNAL_KEY
 
 INTERNAL_HEADERS = {"X-API-Key": TEST_SUBSCRIPTION_INTERNAL_KEY}
 RECIPIENT = "11111111111111111111111111111111"
@@ -913,3 +913,63 @@ async def test_checkout_creation_locks_order_before_user_to_match_completion(mon
     assert len(pending_login_locks) == 2
     assert pending_login_locks[0] < user_locks[0] < pending_login_locks[1]
     assert session.added is not None
+
+
+async def test_payment_evidence_is_idempotent_and_does_not_grant_access(client):
+    payload = order_payload("q")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=9901,
+            login="evidence_review",
+            ref="ref-evidence-review",
+        ),
+    )
+    assert created.status_code == 201
+
+    signature = "1" * 64
+    evidence_url = f"/api/v1/subscriptions/orders/{payload}/payment-evidence"
+    first = await client.post(
+        evidence_url,
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert first.status_code == 200
+    assert first.json()["order_payload"] == payload
+    assert first.json()["payment_signature"] == signature
+    assert first.json()["order_status"] == "pending"
+    assert first.json()["settled"] is False
+
+    duplicate = await client.post(
+        evidence_url,
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["observed_at"] == first.json()["observed_at"]
+
+    order = await client.get(
+        f"/api/v1/subscriptions/orders/{payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert order.status_code == 200
+    assert order.json()["status"] == "pending"
+    assert order.json()["password"] is None
+    assert order.json()["payment_signature"] is None
+
+    denied = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers=INTERNAL_HEADERS,
+    )
+    assert denied.status_code == 403
+
+    review = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+    )
+    assert review.status_code == 200
+    assert len(review.json()) == 1
+    assert review.json()[0]["order_payload"] == payload
+    assert review.json()[0]["settled"] is False
