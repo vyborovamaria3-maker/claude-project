@@ -4,6 +4,7 @@ from app.core.security import verify_password
 from app.models.subscription_order import SubscriptionOrder
 from app.models.user import User
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 from tests.conftest import TEST_SUBSCRIPTION_INTERNAL_KEY
 
 INTERNAL_HEADERS = {"X-API-Key": TEST_SUBSCRIPTION_INTERNAL_KEY}
@@ -846,8 +847,6 @@ async def test_failed_replacement_preserves_previous_pending_checkout(client, te
 
 async def test_checkout_creation_locks_order_before_user_to_match_completion(monkeypatch):
     """Keep checkout creation on the same order -> user lock order as payment completion."""
-    from sqlalchemy.dialects import postgresql
-
     from app.schemas.subscription import SubscriptionOrderCreate
     from app.services import subscriptions
 
