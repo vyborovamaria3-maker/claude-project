@@ -38,6 +38,15 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
+      - name: Build production runtime image
+        run: docker build -f Dockerfile.production -t memecoin-intelligence-ci .
+      - name: Verify production runtime uses Node 22 and a non-root user
+        run: |
+          image=memecoin-intelligence-ci
+          runtime_major="$(docker run --rm --entrypoint node "$image" -p 'Number(process.versions.node.split(".")[0])')"
+          test "$runtime_major" -ge 22
+          runtime_user="$(docker image inspect "$image" --format '{{.Config.User}}')"
+          test "$runtime_user" = "node"
       - name: Validate production Compose
         env:
           POSTGRES_USER: memecoin
