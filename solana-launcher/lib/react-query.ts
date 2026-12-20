@@ -42,6 +42,8 @@ type QueryState<TData> = {
   updatedAt: number;
   promise: Promise<TData> | null;
   listeners: Set<() => void>;
+  gcTimer?: ReturnType<typeof setTimeout>;
+  gcTime: number;
 };
 
 function keyToString(key: QueryKey) {
@@ -66,6 +68,7 @@ export class QueryClient {
         updatedAt: initialData === undefined ? 0 : Date.now(),
         promise: null,
         listeners: new Set(),
+        gcTime: 5 * 60_000,
       };
       this.cache.set(key, state as QueryState<unknown>);
     } else if (initialData !== undefined && state.data === undefined) {
@@ -86,15 +89,27 @@ export class QueryClient {
     return this.ensureState<TData>(keyToString(key), initialData);
   }
 
-  subscribe(key: QueryKey, listener: () => void, initialData?: unknown) {
+  private scheduleGc(key: string, state: QueryState<unknown>) {
+    if (state.gcTimer !== undefined) clearTimeout(state.gcTimer);
+    state.gcTimer = undefined;
+    if (state.listeners.size || state.promise || !Number.isFinite(state.gcTime) || !isBrowser()) return;
+    state.gcTimer = setTimeout(() => {
+      if (this.cache.get(key) === state && !state.listeners.size && !state.promise) {
+        this.cache.delete(key);
+      }
+    }, Math.min(Math.max(0, state.gcTime), 2_147_483_647));
+  }
+
+  subscribe(key: QueryKey, listener: () => void, initialData?: unknown, gcTime = 5 * 60_000) {
     const keyString = keyToString(key);
     const state = this.ensureState(keyString, initialData);
+    if (state.gcTimer !== undefined) clearTimeout(state.gcTimer);
+    state.gcTimer = undefined;
+    state.gcTime = state.listeners.size ? Math.max(state.gcTime, gcTime) : gcTime;
     state.listeners.add(listener);
     return () => {
       state.listeners.delete(listener);
-      if (state.listeners.size === 0 && state.status === "idle" && !state.promise) {
-        this.cache.delete(keyString);
-      }
+      this.scheduleGc(keyString, state);
     };
   }
 
@@ -112,6 +127,7 @@ export class QueryClient {
     state.updatedAt = Date.now();
     state.promise = null;
     this.notify(keyString);
+    this.scheduleGc(keyString, state as QueryState<unknown>);
   }
 
   async fetchQuery<TData>(key: QueryKey, queryFn: () => Promise<TData>): Promise<TData> {
@@ -125,10 +141,9 @@ export class QueryClient {
     state.isFetching = true;
     state.status = state.data === undefined ? "pending" : state.status;
     state.error = null;
-    this.notify(keyString);
-
-    const promise = queryFn()
+    const promise = Promise.resolve().then(queryFn)
       .then((data) => {
+        if (state.promise !== promise) return data;
         state.data = data;
         state.error = null;
         state.status = "success";
@@ -136,18 +151,22 @@ export class QueryClient {
         state.updatedAt = Date.now();
         state.promise = null;
         this.notify(keyString);
+        this.scheduleGc(keyString, state as QueryState<unknown>);
         return data;
       })
       .catch((error) => {
+        if (state.promise !== promise) throw error;
         state.error = error;
         state.status = state.data === undefined ? "error" : state.status;
         state.isFetching = false;
         state.promise = null;
         this.notify(keyString);
+        this.scheduleGc(keyString, state as QueryState<unknown>);
         throw error;
       });
 
     state.promise = promise;
+    this.notify(keyString);
     return promise;
   }
 
@@ -155,8 +174,13 @@ export class QueryClient {
     const keyString = keyToString(queryKey);
     const state = this.cache.get(keyString);
     if (!state) return;
+    // Detach obsolete work so a late completion cannot mark invalidated data fresh.
     state.updatedAt = 0;
+    state.promise = null;
+    state.isFetching = false;
+    if (state.data === undefined) state.status = "idle";
     this.notify(keyString);
+    this.scheduleGc(keyString, state);
   }
 }
 
@@ -179,23 +203,29 @@ export function useQuery<TData>({
   queryFn,
   initialData,
   staleTime = 0,
+  gcTime = 5 * 60_000,
   refetchOnMount = "always",
   refetchOnWindowFocus = false,
 }: UseQueryOptions<TData>): UseQueryResult<TData> {
   const client = useQueryClient();
   const keyString = useMemo(() => keyToString(queryKey), [queryKey]);
-  const queryFnRef = useRef(queryFn);
-  queryFnRef.current = queryFn;
+  const queryFnRef = useRef({ key: keyString, queryFn });
+  queryFnRef.current = { key: keyString, queryFn };
 
-  const [snapshot, setSnapshot] = useState<QueryState<TData>>(() => client.getSnapshot<TData>(queryKey, initialData));
+  const [observed, setObserved] = useState(() => ({
+    key: keyString, client, snapshot: { ...client.getSnapshot<TData>(queryKey, initialData) },
+  }));
+  const snapshot = observed.key === keyString && observed.client === client
+    ? observed.snapshot
+    : client.getSnapshot<TData>(queryKey, initialData);
 
   useEffect(() => {
     const nextSnapshot = client.getSnapshot<TData>(queryKey, initialData);
-    setSnapshot({ ...nextSnapshot, listeners: nextSnapshot.listeners });
+    setObserved({ key: keyString, client, snapshot: { ...nextSnapshot } });
 
     const unsubscribe = client.subscribe(queryKey, () => {
-      setSnapshot({ ...client.getSnapshot<TData>(queryKey), listeners: client.getSnapshot<TData>(queryKey).listeners });
-    }, initialData);
+      setObserved({ key: keyString, client, snapshot: { ...client.getSnapshot<TData>(queryKey) } });
+    }, initialData, gcTime);
 
     const isStale = nextSnapshot.updatedAt === 0 || Date.now() - nextSnapshot.updatedAt >= staleTime;
     const shouldRefetch =
@@ -204,16 +234,17 @@ export function useQuery<TData>({
       (refetchOnMount === true && isStale);
 
     if (shouldRefetch) {
-      void client.fetchQuery<TData>(queryKey, queryFnRef.current).catch(() => undefined);
+      void client.fetchQuery<TData>(queryKey, queryFnRef.current.queryFn).catch(() => undefined);
     }
 
     let removeFocus: (() => void) | undefined;
     if (refetchOnWindowFocus && isBrowser()) {
       const onFocus = () => {
+        if (queryFnRef.current.key !== keyString) return;
         const current = client.getSnapshot<TData>(queryKey, initialData);
         const currentIsStale = current.updatedAt === 0 || Date.now() - current.updatedAt >= staleTime;
         if (current.data === undefined || currentIsStale) {
-          void client.fetchQuery<TData>(queryKey, queryFnRef.current).catch(() => undefined);
+          void client.fetchQuery<TData>(queryKey, queryFnRef.current.queryFn).catch(() => undefined);
         }
       };
       window.addEventListener("focus", onFocus);
@@ -224,12 +255,13 @@ export function useQuery<TData>({
       unsubscribe();
       removeFocus?.();
     };
-  }, [client, keyString, initialData, refetchOnMount, refetchOnWindowFocus, staleTime]);
+  }, [client, keyString, initialData, refetchOnMount, refetchOnWindowFocus, staleTime, gcTime]);
 
   const refetch = useCallback(async () => {
-    const data = await client.fetchQuery<TData>(queryKey, queryFnRef.current);
+    const loader = queryFnRef.current.key === keyString ? queryFnRef.current.queryFn : queryFn;
+    const data = await client.fetchQuery<TData>(queryKey, loader);
     return { data };
-  }, [client, queryKey]);
+  }, [client, queryKey, keyString, queryFn]);
 
   return {
     data: snapshot.data,

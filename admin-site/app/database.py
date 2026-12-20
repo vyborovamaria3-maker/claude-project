@@ -265,6 +265,38 @@ class DataSource:
             ).fetchone()
             return int(row["count"] if row else 0)
 
+    def estimate_counts(self, tables: list[str]) -> list[dict[str, Any]]:
+        """Return table estimates in one PostgreSQL catalog query, preserving per-table errors."""
+        if not tables:
+            return []
+        if self.config.kind == "postgres":
+            try:
+                allowed = set(self.tables())
+                with self.connect() as db:
+                    rows = db.execute(
+                        "SELECT relname, COALESCE(n_live_tup, 0)::bigint AS count "
+                        "FROM pg_stat_user_tables WHERE schemaname=%s",
+                        (self.config.schema,),
+                    ).fetchall()
+                counts = {row["relname"]: int(row["count"]) for row in rows}
+            except Exception as exc:
+                return [{"name": table, "rows": None, "error": str(exc)[:200]} for table in tables]
+            items = []
+            for table in tables:
+                if table not in allowed or not _IDENTIFIER.fullmatch(table):
+                    items.append({"name": table, "rows": None, "error": "Unknown or unsafe database table"})
+                else:
+                    items.append({"name": table, "rows": counts.get(table, 0)})
+            return items
+
+        items = []
+        for table in tables:
+            try:
+                items.append({"name": table, "rows": self.estimate_count(table)})
+            except Exception as exc:
+                items.append({"name": table, "rows": None, "error": str(exc)[:200]})
+        return items
+
     def rows(
         self,
         table: str,
@@ -274,6 +306,7 @@ class DataSource:
         sort: str | None = None,
         order: str = "desc",
         search: str = "",
+        include_total: bool = True,
     ) -> dict[str, Any]:
         columns = self.columns(table)
         column_names = [column.name for column in columns]
@@ -304,9 +337,12 @@ class DataSource:
             f"SELECT * FROM {qualified}{where} ORDER BY {_quote(sort_column)} {direction} "
             f"LIMIT {limit_placeholder} OFFSET {limit_placeholder}"
         )
-        total_is_estimate = self.config.kind == "postgres" and not search_active
+        total_is_estimate = include_total and self.config.kind == "postgres" and not search_active
         with self.connect() as db:
-            if total_is_estimate:
+            if not include_total:
+                # Cross-table search needs only the bounded result rows, not pagination totals.
+                total = None
+            elif total_is_estimate:
                 total_row = db.execute(
                     "SELECT COALESCE(n_live_tup, 0)::bigint AS count FROM pg_stat_user_tables WHERE schemaname=%s AND relname=%s",
                     (self.config.schema, table),

@@ -3,6 +3,7 @@ import { Pool, PoolClient, QueryResultRow } from "pg";
 import { log } from "./logger";
 import { getConfig } from "./config";
 import { isRetryablePgError, pgErrorCode, retry } from "./retry";
+import { createPgPoolOptions } from "./pg-pool-config";
 
 let pool: Pool | null = null;
 
@@ -12,11 +13,7 @@ export function getPool(): Pool {
   if (!url) throw new Error("DATABASE_URL не задан");
   pool = new Pool({
     connectionString: url,
-    max: Number(process.env.PG_POOL_MAX ?? 20),
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
-    application_name: process.env.WORKER_ID ?? "collector",
-    statement_timeout: 60_000,
+    ...createPgPoolOptions(),
   });
   pool.on("error", (e) => log.error("pg pool error", { error: String(e) }));
   return pool;

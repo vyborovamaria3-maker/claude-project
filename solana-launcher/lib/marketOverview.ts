@@ -2,9 +2,10 @@ import {
   getMarketOverviewAggregate,
   getMarketEventSeries,
   getNewWalletSeries,
-  getMarketCollectorStatus,
+  hasMarketEvents,
 } from "./trade/db";
 import { getTwitterSocialStats, type TwitterSocialStats } from "./twitterSocialStats";
+import { ReadThroughCache } from "./read-through-cache.mjs";
 
 export interface TimeSeriesPoint {
   timestamp: number;
@@ -115,7 +116,8 @@ const PUMP_FUN_PROGRAM = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 const PUMP_SWAP_PROGRAM = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
-const cache = new Map<string, { data: MarketOverviewData; timestamp: number }>();
+const cache = new ReadThroughCache<MarketOverviewTimeframe, MarketOverviewData>();
+const priceRequests = new ReadThroughCache<"sol", number>();
 
 function emptyTwitterSocialStats(): TwitterSocialStats {
   return {
@@ -400,7 +402,7 @@ function mapTradeSeries(rows: TradeAggregateRow[]) {
   return map;
 }
 
-async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe): Promise<MarketOverviewData | null> {
+async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe, solPrice: Promise<number>): Promise<MarketOverviewData | null> {
   if (!BITQUERY_KEY) return null;
 
   const sinceMs = Date.now() - getTimeframeMs(timeframe);
@@ -581,7 +583,7 @@ async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe): 
   `;
 
   const [solPriceUsd, response] = await Promise.all([
-    fetchSolPriceUsd(),
+    solPrice,
     fetch(BITQUERY_URL, {
       method: "POST",
       headers: {
@@ -649,6 +651,7 @@ async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe): 
   const newWalletsTrend: TimeSeriesPoint[] = [];
   const marketCapTrend: TimeSeriesPoint[] = [];
 
+  const walletSeriesMap = new Map(walletSeries.map((entry) => [entry.bucket, entry.wallets] as const));
   for (const timestamp of points) {
     const launchValue = launchedSeries.get(timestamp) ?? 0;
     const migrationValue = migratedSeries.get(timestamp) ?? 0;
@@ -658,8 +661,7 @@ async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe): 
     volumeTrend.push({ timestamp, value: combinedTrade.volumeUsd / solPriceUsd });
     tradersTrend.push({ timestamp, value: combinedTrade.traders });
     activeTokensTrend.push({ timestamp, value: combinedTrade.activeTokens });
-    const walletBucket = walletSeries.find((entry) => entry.bucket === timestamp);
-    newWalletsTrend.push({ timestamp, value: walletBucket?.wallets ?? 0 });
+    newWalletsTrend.push({ timestamp, value: walletSeriesMap.get(timestamp) ?? 0 });
     marketCapTrend.push({ timestamp, value: avgMarketCapUsd / solPriceUsd });
     void preTradeSeries;
     void postTradeSeries;
@@ -728,56 +730,44 @@ async function fetchBitqueryMarketOverview(timeframe: MarketOverviewTimeframe): 
   };
 }
 
-export async function getMarketOverview(timeframe: MarketOverviewTimeframe): Promise<MarketOverviewData> {
-  const cached = cache.get(timeframe);
-  const ttl = getCacheTtl(timeframe);
-  if (cached && Date.now() - cached.timestamp < ttl) {
-    return cached.data;
-  }
+export function getMarketOverview(timeframe: MarketOverviewTimeframe): Promise<MarketOverviewData> {
+  return cache.get(timeframe, getCacheTtl(timeframe), () => loadMarketOverview(timeframe));
+}
 
-  const solPrice = await fetchSolPriceUsd();
+async function loadMarketOverview(timeframe: MarketOverviewTimeframe): Promise<MarketOverviewData> {
   let hasCollectedData = false;
   try {
-    hasCollectedData = getMarketCollectorStatus().events > 0;
+    hasCollectedData = hasMarketEvents();
   } catch (error) {
     console.warn("[market-overview] Collector status unavailable, using fallback:", error);
   }
 
-  let data: MarketOverviewData;
+  // Fetch SOL price only for a provider that uses it. Share it between a failed
+  // SQLite attempt and Bitquery, and between overlapping timeframe requests.
+  let price: Promise<number> | undefined;
+  const getPrice = () => price ??= priceRequests.get("sol", 0, fetchSolPriceUsd);
+  let fallbackReason: string | null = null;
 
-  // 1. Prefer locally-collected SQLite data if available
   if (hasCollectedData) {
     try {
-      data = buildSqliteData(timeframe, solPrice);
+      return buildSqliteData(timeframe, await getPrice());
     } catch (error) {
       console.error("[market-overview] SQLite build failed:", error);
-      // fall through to next source
-      data = buildFallbackData(timeframe, error instanceof Error ? error.message : "SQLite build failed");
+      fallbackReason = error instanceof Error ? error.message : "SQLite build failed";
     }
   }
 
-  // 2. Try Bitquery if configured and SQLite didn't produce data
-  if (!data! || data.meta.fallback) {
-    if (BITQUERY_KEY) {
-      try {
-        const bitqueryData = await fetchBitqueryMarketOverview(timeframe);
-        if (bitqueryData) {
-          data = bitqueryData;
-        }
-      } catch (error) {
-        console.error("[market-overview] Bitquery failed:", error);
-        if (!data!) {
-          data = buildFallbackData(timeframe, error instanceof Error ? error.message : "Bitquery fetch failed");
-        }
-      }
+  if (BITQUERY_KEY) {
+    try {
+      // The independent price and Bitquery requests can run in parallel.
+      const bitqueryData = await fetchBitqueryMarketOverview(timeframe, getPrice());
+      if (bitqueryData) return bitqueryData;
+    } catch (error) {
+      console.error("[market-overview] Bitquery failed:", error);
+      fallbackReason ??= error instanceof Error ? error.message : "Bitquery fetch failed";
     }
   }
 
-  // 3. Final synthetic fallback
-  if (!data!) {
-    data = buildFallbackData(timeframe, "No data source available");
-  }
-
-  cache.set(timeframe, { data, timestamp: Date.now() });
-  return data;
+  // Preserve the existing explicitly labelled synthetic fallback.
+  return buildFallbackData(timeframe, fallbackReason ?? "No data source available");
 }
