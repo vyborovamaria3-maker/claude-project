@@ -9,7 +9,7 @@ Do not translate repository services, Compose files, environment examples, datab
 
 ## Application database registry
 
-The nine core rows below are supplemented by a tenth logical file-backed Admin operational store (DB-10). The Admin application startup currently instantiates both `AuditStore` and `ControlStore` against `ADMIN_AUDIT_DB` (default `/var/lib/potapoff-admin/audit.db`), so this is an active code path, not merely an old artifact. Actual production file presence and data authority still require operator confirmation.
+The ten core rows below include Admin's file-backed operational state (DB-10). The Admin application startup currently instantiates both `AuditStore` and `ControlStore` against `ADMIN_AUDIT_DB` (default `/var/lib/potapoff-admin/audit.db`), so this is an active code path, not merely an old artifact. Actual production file presence and data authority still require operator confirmation. DB-11 and DB-12 are additional optional/local SQLite candidates, not confirmed production deployments.
 
 | ID | Domain / owner | Logical store and engine | Repository evidence | Current physical placement / live status |
 |---|---|---|---|---|
@@ -23,8 +23,10 @@ The nine core rows below are supplemented by a tenth logical file-backed Admin o
 | DB-08 | Memecoin Intelligence | PostgreSQL 16; default logical DB `memecoin`; Compose volume `postgres_data` | `memecoin-intelligence/docker-compose.production.yml`, `.env.example` | Whether deployed, host/cluster identity, volume, version, data owner and independent backup **UNKNOWN**. |
 | DB-09 | Subscription service | PostgreSQL 16; default logical DB `solsub`; Compose volume `postgres_data` | `solana-subscription-service/docker-compose.prod.yml`, `.env.example` | Whether deployed, host/cluster identity, volume, version, data owner and independent backup **UNKNOWN**. |
 | DB-10 | Admin operational audit/control state | SQLite `audit.db`; configured default `/var/lib/potapoff-admin/audit.db`; volume `admin-state` | `admin-site/docker-compose.yml` sets `ADMIN_AUDIT_DB`; `admin-site/app/main.py` instantiates `AuditStore` and `ControlStore` using this path; `admin-site/app/audit.py` implements `admin_audit` and `revoked_admin_sessions`; deployment snapshots it via `scripts/backup_admin_state_sqlite.py` when present | Active application code path. Production file presence, current rows, whether a cutover has made any tables stale, and authoritative state for each table **UNKNOWN**. Distinct from `admin-postgres-state` and Python `intelligence-state`.
+| DB-11 | Telegram MiniApp legacy/demo payment backend | SQLite via Prisma; default example URL `file:./dev.db`; models `User`, `Payment` | `telegram-miniapp/backend-new/prisma/schema.prisma`, `.env.example`, and `telegram-miniapp/README.md` explicitly classify it as a demo/legacy subproject | Local/demo store path only in repository evidence. No production deployment, volume, actual database file, live payment data or backup evidence established. Do not treat as canonical Subscription Service. |
+| DB-12 | Solana Launcher Telegram bot task store | SQLite `data/telegram.db` (relative to process working directory); tables `tasks`, `agents`, `user_settings`; WAL mode | `solana-launcher/lib/telegram/db.ts`; imported by `telegram-bot/handlers/status.ts` and `handlers/tasks.ts`; `solana-launcher/TELEGRAM_BOT.md` | Optional/local bot store path. Production process/host, actual file existence, persistence volume and backup status **UNKNOWN**. Not the Blockchain `trade.db`.
 
-The ten core rows plus two optional/local SQLite candidates represent **twelve code-evidenced logical stores or store paths**. DB-11 and DB-12 are demo/optional code paths and must not be counted as production instances without operator evidence. DB-04, DB-05 and DB-06 have no production placement established by these repository files. DB-01/02/08/09 each have a Compose-defined persistent PostgreSQL volume, but their runtime existence is unverified.
+The registry contains **ten core logical application stores/domains plus two optional/local SQLite candidates**. This is not a count of physical production instances. DB-11 and DB-12 must not be counted as production deployments without operator evidence. DB-04, DB-05 and DB-06 have no production placement established by these repository files. DB-01/02/08/09 each have a Compose-defined persistent PostgreSQL volume, but their runtime existence is unverified.
 
 ## Persistent infrastructure that is not an application database
 
@@ -34,7 +36,6 @@ The ten core rows plus two optional/local SQLite candidates represent **twelve c
 | POTAPoff RabbitMQ | `rabbitmq-data`; Celery broker | Persistent queue infrastructure; not a relational DB. Confirm queue durability, recovery and message replay expectations. |
 | Memecoin Redis | `redis_data` | Persistent cache/queue infrastructure; not a relational application DB. |
 | Subscription Redis | `redis_data`; BullMQ | Persistent queue/cache infrastructure; not a relational application DB. |
-| Admin operational audit/control SQLite | `admin-state` volume mounts `/var/lib/potapoff-admin`; `ADMIN_AUDIT_DB` defaults to `audit.db`. Current Admin startup constructs `AuditStore` and `ControlStore` against this SQLite path. Deployment script creates a consistent snapshot when the file exists. | This code path remains active. Verify live file presence, per-table authority and whether the PostgreSQL migration has been completed/reconciled; do not assume all SQLite tables are stale or fully superseded. |
 | Admin / Python Intelligence local files | Additional file-backed state may exist beyond the named Intelligence SQLite file | Inventory actual mounted volumes and files; do not infer their presence from a code path alone. |
 
 ## Backup coverage visible in repository code
@@ -54,7 +55,7 @@ The ten core rows plus two optional/local SQLite candidates represent **twelve c
 | DB-08 Memecoin PostgreSQL | Compose and role-provisioning code exist. | A reviewed production backup schedule, off-host copy and restore evidence were not established in this pass. |
 | DB-09 Subscription PostgreSQL | Compose and role-provisioning code exist. | A reviewed production backup schedule, off-host copy and restore evidence were not established in this pass. |
 
-**Central-bundle boundary:** the inspected central backup bundle contains the product PostgreSQL, Admin PostgreSQL, Blockchain `trade.db` and Python Intelligence `intelligence.sqlite` stores plus recovery configuration/metadata. It does not, on the evidence inspected here, prove coverage of X Collector, TG Collector, Node Intelligence PostgreSQL, Memecoin PostgreSQL, Subscription PostgreSQL, Redis or RabbitMQ. Treat each as an explicit coverage gap until independently verified.
+**Central-bundle boundary:** the inspected central backup bundle contains the product PostgreSQL, Admin PostgreSQL, Blockchain `trade.db` and Python Intelligence `intelligence.sqlite` stores plus recovery configuration/metadata. It does **not** include Admin operational `audit.db`. A separate Admin deployment script snapshots that file locally when present, but off-host durability is not established. No backup workflow was established in this pass for the optional MiniApp `dev.db` or Launcher Telegram bot `data/telegram.db`. Coverage of X Collector, TG Collector, Node Intelligence PostgreSQL, Memecoin PostgreSQL, Subscription PostgreSQL, Redis and RabbitMQ is also not established. Treat each as an explicit coverage gap until independently verified.
 
 ## Explicitly not counted
 
@@ -85,6 +86,7 @@ Run only on the authorized operator host(s), read-only first. Do not paste secre
 - X Collector `x_collector` emptiness/row-count question: **UNRESOLVED**.
 - Current backup freshness, encryption, off-host durability and per-store coverage: **NOT VERIFIED**.
 - Admin `audit.db` live presence, table-by-table authority versus PostgreSQL, and off-host coverage: **UNKNOWN / NOT VERIFIED**.
+- Telegram MiniApp `dev.db` and Launcher Telegram bot `data/telegram.db` deployment status and backup coverage: **UNKNOWN / NOT VERIFIED**.
 - Telegram MiniApp `dev.db` and Launcher Telegram bot `data/telegram.db` deployment status and backup coverage: **UNKNOWN / NOT VERIFIED**.
 - Real isolated restore of independent encrypted off-host copy: **NOT RUN**.
 - Application/worker credential recovery validation: **NOT RUN**.
