@@ -175,3 +175,16 @@ The inventory document now classifies the nine main application data domains sep
 - PR #369 remains OPEN and is not deployed. Existing central backups lack `admin-audit.db` and will be rejected by the proposed updated verifier until a new complete backup is produced after rollout.
 
 **Live status unchanged:** no production host/database/credentials/backup were accessed; real off-host restore NOT RUN; RPO/RTO NOT MEASURED; operator inventory and independent sign-off remain outstanding.
+
+
+## Superseding correction: Admin PostgreSQL is the production runtime authority — 2026-12-20
+
+A deeper read of `admin-site/app/main_admin.py`, `admin-site/docker-compose.yml`, and `admin-site/deploy/production-deploy.sh` corrected the earlier interpretation of Admin `audit.db`.
+
+- Production Compose supplies `ADMIN_STATE_POSTGRES_DSN`. The production entrypoint calls the base-app factory, then replaces SQLite audit/control/profile/task/session stores with PostgreSQL-backed implementations. Admin PostgreSQL is the intended production runtime state authority after cutover.
+- `audit.db` is a conditional legacy/fallback SQLite migration source. The deploy procedure snapshots it locally when present, stops the old writer, migrates its rows to Admin PostgreSQL, then captures the post-migration PostgreSQL dump. It is not a tenth independent production database in the intended production configuration.
+- The earlier PR #369 proposal to require `admin-audit.db` in every central daily backup was **superseded before merge**. It was removed because it could require an absent or stale/empty fallback file and misrepresent the production authority.
+- Revised PR #369 head `aede3d73f81cb7c4a002e80530d14c618205b489` strengthens the Admin PostgreSQL recovery contract instead: seven required table-data entries and 18 critical columns covering audit, flags, alerts, analysis overrides, background tasks, security sessions and revoked sessions. Its updated synthetic fixtures seed representative rows through the actual PostgreSQL dump/restore path.
+- The earlier CI PASS for the superseded SQLite-artifact proposal does not validate the revised PR head. Fresh checks for `aede3d73f81cb7c4a002e80530d14c618205b489` are required.
+
+**Still unknown:** whether the production environment actually has the expected DSN, whether the SQLite-to-PostgreSQL migration completed on the live host, whether any legacy rows remain unreconciled, and whether the central Admin PostgreSQL backup is independently copied off-host and recoverable. No production host, database, credentials or backup was accessed; live migration verification and RPO/RTO remain NOT RUN / NOT MEASURED.
