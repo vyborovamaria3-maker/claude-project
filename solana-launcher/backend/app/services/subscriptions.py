@@ -355,6 +355,8 @@ async def record_subscription_payment_evidence(
         evidence = SubscriptionPaymentEvidence(
             order_payload=payload,
             payment_signature=payment_signature,
+            block_time=block_time,
+            slot=slot,
         )
         session.add(evidence)
         try:
