@@ -56,6 +56,19 @@ The registry contains **ten core logical application stores/domains plus two opt
 
 **Central-bundle boundary:** the inspected central backup bundle contains the product PostgreSQL, Admin PostgreSQL, Blockchain `trade.db` and Python Intelligence `intelligence.sqlite` stores plus recovery configuration/metadata. It does **not** include Admin operational `audit.db`. A separate Admin deployment script snapshots that file locally when present, but off-host durability is not established. No backup workflow was established in this pass for the optional MiniApp `dev.db` or Launcher Telegram bot `data/telegram.db`. Coverage of X Collector, TG Collector, Node Intelligence PostgreSQL, Memecoin PostgreSQL, Subscription PostgreSQL, Redis and RabbitMQ is also not established. Treat each as an explicit coverage gap until independently verified.
 
+## SSH trust and off-host backup boundary
+
+Source inspection of `.github/scripts/prepare-pinned-ssh.sh`, `.github/scripts/test-pinned-ssh.sh`, `.github/workflows/potapoff-backup.yml` and `.github/workflows/potapoff-production.yml` found:
+
+- The backup workflow is scheduled daily at **02:30 UTC** and defaults to the configured self-hosted runner. This is schedule/configuration evidence only; it does not prove the workflow is enabled, has succeeded recently, or has valid secrets.
+- Before SSH, the workflow calls `prepare-pinned-ssh.sh` with the operator-provided `SERVER_SSH_KNOWN_HOSTS` and out-of-band `SERVER_SSH_HOST_KEY_SHA256`. The helper validates the exact host/port key and SHA256 fingerprint and writes OpenSSH configuration with `StrictHostKeyChecking yes`, `UpdateHostKeys no`, `BatchMode yes`, and agent forwarding disabled. It explicitly rejects trust-on-first-use / `ssh-keyscan` as a trust source.
+- `test-pinned-ssh.sh` includes positive and negative synthetic tests for correct port/fingerprint, default-port mismatch, wrong port, wrong fingerprint and conflicting host keys. This validates code behavior in fixtures, not the current production host key or live SSH path.
+- `potapoff-backup.yml` SSHes to the production host and invokes `/opt/potapoff-deploy/scripts/backup-production.sh`. The inspected workflow does not download or upload the generated backup artifact to a separate off-host storage destination.
+- `backup-production.sh` writes under `/opt/potapoff-deploy/backups` by default, validates its local bundle with a disposable isolated restore, and deliberately leaves off-host durable copying to the operator. A local backup plus a successful isolated local rehearsal is **not** an independent off-host backup.
+- `run-offhost-recovery-evidence.sh` refuses the usual production backup path, requires a private copy on a local Docker endpoint, an independently obtained SHA256 of `SHA256SUMS`, an approved ticket and exact reviewed code SHA. Its evidence JSON explicitly leaves encryption provenance as operator evidence and RPO/RTO as not measured until independently supplied.
+
+**Finding:** SSH host-key pinning is implemented fail-closed and has synthetic negative regressions. Current production fingerprint validity, last successful scheduled run, independent off-host replication, encryption at rest, retention and restore of that off-host copy remain **NOT VERIFIED**. Do not weaken host-key checking or substitute `ssh-keyscan` to make a failed connection work.
+
 ## Explicitly not counted
 
 - PostgreSQL role provisioner, migration jobs, backup verifier containers and CI PostgreSQL 16/17 fixtures: transient jobs/test containers, not separate application data stores.
