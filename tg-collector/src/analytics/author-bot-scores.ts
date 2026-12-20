@@ -70,7 +70,8 @@ export async function refreshTelegramAuthorBotScores(
   }
   const result = await tx.query<FeatureRow>(
     `WITH eligible AS (
-       SELECT m.sender_id,m.source_id,m.message_id,m.posted_at,fp.fingerprint,
+       SELECT m.sender_id,m.source_id,m.message_id,m.posted_at,
+         CASE WHEN fp.cluster_id IS NOT NULL THEN fp.fingerprint END AS fingerprint,
          lag(m.posted_at) OVER (
            PARTITION BY m.sender_id ORDER BY m.posted_at,m.source_id,m.message_id
          ) AS previous_posted_at
