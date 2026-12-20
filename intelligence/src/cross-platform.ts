@@ -554,17 +554,17 @@ export async function refreshTokenDailyCrossPlatform(
     -- their own diagnostics and are never copied onto each token mentioned.
     SELECT
       COALESCE(
-        SUM(numerator) FILTER (WHERE source_system='tg' AND metric='copypasta_ratio' AND value_kind='ratio')::numeric
+        SUM(numerator) FILTER (WHERE source_system='tg' AND metric='copypasta_ratio' AND value_kind='ratio')
           / NULLIF(SUM(denominator) FILTER (WHERE source_system='tg' AND metric='copypasta_ratio' AND value_kind='ratio'),0),
         AVG(value) FILTER (WHERE source_system='tg' AND metric='copypasta_ratio' AND value_kind='probability')
       ) AS tg_copypasta_ratio,
       COALESCE(
-        SUM(numerator) FILTER (WHERE source_system='tg' AND metric='scam_ratio' AND value_kind='ratio')::numeric
+        SUM(numerator) FILTER (WHERE source_system='tg' AND metric='scam_ratio' AND value_kind='ratio')
           / NULLIF(SUM(denominator) FILTER (WHERE source_system='tg' AND metric='scam_ratio' AND value_kind='ratio'),0),
         AVG(value) FILTER (WHERE source_system='tg' AND metric='scam_ratio' AND value_kind='probability')
       ) AS tg_scam_ratio,
       COALESCE(
-        SUM(numerator) FILTER (WHERE source_system='x' AND metric='bot_ratio' AND value_kind='ratio')::numeric
+        SUM(numerator) FILTER (WHERE source_system='x' AND metric='bot_ratio' AND value_kind='ratio')
           / NULLIF(SUM(denominator) FILTER (WHERE source_system='x' AND metric='bot_ratio' AND value_kind='ratio'),0),
         AVG(value) FILTER (WHERE source_system='x' AND metric='bot_ratio' AND value_kind='probability')
       ) AS x_bot_ratio,
