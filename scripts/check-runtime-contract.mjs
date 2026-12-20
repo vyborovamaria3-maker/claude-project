@@ -14,7 +14,6 @@ const coreWorkspaces = [
   "packages/ai-gateway",
   "solana-launcher",
   "solana-subscription-service",
-  "memecoin-intelligence",
 ];
 
 function readJson(relativePath) {
