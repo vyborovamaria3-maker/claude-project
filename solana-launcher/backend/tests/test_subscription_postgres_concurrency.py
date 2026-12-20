@@ -515,6 +515,11 @@ async def test_postgres_concurrent_payment_evidence_is_idempotent():
                 )
             )
             await session.execute(
+                delete(SubscriptionOrderAuditEvent).where(
+                    SubscriptionOrderAuditEvent.order_payload == payload
+                )
+            )
+            await session.execute(
                 delete(SubscriptionOrder).where(SubscriptionOrder.payload == payload)
             )
             await session.execute(delete(User).where(User.email == login))
