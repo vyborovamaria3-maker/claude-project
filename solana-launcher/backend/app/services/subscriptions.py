@@ -410,6 +410,20 @@ async def complete_subscription_order(
                 "Solana payment signature is already linked to another order"
             )
 
+        evidence_result = await session.execute(
+            select(SubscriptionPaymentEvidence.order_payload)
+            .where(
+                SubscriptionPaymentEvidence.payment_signature
+                == completion.payment_signature
+            )
+            .where(SubscriptionPaymentEvidence.order_payload != payload)
+            .limit(1)
+        )
+        if evidence_result.scalar_one_or_none() is not None:
+            raise SubscriptionConflictError(
+                "Solana payment signature is already recorded as evidence for another order"
+            )
+
     login_owner = await _login_owner(session, order.login)
     if login_owner is not None and not login_owner.is_active:
         raise SubscriptionConflictError("This account is disabled")
