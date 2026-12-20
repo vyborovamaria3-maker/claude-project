@@ -256,6 +256,8 @@ const browser = await chromium.launch({ headless: true });
 try {
   await testPendingThenPaid(browser);
   await testClosedCheckout(browser);
+  await testLatePaymentRequiresReconciliation(browser);
+  await testDelayedVerificationIsSerialized(browser);
   console.log("Mini App checkout browser regression passed");
 } finally {
   await browser.close();
