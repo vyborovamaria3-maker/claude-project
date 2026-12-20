@@ -96,8 +96,11 @@ BEGIN
   IF prior.source_system <> NEW.source_system
      OR prior.metric <> NEW.metric
      OR prior.scope <> NEW.scope
-     OR prior.subject_ref <> NEW.subject_ref THEN
-    RAISE EXCEPTION 'social metric correction must preserve source, metric, scope, and subject';
+     OR prior.subject_ref <> NEW.subject_ref
+     OR prior.window_start IS DISTINCT FROM NEW.window_start
+     OR prior.window_end IS DISTINCT FROM NEW.window_end
+     OR prior.value_kind <> NEW.value_kind THEN
+    RAISE EXCEPTION 'social metric correction must preserve source, metric, scope, subject, window, and value kind';
   END IF;
   IF NEW.observed_at <= prior.observed_at THEN
     RAISE EXCEPTION 'social metric correction must have a later observed_at';
