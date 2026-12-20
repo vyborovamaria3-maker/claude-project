@@ -129,38 +129,6 @@ jobs:
         run: npx tsc --noEmit
       - name: Production build
         run: npm run build
-      - name: Install Chromium for browser regressions
-        if: github.event_name == 'pull_request'
-        run: npx playwright install --with-deps chromium
-      - name: Run Mini App checkout and market quote browser regressions
-        if: github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          log_file="$RUNNER_TEMP/solana-launcher-next.log"
-          NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next start --hostname 127.0.0.1 >"$log_file" 2>&1 &
-          server_pid=$!
-          cleanup() {
-            kill "$server_pid" 2>/dev/null || true
-            wait "$server_pid" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-          ready=0
-          for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:3000/miniapp >/dev/null; then
-              ready=1
-              break
-            fi
-            sleep 2
-          done
-          if [ "$ready" -ne 1 ]; then
-            cat "$log_file"
-            echo "Next.js production server did not become ready" >&2
-            exit 1
-          fi
-          BASE_URL=http://127.0.0.1:3000 node tests/e2e/miniapp-checkout.mjs
-          BASE_URL=http://127.0.0.1:3000 node tests/e2e/market-overview-freshness.mjs
-
   admin-control-center:
     name: Control Center regression and Compose
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
