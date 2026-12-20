@@ -133,11 +133,11 @@ test -s "$DEST/postgres.dump"
 docker exec -i "$POSTGRES_CONTAINER" pg_restore --list < "$DEST/postgres.dump" >/dev/null
 # Preserve non-secret global role declarations and an exact catalog fingerprint
 # for full owner/ACL restore in an offline, disconnected container.
-docker exec "$POSTGRES_CONTAINER" pg_dumpall -U potapoff \
+docker exec "$POSTGRES_CONTAINER" pg_dumpall -U "$POSTGRES_BOOTSTRAP_USER" \
   --globals-only --no-role-passwords > "$DEST/postgres-roles.sql"
 test -s "$DEST/postgres-roles.sql"
 docker exec -i "$POSTGRES_CONTAINER" \
-  psql -X -A -t -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
+  psql -X -A -t -U "$POSTGRES_BOOTSTRAP_USER" -d potapoff -v ON_ERROR_STOP=1 \
   < "$ROLE_FINGERPRINT_SQL" > "$DEST/postgres-role-fingerprint.txt"
 test -s "$DEST/postgres-role-fingerprint.txt"
 
