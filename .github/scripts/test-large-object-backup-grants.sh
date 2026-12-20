@@ -58,7 +58,7 @@ for role in potapoff_backup potapoff_readonly; do
     exit 1
   }
   privileges="$(docker exec "$container" psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 \
-    -c "SELECT has_largeobject_privilege('$role', 424242, 'SELECT')::text || ':' || has_largeobject_privilege('$role', 424242, 'UPDATE')::text")"
+    -c "SELECT COALESCE(bool_or(grantee = (SELECT oid FROM pg_roles WHERE rolname = '$role') AND privilege_type = 'SELECT'), false)::text || ':' || COALESCE(bool_or(grantee = (SELECT oid FROM pg_roles WHERE rolname = '$role') AND privilege_type = 'UPDATE'), false)::text FROM pg_largeobject_metadata CROSS JOIN LATERAL aclexplode(COALESCE(lomacl, acldefault('L', lomowner))) WHERE oid = 424242")"
   [[ "$privileges" == "true:false" ]] || {
     echo "$role received unexpected large-object privileges: $privileges" >&2
     exit 1
