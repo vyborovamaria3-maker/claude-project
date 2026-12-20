@@ -58,6 +58,9 @@ jobs:
         run: |
           python -m py_compile \
             admin-site/app/postgres_schema_policy.py \
-            admin-site/scripts/test_postgres_preprovisioned_roles.py
+            admin-site/scripts/test_postgres_preprovisioned_roles.py \
+            admin-site/scripts/test_role_target_preflight.py
+      - name: Verify role preflight policy
+        run: python admin-site/scripts/test_role_target_preflight.py
       - name: Prove restricted role and DML-only Admin startup
         run: python admin-site/scripts/test_postgres_preprovisioned_roles.py
