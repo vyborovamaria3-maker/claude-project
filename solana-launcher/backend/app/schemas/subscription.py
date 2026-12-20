@@ -101,3 +101,4 @@ class SubscriptionPaymentEvidenceRead(BaseModel):
     settled: bool
     block_time: int | None = None
     slot: int | None = None
+    after_checkout_expiry: bool = False
