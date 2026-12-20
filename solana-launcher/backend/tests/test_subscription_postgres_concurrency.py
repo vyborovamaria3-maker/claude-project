@@ -225,7 +225,7 @@ async def test_postgres_concurrent_payment_evidence_is_idempotent():
     login = f"pg{suffix[:20]}"
     telegram_user_id = int(suffix[:12], 16) + 1
     payload = f"sub:{suffix}"
-    signature = f"Evidence{suffix}"[:88].ljust(64, "E")
+    signature = "1" * 64
 
     order_input = SubscriptionOrderCreate(
         payload=payload,
