@@ -95,6 +95,6 @@ Missing observations remain NULL. A zero value is valid only when a producer has
 
 ## Implementation status
 
-The Intelligence package now contains a pure typed validator in `src/social-metric-evidence.ts`, exported from `src/index.ts`, plus an additive migration `007_social_metric_observations.sql` and unit tests in `tests/social-metric-evidence.test.mjs`.
+The Intelligence package now contains a pure typed validator in `src/social-metric-evidence.ts`, exported from `src/index.ts`, plus an additive migration `022_social_metric_observations.sql` and unit tests in `tests/social-metric-evidence.test.mjs`.
 
 The destination table is append-only: corrections are new observations linked by `supersedes_observation_id`. It validates scope/window, value kind, numerator/denominator consistency, model provenance for probabilities, and complete-coverage timing. It does not yet have a source outbox consumer or any enabled producer. The new migration must be applied through the repository's normal reviewed migration process; it has not been applied to a live database.
