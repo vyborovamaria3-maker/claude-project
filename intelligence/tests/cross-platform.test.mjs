@@ -102,6 +102,7 @@ test("refresh query separates transactions, supported swap evidence, and settled
   assert.match(aggregateSql,/metric.window_start=/);
   assert.match(aggregateSql,/metric.window_end=/);
   assert.match(aggregateSql,/metric.created_at<=\$3::timestamptz/);
+  assert.match(aggregateSql,/metric.coverage_status='complete'/);
   assert.match(aggregateSql,/correction.supersedes_observation_id=metric.observation_id/);
   assert.doesNotMatch(aggregateSql,/AVG\(.*copypasta_ratio/);
   assert.doesNotMatch(aggregateSql,/AVG\(.*scam_ratio/);
