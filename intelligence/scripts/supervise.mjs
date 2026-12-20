@@ -132,6 +132,8 @@ async function main(){
     destination=destinationConnection();
     await checkDestination(destination,{
       requireBlockchainRevisions:options.sources.includes('blockchain'),
+      requireSocialMetricEvidence:options.sources.some(source=>source==='x'||source==='tg'),
+      requireTgBotScoreModel:options.sources.includes('tg'),
       requireEnvelopeFingerprint:true,
     });
     const invalidationEnabled=process.env.INTELLIGENCE_INVALIDATION_WORKER_ENABLED==="true";
