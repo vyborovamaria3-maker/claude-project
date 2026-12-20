@@ -100,3 +100,18 @@ The Intelligence package contains the typed validator, transactional persistence
 Telegram's `refreshTokenChannelMetrics()` emits `copypasta_ratio` at `channel_day` scope into its existing source outbox, in the same source transaction as the aggregate refresh. X's NLP scheduler emits `scam_ratio` at `author_window` scope from `tweet_toxicity`, with numerator = scored posts whose heuristic `scam_score >= 0.5` and denominator = all scored posts for that author/day. Both carry exact numerator/denominator, UTC window, algorithm version, opaque evidence reference, and `coverageStatus: unknown`. Coverage is intentionally unknown because collected posts are not proof of complete source history. Both producers remain gated by their source-specific `*_INTELLIGENCE_OUTBOX_ENABLED` flags and are not enabled in production.
 
 Corrections are new observations linked by `supersedes_observation_id`; source revisions are idempotent, and destination persistence rejects ID/content collisions. Unit tests cover the typed producer and destination delivery. The migration has not been applied to a live database. X bot-ratio producer and Cross-Platform scope-aware consumption remain outstanding. The existing X suspicion heuristic and TG bot-score table were inspected; neither currently provides trustworthy, stable-ID evidence for ingestion. The X scam ratio is an explicit heuristic threshold rate, not a calibrated scam probability; consumers must not treat it as such.
+
+
+## Availability diagnostic
+
+The bounded destination-only diagnostic is available as:
+
+`cd intelligence && INTELLIGENCE_DATABASE_URL=... npm run social-metrics:availability -- --from 2026-10-22 --to 2026-10-24 --as-of 2026-10-25T00:00:00Z`
+
+It reports one aggregate row per UTC day for the expected producer contracts (TG channel/day copypasta, X author/day scam, X author/day bot). It applies both `observed_at <= asOf` and `created_at <= asOf`, and returns observation/coverage/evidence/denominator counts plus a bounded null reason. It never returns subject references, handles, message IDs, evidence references, text, or credentials. The bot row is explicitly `producer_not_verified` when no evidence exists; this is a repository-audit status, not a measured zero bot rate. The report is limited to 91 calendar days and reads only the Intelligence destination database.
+
+Null reasons are distinct:
+- `no_observation`: a verified producer contract has no observation known by the cutoff.
+- `producer_not_verified`: no trustworthy bot-ratio producer has been verified.
+- `partial_coverage` / `unknown_coverage`: observations exist but cannot establish complete coverage.
+- `zero_eligible_evidence`: complete coverage exists but the denominator is zero; the metric value remains NULL.
