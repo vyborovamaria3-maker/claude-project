@@ -60,7 +60,7 @@ test("cross-platform refresh SQL keeps transaction, swap evidence and settled tr
     for(const file of [
       "001_entity_registry.sql","017_inbox_payload_fingerprint.sql","002_timeline.sql","003_feature_store.sql",
       "004_token_link_observations.sql","005_blockchain_swap_evidence_revisions.sql",
-      "006_cross_platform_analytics.sql",
+      "006_cross_platform_analytics.sql","022_social_metric_observations.sql",
       "009_ai_analysis.sql",
     ]){
       const ddl=await readFile(new URL("../migrations/"+file,import.meta.url),"utf8");
