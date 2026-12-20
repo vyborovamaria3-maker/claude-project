@@ -24,7 +24,7 @@ The nine core rows below are supplemented by a tenth logical file-backed Admin o
 | DB-09 | Subscription service | PostgreSQL 16; default logical DB `solsub`; Compose volume `postgres_data` | `solana-subscription-service/docker-compose.prod.yml`, `.env.example` | Whether deployed, host/cluster identity, volume, version, data owner and independent backup **UNKNOWN**. |
 | DB-10 | Admin operational audit/control state | SQLite `audit.db`; configured default `/var/lib/potapoff-admin/audit.db`; volume `admin-state` | `admin-site/docker-compose.yml` sets `ADMIN_AUDIT_DB`; `admin-site/app/main.py` instantiates `AuditStore` and `ControlStore` using this path; `admin-site/app/audit.py` implements `admin_audit` and `revoked_admin_sessions`; deployment snapshots it via `scripts/backup_admin_state_sqlite.py` when present | Active application code path. Production file presence, current rows, whether a cutover has made any tables stale, and authoritative state for each table **UNKNOWN**. Distinct from `admin-postgres-state` and Python `intelligence-state`.
 
-The ten rows represent **ten code-evidenced logical application stores/domains**, not ten confirmed physical production instances. DB-04, DB-05 and DB-06 have no production placement established by these repository files. DB-01/02/08/09 each have a Compose-defined persistent PostgreSQL volume, but their runtime existence is unverified.
+The ten core rows plus two optional/local SQLite candidates represent **twelve code-evidenced logical stores or store paths**. DB-11 and DB-12 are demo/optional code paths and must not be counted as production instances without operator evidence. DB-04, DB-05 and DB-06 have no production placement established by these repository files. DB-01/02/08/09 each have a Compose-defined persistent PostgreSQL volume, but their runtime existence is unverified.
 
 ## Persistent infrastructure that is not an application database
 
@@ -45,6 +45,8 @@ The ten rows represent **ten code-evidenced logical application stores/domains**
 | DB-02 Admin PostgreSQL | Same central script writes `admin-postgres.dump`, globals and role/ACL fingerprint. | Same operator evidence; whether Admin backup job is currently scheduled. |
 | DB-03 Python Intelligence SQLite | Same central script uses Python SQLite backup API and stores `intelligence.sqlite`. | Current file/volume existence, off-host copy and real isolated restore. |
 | DB-10 Admin operational audit/control SQLite | `admin-site/deploy/production-deploy.sh` runs `admin-site/scripts/backup_admin_state_sqlite.py` and writes `audit.db` into its deployment backup directory when the file exists. | This is a separate deployment-local backup path, not part of the central four-artifact bundle. Confirm last successful deployment backup, encryption/off-host replication/retention/restore, and table-by-table authority versus Admin PostgreSQL. |
+| DB-11 Telegram MiniApp SQLite | Prisma schema and `.env.example` define `file:./dev.db`. | No production backup/deployment evidence found; likely local/demo scope from README. Verify if any operator has deployed it with real payment/subscription records. |
+| DB-12 Telegram bot SQLite | `solana-launcher/lib/telegram/db.ts` opens `data/telegram.db` in WAL mode. | No central backup inclusion or separate backup task identified in this pass. Confirm whether the bot is enabled/deployed and whether this file contains authoritative task/user settings. |
 | DB-07 Blockchain SQLite | Same central script uses better-sqlite3 Online Backup API and stores `trade.db`. | Current file authority, source host/volume, independent backup and real restore. |
 | DB-05 X Collector | `x-collector/scripts/backup-windows.ps1` implements a custom-format PostgreSQL backup path. | Whether Windows scheduled task is installed/enabled, last successful run, remote copy and real restore. |
 | DB-06 TG Collector | `tg-collector/scripts/backup.sh` implements custom-format dump, TOC check and optional Rclone copy. | Whether the job runs, remote is configured, retention is effective and real restore passed. |
@@ -83,6 +85,7 @@ Run only on the authorized operator host(s), read-only first. Do not paste secre
 - X Collector `x_collector` emptiness/row-count question: **UNRESOLVED**.
 - Current backup freshness, encryption, off-host durability and per-store coverage: **NOT VERIFIED**.
 - Admin `audit.db` live presence, table-by-table authority versus PostgreSQL, and off-host coverage: **UNKNOWN / NOT VERIFIED**.
+- Telegram MiniApp `dev.db` and Launcher Telegram bot `data/telegram.db` deployment status and backup coverage: **UNKNOWN / NOT VERIFIED**.
 - Real isolated restore of independent encrypted off-host copy: **NOT RUN**.
 - Application/worker credential recovery validation: **NOT RUN**.
 - Measured RPO / RTO: **NOT MEASURED**.
