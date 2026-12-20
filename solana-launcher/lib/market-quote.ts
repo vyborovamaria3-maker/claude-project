@@ -20,7 +20,7 @@ export function shouldRefreshMarketOverview(
   data: {
     meta: {
       updatedAt: number;
-      solPriceUpdatedAt: number | null;
+      solPriceUpdatedAt?: number | null;
     };
   } | null | undefined,
   isFetching: boolean,
