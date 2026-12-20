@@ -114,7 +114,6 @@ async def test_concurrent_postgres_checkout_retries_reuse_one_pending_order():
         await engine.dispose()
 
 
-
 @pytest.mark.asyncio
 async def test_postgres_payment_completion_races_checkout_replacement_without_deadlock():
     """Payment completion and checkout replacement must serialize on order -> user locks."""
@@ -215,7 +214,6 @@ async def test_postgres_payment_completion_races_checkout_replacement_without_de
         await engine.dispose()
 
 
-
 @pytest.mark.asyncio
 async def test_postgres_concurrent_payment_evidence_is_idempotent():
     """Concurrent verifier retries must converge on one durable evidence row."""
@@ -299,7 +297,6 @@ async def test_postgres_concurrent_payment_evidence_is_idempotent():
             await session.execute(delete(User).where(User.email == login))
             await session.commit()
         await engine.dispose()
-
 
 
 @pytest.mark.asyncio
