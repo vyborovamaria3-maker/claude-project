@@ -74,8 +74,32 @@ jobs:
           test -s "$archive"
           test -s "$archive.sha256"
           sha256sum -c "$archive.sha256"
+          if find "$TG_BACKUP_DIR" -type f -name '*.partial' -print -quit | grep -q .; then
+            echo "ERROR: backup left a partial artifact after successful publication" >&2
+            exit 1
+          fi
           psql "postgresql://tg:tg@127.0.0.1:5432/postgres" -v ON_ERROR_STOP=1 -c "CREATE DATABASE tg_collector_restore_ci"
           export TG_RESTORE_CHECK_DATABASE_URL="postgresql://tg:tg@127.0.0.1:5432/tg_collector_restore_ci"
+
+          # A modified archive with a matching sidecar filename must fail the
+          # checksum gate before the disposable restore target is inspected.
+          cp "$archive" "$corrupt"
+          sed "s|$(basename "$archive")|$(basename "$corrupt")|" "$archive.sha256" > "$corrupt.sha256"
+          printf '\\0' >> "$corrupt"
+          if bash scripts/restore-check.sh "$corrupt"; then
+            echo "ERROR: restore accepted an archive whose SHA-256 does not match" >&2
+            exit 1
+          fi
+          rm -f "$corrupt" "$corrupt.sha256"
+
+          # A missing checksum sidecar is also a hard failure.
+          mv "$archive.sha256" "$archive.sha256.saved"
+          if bash scripts/restore-check.sh "$archive"; then
+            echo "ERROR: restore accepted an archive without its SHA-256 sidecar" >&2
+            exit 1
+          fi
+          mv "$archive.sha256.saved" "$archive.sha256"
+
           bash scripts/restore-check.sh "$archive"
           DATABASE_URL="$TG_RESTORE_CHECK_DATABASE_URL" npm run migrate
           if bash scripts/restore-check.sh "$archive"; then
