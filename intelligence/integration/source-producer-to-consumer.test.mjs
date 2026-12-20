@@ -399,7 +399,7 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
     )).rows[0].n),4);
 
     // Simulate ACK loss after destination COMMIT: replay is at-least-once,
-    // but the consumer remains idempotent for all five producer events.
+    // but the consumer remains idempotent for five inbox events plus one typed social-metric event.
     await xPool.query(
       "UPDATE outbox_events SET processed_at=NULL,lease_owner=NULL,lease_until=NULL",
     );
@@ -417,7 +417,7 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
     assert.deepEqual(replayChain,{claimed:1,delivered:0,duplicates:1,failed:0,lostLeases:0});
     assert.equal(Number((await dst.query(
       "SELECT COUNT(*)::integer AS n FROM intelligence_inbox",
-    )).rows[0].n),6);
+    )).rows[0].n),5);
     assert.equal((await queryActiveTokenLinks(
       dst,token,occurredBefore,knownAfterEdit,
     )).length,0);
