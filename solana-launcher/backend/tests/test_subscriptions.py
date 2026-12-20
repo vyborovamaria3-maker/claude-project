@@ -585,6 +585,21 @@ async def test_admin_can_recover_expired_checkout_with_on_time_finalized_evidenc
     )
     assert created.status_code == 201
 
+    recovery_url = f"/api/v1/subscriptions/orders/{payload}/recover"
+    legacy_pending_evidence = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert legacy_pending_evidence.status_code == 200
+    pending_recovery = await client.post(
+        recovery_url,
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        json={"payment_signature": signature},
+    )
+    assert pending_recovery.status_code == 409
+    assert "only expired checkouts" in pending_recovery.json()["detail"].lower()
+
     async with test_app.state.sessionmaker() as session:
         order = await session.get(SubscriptionOrder, payload)
         assert order is not None
@@ -593,7 +608,6 @@ async def test_admin_can_recover_expired_checkout_with_on_time_finalized_evidenc
         await session.commit()
         timely_block_time = int(order.expires_at.timestamp()) - 60
 
-    recovery_url = f"/api/v1/subscriptions/orders/{payload}/recover"
     unauthorized = await client.post(
         recovery_url,
         headers=INTERNAL_HEADERS,
@@ -608,12 +622,6 @@ async def test_admin_can_recover_expired_checkout_with_on_time_finalized_evidenc
     )
     assert missing_evidence.status_code == 409
 
-    legacy_evidence = await client.post(
-        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
-        headers=INTERNAL_HEADERS,
-        json={"payment_signature": signature},
-    )
-    assert legacy_evidence.status_code == 200
     missing_chain_position = await client.post(
         recovery_url,
         headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
