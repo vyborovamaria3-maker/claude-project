@@ -34,7 +34,7 @@ A local backup helper, optional remote-copy setting, synthetic CI restore, Compo
 - The PowerShell helper is explicitly for a local Windows laptop. It writes custom-format dumps and validates archive TOC only.
 - The Task Scheduler installer registers an optional daily task at 03:00 local time. It does not establish that the task is installed, enabled, succeeding or copied off-host.
 - No SHA-256 sidecar, encryption, off-host copy or dedicated restore checker is implemented by this helper.
-- The CI workflow is useful evidence of archive readability and disposable restore behavior, but it does not test the Windows scheduler or a real local database.
+- The CI workflow creates its archive by calling `pg_dump` directly; it does **not** execute `backup-windows.ps1` or the Windows Task Scheduler helper. It is evidence for PostgreSQL archive readability and a disposable restore fixture only, not for the PowerShell helper itself, the scheduler or a real local database.
 
 ### Telegram Collector
 
