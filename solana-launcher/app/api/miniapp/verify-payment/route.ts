@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
       completed = await markSubscriptionPaid({
         payload: order.payload,
         password: generateAccessPassword(),
-        paymentSignature: signature,
+        paymentSignature: signature.signature,
       });
     } catch (error) {
       // Finalization can cross the checkout deadline or another order can
