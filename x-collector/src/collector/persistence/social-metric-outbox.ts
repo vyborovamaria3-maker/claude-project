@@ -28,7 +28,8 @@ export async function emitXAuthorScamRatioObservations(client: PoolClient): Prom
       date_trunc('day',g.metric_day::timestamp AT TIME ZONE 'UTC') + INTERVAL '1 day' AS window_end,
       'x:author:' || g.author_id || ':scam:' || to_char(g.metric_day,'YYYY-MM-DD') ||
         ':r' || md5(g.author_id || '|' || g.metric_day::text || '|' || g.numerator::text || '|' ||
-                   g.denominator::text || '|' || g.max_scored_at::text) AS observation_id
+                   g.denominator::text || '|' || g.max_scored_at::text) AS observation_id,
+      GREATEST(clock_timestamp(),to_timestamp(g.max_scored_at / 1000.0)) AS observed_at
     FROM grouped g
   )
   INSERT INTO outbox_events(source_system,event_kind,event_key,schema_version,payload,created_at)
@@ -41,12 +42,12 @@ export async function emitXAuthorScamRatioObservations(client: PoolClient): Prom
       'valueKind','ratio','numerator',o.numerator,'denominator',o.denominator,
       'value',o.numerator::numeric / NULLIF(o.denominator,0),
       'modelId',NULL,'modelVersion','heuristic-v1:scam-score-threshold-0.5',
-      'observedAt',GREATEST(clock_timestamp(),to_timestamp(o.max_scored_at / 1000.0)),
+      'observedAt',o.observed_at,
       'computedAt',to_timestamp(o.max_scored_at / 1000.0),
       'coverageStatus','unknown','evidenceCount',o.denominator,
       'supersedesObservationId',prior.observation_id,
       'evidenceRef','x:author-scam:' || o.author_id || ':' || to_char(o.metric_day,'YYYY-MM-DD') || ':heuristic-v1'
-    )), clock_timestamp()
+    )), o.observed_at
   FROM observations o
   LEFT JOIN LATERAL (
     SELECT e.payload #>> '{observation,observationId}' AS observation_id
