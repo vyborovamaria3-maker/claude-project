@@ -78,14 +78,20 @@ export async function POST(req: NextRequest) {
       return closed ? checkoutClosed() : NextResponse.json({ status: "pending" }, { status: 202 });
     }
 
-    // Persist evidence first: even a process crash or completion conflict leaves
-    // an audit record. Only the existing backend completion path grants access.
-    await recordSubscriptionPaymentEvidence({ payload: order.payload, paymentSignature: signature });
+    // Persist the finalized chain position with the signature so operators can
+    // distinguish an on-time payment from a transfer discovered after checkout.
+    // Only the existing backend completion path grants access.
+    await recordSubscriptionPaymentEvidence({
+      payload: order.payload,
+      paymentSignature: signature.signature,
+      blockTime: signature.blockTime,
+      slot: signature.slot,
+    });
     if (closed) {
       return NextResponse.json({
         status: "reconciliation_required",
         error: "Payment found for a closed checkout. Do not pay again; contact support with the transaction signature.",
-        paymentSignature: signature,
+        paymentSignature: signature.signature,
       }, { status: 409 });
     }
 
@@ -103,7 +109,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           status: "reconciliation_required",
           error: "Payment found but access could not be activated. Do not pay again; contact support with the transaction signature.",
-          paymentSignature: signature,
+          paymentSignature: signature.signature,
         }, { status: 409 });
       }
       throw error;
