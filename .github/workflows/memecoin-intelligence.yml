@@ -29,9 +29,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 20
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+          node-version: 22
+      - name: Install dependencies from lockfile
+        run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
       - name: Syntax and regression tests
@@ -61,8 +61,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 20
-      - name: Install dependencies for audit
-        run: npm install --package-lock-only --ignore-scripts --no-fund
+      - name: Install dependencies from lockfile for audit
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Dependency audit
         # Aligned with the repo-standard production dependency audit
         # (security/audit/npm-audit-policy.mjs): the dev tree carries the
