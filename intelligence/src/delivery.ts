@@ -131,8 +131,8 @@ function prepareDeliveryEvent(event: DeliveryEvent): PreparedDeliveryEvent {
       (payload as { observation: SocialMetricObservation }).observation,
     );
     const metricMatchesSource = event.sourceSystem === "tg"
-      ? observation.metric === "copypasta_ratio"
-      : observation.metric === "scam_ratio";
+      ? observation.metric === "copypasta_ratio" || observation.metric === "bot_ratio"
+      : observation.metric === "scam_ratio" || observation.metric === "bot_ratio";
     if (observation.sourceSystem !== event.sourceSystem ||
         observation.observationId !== event.eventKey || !metricMatchesSource) {
       throw new TypeError("Social metric outbox identity mismatch");
