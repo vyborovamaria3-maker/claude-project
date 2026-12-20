@@ -22,3 +22,5 @@ export * from "./text-snapshots.js";
 
 export * from "./ai-budget.js";
 export * from "./social-metric-evidence.js";
+
+export * from "./social-metric-availability.js";
