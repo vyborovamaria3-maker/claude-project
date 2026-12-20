@@ -17,6 +17,8 @@ on:
       - ".github/workflows/potapoff-production.yml"
       - ".github/workflows/landing-release.yml"
       - "solana-launcher/scripts/backup-production.sh"
+      - "solana-launcher/scripts/deploy-production-local.sh"
+      - ".github/workflows/potapoff-production.yml"
       - "solana-launcher/scripts/grant-postgres-large-object-backup-access.sql"
       - "solana-launcher/scripts/verify-backup-restore.sh"
       - "solana-launcher/scripts/run-offhost-recovery-evidence.sh"
