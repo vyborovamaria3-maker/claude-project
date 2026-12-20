@@ -293,6 +293,17 @@ async def record_subscription_payment_evidence(
     if order.currency not in {"SOL", "USDT"}:
         raise SubscriptionConflictError("Order does not require payment")
 
+    conflicting_evidence = await session.scalar(
+        select(SubscriptionPaymentEvidence.order_payload)
+        .where(SubscriptionPaymentEvidence.payment_signature == payment_signature)
+        .where(SubscriptionPaymentEvidence.order_payload != payload)
+        .limit(1)
+    )
+    if conflicting_evidence is not None:
+        raise SubscriptionConflictError(
+            "Solana payment signature is already recorded for another order"
+        )
+
     identity = (payload, payment_signature)
     evidence = await session.get(SubscriptionPaymentEvidence, identity)
     if evidence is None:
@@ -310,6 +321,16 @@ async def record_subscription_payment_evidence(
             await session.rollback()
             evidence = await session.get(SubscriptionPaymentEvidence, identity)
             if evidence is None:
+                conflicting_evidence = await session.scalar(
+                    select(SubscriptionPaymentEvidence.order_payload)
+                    .where(SubscriptionPaymentEvidence.payment_signature == payment_signature)
+                    .where(SubscriptionPaymentEvidence.order_payload != payload)
+                    .limit(1)
+                )
+                if conflicting_evidence is not None:
+                    raise SubscriptionConflictError(
+                        "Solana payment signature is already recorded for another order"
+                    )
                 raise
         await session.refresh(evidence)
 
