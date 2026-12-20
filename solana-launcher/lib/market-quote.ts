@@ -25,9 +25,14 @@ export function shouldRefreshMarketOverview(
   } | null | undefined,
   isFetching: boolean,
   now = Date.now(),
+  isVisible = true,
 ): boolean {
-  if (isFetching) return false;
+  if (!isVisible || isFetching) return false;
   if (!data) return true;
+  const snapshotUpdatedAt = data.meta.updatedAt;
   return solQuoteStatus(data.meta.solPriceUpdatedAt, now) !== "live"
-    || now - data.meta.updatedAt >= SOL_QUOTE_TTL_MS;
+    || !Number.isFinite(snapshotUpdatedAt)
+    || snapshotUpdatedAt <= 0
+    || snapshotUpdatedAt > now
+    || now - snapshotUpdatedAt >= SOL_QUOTE_TTL_MS;
 }
