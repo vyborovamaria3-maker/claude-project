@@ -134,7 +134,7 @@ export async function emitXAuthorScamRatioObservations(
   let emitted=0;
   for(const row of rows.rows){
     if(!/^[1-9][0-9]{0,24}$/.test(row.author_id)||
-       !/^\\d{4}-\\d{2}-\\d{2}$/.test(row.day)||
+       !/^\d{4}-\d{2}-\d{2}$/.test(row.day)||
        typeof row.score_model!=="string"||!/^[-a-zA-Z0-9._:]{1,64}$/.test(row.score_model))
       throw new TypeError("Invalid X author scam metric identity");
     const denominator=Number(row.denominator),numerator=Number(row.numerator);
