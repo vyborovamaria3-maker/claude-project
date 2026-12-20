@@ -92,6 +92,9 @@ export function validateSocialMetricObservation(
   if (/[\\s]/.test(subjectRef) || /https?:\\/\\//i.test(subjectRef)) {
     throw new TypeError("subjectRef must be a stable opaque reference");
   }
+  if (scope === "token_day" && !/^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(subjectRef)) {
+    throw new TypeError("token_day subjectRef must be a canonical Solana token ID");
+  }
   const windowStart = input.windowStart === null ? null : timestamp(input.windowStart, "windowStart");
   const windowEnd = input.windowEnd === null ? null : timestamp(input.windowEnd, "windowEnd");
   if (scope === "message") {
