@@ -22,7 +22,7 @@
     "@solana/web3.js": "^1.98.2",
     "@solsub/shared": "file:../../packages/shared",
     "bs58": "^6.0.0",
-    "bullmq": "^5.56.4",
+    "bullmq": "^6.7.15",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.5.0",
