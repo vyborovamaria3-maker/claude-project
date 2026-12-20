@@ -77,7 +77,7 @@ export async function getSocialMetricAvailability(
         CASE WHEN scope='author_lifetime' THEN (observed_at AT TIME ZONE 'UTC')::date
           ELSE (window_start AT TIME ZONE 'UTC')::date END
     )
-    SELECT days.day::text AS day, expected.source_system,expected.metric,expected.scope,
+    SELECT to_char(days.day, 'YYYY-MM-DD') AS day, expected.source_system,expected.metric,expected.scope,
       expected.producer_status,
       COALESCE(aggregates.observations,0)::bigint AS observations,
       COALESCE(aggregates.complete_observations,0)::bigint AS complete_observations,
