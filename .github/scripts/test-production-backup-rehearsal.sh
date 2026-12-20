@@ -239,6 +239,8 @@ mkdir -p "$fault_scripts"
 cp "$root/solana-launcher/scripts/backup-production.sh" "$fault_scripts/backup-production.sh"
 cp "$root/solana-launcher/scripts/postgres-role-restoration-fingerprint.sql" \
   "$fault_scripts/postgres-role-restoration-fingerprint.sql"
+cp "$root/solana-launcher/scripts/grant-postgres-large-object-backup-access.sql" \
+  "$fault_scripts/grant-postgres-large-object-backup-access.sql"
 cat > "$fault_scripts/verify-backup-restore.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'restore-attempted\n' > "$BACKUP_VERIFY_TEST_MARKER"
