@@ -62,16 +62,25 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
   }
 });
 
-test("X scam metric producer stays inert unless the source outbox is explicitly enabled", async () => {
+test("X scam metric producer requires both source outbox and dedicated author-metric opt-ins", async () => {
   const previous = process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
-  delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  const previousMetrics = process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
   let queries = 0;
   try {
     const client = { async query() { queries++; return { rowCount: 0, rows: [] }; } } as unknown as PoolClient;
+    process.env.X_INTELLIGENCE_OUTBOX_ENABLED="true";
+    delete process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
+    assert.equal(await emitXAuthorScamRatioObservations(client),0);
+    assert.equal(queries,0);
+    delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+    process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED="true";
     assert.equal(await emitXAuthorScamRatioObservations(client),0);
     assert.equal(queries,0);
   } finally {
-    if (previous !== undefined) process.env.X_INTELLIGENCE_OUTBOX_ENABLED = previous;
+    if (previous === undefined) delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+    else process.env.X_INTELLIGENCE_OUTBOX_ENABLED = previous;
+    if (previousMetrics === undefined) delete process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
+    else process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED = previousMetrics;
   }
 });
 
