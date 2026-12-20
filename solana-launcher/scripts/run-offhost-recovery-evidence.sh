@@ -19,7 +19,7 @@ Usage: bash run-offhost-recovery-evidence.sh \
 Required: operator-approved ISOLATED host, independently verified encrypted
 off-host source, already decrypted/staged private copy, no production mounts,
 isolated Docker daemon, sufficient free space for two PostgreSQL restores
-and large SQLite copies, and a trusted manifest digest NOT read from this
+and all three SQLite copies, and a trusted manifest digest NOT read from this
 copy. This tool neither decrypts archives nor verifies encryption provenance.
 Evidence records restore-VERIFICATION elapsed seconds, NOT RPO/RTO.
 Never commit logs, backup files, environment files, or operator evidence.
