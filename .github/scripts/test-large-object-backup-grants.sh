@@ -55,6 +55,12 @@ for role in potapoff_backup potapoff_readonly; do
     echo "$role cannot read the newly-created large object" >&2
     exit 1
   }
+  privileges="$(docker exec "$container" psql -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 \
+    -c "SELECT has_largeobject_privilege('$role', 424242, 'SELECT')::text || ':' || has_largeobject_privilege('$role', 424242, 'UPDATE')::text")"
+  [[ "$privileges" == "true:false" ]] || {
+    echo "$role received unexpected large-object privileges: $privileges" >&2
+    exit 1
+  }
 done
 
 # A dump taken with the dedicated backup identity must include BLOBS DATA.
@@ -100,6 +106,20 @@ if docker exec -i "$container" psql -X -U potapoff_backup -d postgres \
   echo "ACL refresh unexpectedly ran as the backup identity" >&2
   exit 1
 fi
-grep -Fq "requires the bootstrap superuser" "$scratch/non-superuser.log"
+grep -Fq "requires the configured bootstrap superuser" "$scratch/non-superuser.log"
+
+# Even another superuser must not impersonate the configured bootstrap role.
+if docker exec -i "$container" psql -X -U postgres -d postgres \
+    -v ON_ERROR_STOP=1 \
+    -v bootstrap_user=not_the_bootstrap \
+    -v migrator_user=potapoff_migrator \
+    -v backup_user=potapoff_backup \
+    -v readonly_user=potapoff_readonly \
+    < "$root/solana-launcher/scripts/grant-postgres-large-object-backup-access.sql" \
+    > "$scratch/wrong-bootstrap.log" 2>&1; then
+  echo "ACL refresh accepted a different superuser than the configured bootstrap identity" >&2
+  exit 1
+fi
+grep -Fq "requires the configured bootstrap superuser" "$scratch/wrong-bootstrap.log"
 
 echo "LARGE_OBJECT_BACKUP_GRANT_AND_RESTORE_OK"
