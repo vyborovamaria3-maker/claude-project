@@ -146,215 +146,14 @@ test -s "$DEST/admin-postgres-role-fingerprint.txt"
 # Preserve this distinct SQLite operational state in the central recovery set;
 # it is not interchangeable with the Admin PostgreSQL database.
 mapfile -t ADMIN_CONTAINERS < <(
-  docker ps \
-    --filter 'name=^/potapoff-admin into the frontend container at /app/data/trade.db.
-# Use better-sqlite3's Online Backup API inside that container: a plain cp of
-# trade.db can omit committed pages still present in the WAL file.
-mapfile -t FRONTEND_CONTAINERS < <(
-  docker ps \
-    --filter label=com.docker.compose.project=potapoff \
-    --filter label=com.docker.compose.service=frontend \
-    --format '{{.Names}}'
+  docker ps --filter 'name=^/potapoff-admin$' --format '{{.Names}}'
 )
-if [[ "${#FRONTEND_CONTAINERS[@]}" -ne 1 ]]; then
-  echo "Expected exactly one running frontend container for the SQLite database" >&2
-  exit 1
-fi
-FRONTEND_CONTAINER="${FRONTEND_CONTAINERS[0]}"
-SQLITE_CONTAINER_TMP="/tmp/potapoff-trade-$STAMP-$$.db"
-
-docker exec -i \
-  -e "POTAPOFF_TRADE_DB_SOURCE=${TRADE_DB_CONTAINER_PATH:-/app/data/trade.db}" \
-  -e "POTAPOFF_TRADE_DB_BACKUP=$SQLITE_CONTAINER_TMP" \
-  "$FRONTEND_CONTAINER" node - <<'NODE'
-const fs = require("node:fs");
-const path = require("node:path");
-const Database = require("better-sqlite3");
-
-// The temporary database may contain private wallet/analytics records.
-process.umask(0o077);
-
-const sourcePath = process.env.POTAPOFF_TRADE_DB_SOURCE;
-const backupPath = process.env.POTAPOFF_TRADE_DB_BACKUP;
-
-(async () => {
-  if (!sourcePath || !path.isAbsolute(sourcePath) ||
-      !backupPath || !path.isAbsolute(backupPath) ||
-      fs.existsSync(backupPath)) {
-    throw new Error("invalid_sqlite_backup_paths");
-  }
-  const sourceStat = fs.lstatSync(sourcePath);
-  if (!sourceStat.isFile() || sourceStat.isSymbolicLink()) {
-    throw new Error("sqlite_source_must_be_regular_file");
-  }
-
-  let source;
-  try {
-    source = new Database(sourcePath, {
-      readonly: true,
-      fileMustExist: true,
-      timeout: 10000,
-    });
-    if (source.pragma("quick_check", { simple: true }) !== "ok") {
-      throw new Error("sqlite_source_quick_check_failed");
-    }
-    await source.backup(backupPath);
-  } finally {
-    if (source) source.close();
-  }
-
-  const snapshot = new Database(backupPath, {
-    readonly: true,
-    fileMustExist: true,
-    timeout: 10000,
-  });
-  try {
-    if (snapshot.pragma("integrity_check", { simple: true }) !== "ok") {
-      throw new Error("sqlite_backup_integrity_check_failed");
-    }
-    const tables = snapshot.prepare(
-      "SELECT count(*) AS n FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-    ).get().n;
-    const stat = fs.statSync(backupPath);
-    if (!Number.isSafeInteger(tables) || tables < 1 || !stat.isFile() || stat.size <= 0) {
-      throw new Error("sqlite_backup_is_empty");
-    }
-    fs.chmodSync(backupPath, 0o600);
-    console.error("SQLITE_BACKUP_OK tables=" + tables + " bytes=" + stat.size);
-  } finally {
-    snapshot.close();
-  }
-})().catch(() => {
-  console.error("SQLite backup failed validation");
-  process.exitCode = 1;
-});
-NODE
-
-docker cp "$FRONTEND_CONTAINER:$SQLITE_CONTAINER_TMP" "$DEST/trade.db"
-test -s "$DEST/trade.db"
-chmod 0600 "$DEST/trade.db"
-docker exec "$FRONTEND_CONTAINER" rm -f "$SQLITE_CONTAINER_TMP"
-SQLITE_CONTAINER_TMP=""
-
-# The Python Intelligence worker owns a separate SQLite file in the named
-# intelligence-state volume. Use SQLite's online backup API inside the owner
-# container so committed WAL pages are included; never cp the live DB file.
-INTELLIGENCE_CONTAINER="$(
-  docker ps --filter 'name=^/potapoff-intelligence$' --format '{{.Names}}' | head -n1
-)"
-[[ -n "$INTELLIGENCE_CONTAINER" ]] || {
-  echo "Python Intelligence worker container was not found" >&2
-  exit 1
-}
-INTELLIGENCE_SQLITE_CONTAINER_TMP="/tmp/potapoff-intelligence-backup-${STAMP}-${BASHPID}.sqlite"
-docker exec -e "POTAPOFF_INTELLIGENCE_BACKUP=$INTELLIGENCE_SQLITE_CONTAINER_TMP" \
-  "$INTELLIGENCE_CONTAINER" python -c '
-import os, sqlite3, sys
-os.umask(0o077)
-source = None
-target = None
-target_path = os.environ["POTAPOFF_INTELLIGENCE_BACKUP"]
-source_path = "/var/lib/potapoff-intelligence/intelligence.sqlite3"
-try:
-    if os.path.islink(source_path) or not os.path.isfile(source_path):
-        raise RuntimeError("Python Intelligence source must be a regular file")
-    source = sqlite3.connect("file:" + source_path + "?mode=ro", uri=True)
-    if source.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-        raise RuntimeError("Python Intelligence source quick_check failed")
-    target = sqlite3.connect(target_path)
-    os.chmod(target_path, 0o600)
-    source.backup(target)
-    if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-        raise RuntimeError("SQLite online backup integrity check failed")
-    tables = target.execute(
-        "SELECT count(*) FROM sqlite_master WHERE type=char(116,97,98,108,101)"
-    ).fetchone()[0]
-    if tables < 1:
-        raise RuntimeError("Python Intelligence SQLite backup contains no tables")
-    target.close()
-    target = None
-    source.close()
-    source = None
-    with open(target_path, "rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            sys.stdout.buffer.write(chunk)
-finally:
-    if target is not None:
-        target.close()
-    if source is not None:
-        source.close()
-    try:
-        os.remove(target_path)
-    except FileNotFoundError:
-        pass
-' > "$DEST/intelligence.sqlite"
-test -s "$DEST/intelligence.sqlite"
-
-# Do not publish symlinks: they can point outside the recovery set and would
-# not be covered by the regular-file SHA256 manifest.
-unsupported_entry="$(find "$DEST" ! -type f ! -type d -print -quit)"
-if [[ -n "$unsupported_entry" ]]; then
-  echo "Backup contains a symlink or unsupported non-regular entry; refusing publication" >&2
-  exit 1
-fi
-
-# Hash the complete recovery set, not just the database dumps. Run from inside
-# the backup directory so SHA256SUMS contains stable relative paths and never
-# embeds the host's absolute deployment path.
-(
-  cd "$DEST"
-  find . -type f ! -path './SHA256SUMS' -print0 \
-    | LC_ALL=C sort -z \
-    | xargs -0 sha256sum \
-    > SHA256SUMS
-  sha256sum -c SHA256SUMS >/dev/null
-)
-
-# A verified manifest and readable pg_restore TOC do not prove that data
-# can be restored. Fail closed unless THIS exact recovery set survives the
-# isolated offline PostgreSQL restore plus all three SQLite integrity/restore checks.
-# The verifier runs with --network none, without bind-mounting live databases.
-verifier="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/verify-backup-restore.sh"
-[[ -r "$verifier" ]] || {
-  echo "Missing isolated backup restore verifier" >&2
-  exit 1
-}
-verification_log="$(mktemp)"
-if ! bash "$verifier" "$DEST" > "$verification_log" 2>&1; then
-  echo "Isolated backup restore verification failed; refusing publication" >&2
-  # Report only fixed stage markers; raw PostgreSQL diagnostics/catalogs may
-  # contain private deployment metadata and must never reach shared CI logs.
-  grep -E '^(BACKUP_MANIFEST_VERIFIED|DISPOSABLE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_ADMIN_AUDIT_SQLITE_RESTORE_OK tables=[0-9]+ rows=[0-9]+|DISPOSABLE_PG_RESTORE_OK source=(postgres|admin-postgres) tables=[0-9]+|DISPOSABLE_PG_ROLE_ACL_RESTORE_OK source=(postgres|admin-postgres) version=(16|17)|Owner/ACL mismatch after isolated role-aware restore: (postgres|admin-postgres))$' \
-    "$verification_log" >&2 || true
-  rm -f -- "$verification_log"
-  exit 1
-fi
-if ! grep -Fxq 'BACKUP_RESTORE_REHEARSAL_OK no_live_database_access=true' "$verification_log"; then
-  echo "Restore verifier returned without the expected success evidence" >&2
-  rm -f -- "$verification_log"
-  exit 1
-fi
-rm -f -- "$verification_log"
-echo "BACKUP_RESTORE_VERIFIED isolated=true" >&2
-
-mv -T -- "$DEST" "$FINAL_DEST"
-DEST="" # disarm failed-backup cleanup after verified atomic promotion
-# Do NOT prune earlier backups by age. Off-host durable copy, operator-owned
-# retention criteria and independently evidenced restore/RPO/RTO are not yet
-# established; deleting an older recoverable set here could destroy the only
-# usable recovery point. Retention remains a separately reviewed operation.
-
-echo "$FINAL_DEST"
- \
-    --format '{{.Names}}'
-)
-if [[ "${#ADMIN_CONTAINERS[@]}" -ne 1 ]]; then
+if [[ "\${#ADMIN_CONTAINERS[@]}" -ne 1 ]]; then
   echo "Expected exactly one running Admin application container for its SQLite state" >&2
   exit 1
 fi
-ADMIN_CONTAINER="${ADMIN_CONTAINERS[0]}"
-docker exec "$ADMIN_CONTAINER" python scripts/backup_admin_state_sqlite.py \
-  > "$DEST/admin-audit.db"
+ADMIN_CONTAINER="\${ADMIN_CONTAINERS[0]}"
+docker exec "$ADMIN_CONTAINER" python scripts/backup_admin_state_sqlite.py > "$DEST/admin-audit.db"
 test -s "$DEST/admin-audit.db"
 chmod 0600 "$DEST/admin-audit.db"
 
@@ -536,7 +335,7 @@ if ! bash "$verifier" "$DEST" > "$verification_log" 2>&1; then
   echo "Isolated backup restore verification failed; refusing publication" >&2
   # Report only fixed stage markers; raw PostgreSQL diagnostics/catalogs may
   # contain private deployment metadata and must never reach shared CI logs.
-  grep -E '^(BACKUP_MANIFEST_VERIFIED|DISPOSABLE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_PG_RESTORE_OK source=(postgres|admin-postgres) tables=[0-9]+|DISPOSABLE_PG_ROLE_ACL_RESTORE_OK source=(postgres|admin-postgres) version=(16|17)|Owner/ACL mismatch after isolated role-aware restore: (postgres|admin-postgres))$' \
+  grep -E '^(BACKUP_MANIFEST_VERIFIED|DISPOSABLE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_ADMIN_AUDIT_SQLITE_RESTORE_OK tables=[0-9]+ rows=[0-9]+|DISPOSABLE_PG_RESTORE_OK source=(postgres|admin-postgres) tables=[0-9]+|DISPOSABLE_PG_ROLE_ACL_RESTORE_OK source=(postgres|admin-postgres) version=(16|17)|Owner/ACL mismatch after isolated role-aware restore: (postgres|admin-postgres))$' \
     "$verification_log" >&2 || true
   rm -f -- "$verification_log"
   exit 1
