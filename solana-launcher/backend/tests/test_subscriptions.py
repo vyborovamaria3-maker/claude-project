@@ -423,6 +423,60 @@ async def test_payment_evidence_is_idempotent_and_does_not_grant_access(client, 
         assert user.subscription_expires_at is None
 
 
+
+async def test_late_payment_evidence_is_retained_for_expired_order_without_reopening(client, test_app):
+    payload = order_payload("t")
+    signature = "1" * 64
+
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=253,
+            login="late_evidence",
+            ref="ref-late-evidence",
+        ),
+    )
+    assert created.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        assert order is not None
+        order.status = "expired"
+        await session.commit()
+
+    response = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert response.status_code == 200
+    assert response.json()["order_status"] == "expired"
+    assert response.json()["settled"] is False
+
+    admin_list = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+    )
+    assert admin_list.status_code == 200
+    assert any(
+        item["order_payload"] == payload
+        and item["payment_signature"] == signature
+        and item["settled"] is False
+        for item in admin_list.json()
+    )
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        user = await session.scalar(select(User).where(User.telegram_id == "253"))
+        assert order is not None
+        assert order.status == "expired"
+        assert order.payment_signature is None
+        assert order.password_ciphertext is None
+        assert user is None
+
+
 async def test_payment_evidence_requires_a_valid_base58_signature(client):
     payload = order_payload("u")
     created = await client.post(
