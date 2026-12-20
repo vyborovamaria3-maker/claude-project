@@ -116,6 +116,12 @@ test("bounded X author metric refresh enforces as-of, threshold and minimum samp
         "small-"+i,asOf-2000+i,
       ]);
     }
+    await db.query("INSERT INTO twitter_tweets VALUES($1,$2,$3)",[
+      "partial-day","123456789",windowEnd+3_600_000,
+    ]);
+    await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES($1,0.99,$2)",[
+      "partial-day",asOf-1000,
+    ]);
     const client={async query(sql:string,params?:unknown[]){
       const result=await db.query(sql,params);return {rows:result.rows,rowCount:result.affectedRows};
     }} as unknown as PoolClient;
