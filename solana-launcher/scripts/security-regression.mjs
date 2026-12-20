@@ -243,6 +243,12 @@ assert(!/pg_dumpall -U potapoff\b/.test(productionBackupScript),
   "backup must not hard-code the default bootstrap identity");
 assert(!/-U potapoff -d potapoff/.test(productionBackupScript),
   "catalog fingerprint must not hard-code the default bootstrap identity");
+const localDeployScript = read("scripts/deploy-production-local.sh");
+assert(localDeployScript.includes('install -m 0644 "$SOURCE_ROOT/solana-launcher/scripts/grant-postgres-large-object-backup-access.sql" "$DEPLOY_DIR/scripts/grant-postgres-large-object-backup-access.sql"'),
+  "local production deployment must install the large-object ACL refresh helper beside the backup script");
+const productionWorkflow = read("../.github/workflows/potapoff-production.yml");
+assert(productionWorkflow.includes("solana-launcher/scripts/grant-postgres-large-object-backup-access.sql"),
+  "SSH production deployment must ship the large-object ACL refresh helper with the backup script");
 const migratorOwnershipGuard = read("scripts/check-postgres-migrator-ownership.sql");
 assert(migratorOwnershipGuard.includes("extension_members"), "migrator guard must identify extension-managed objects");
 assert(migratorOwnershipGuard.includes("has_non_migrator_objects"), "migrator guard must block legacy-owned application objects");
