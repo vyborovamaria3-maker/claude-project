@@ -4,7 +4,6 @@ import hmac
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -30,6 +29,7 @@ from app.services.subscriptions import (
     decrypt_order_password,
     get_subscription_order,
     get_subscription_settings,
+    record_subscription_payment_evidence,
 )
 
 router = APIRouter()
@@ -283,28 +283,14 @@ async def record_payment_evidence(
     # Only the trusted server-side verifier may report evidence. This endpoint
     # deliberately does not grant access, reopen orders, or issue refunds.
     _require_checkout_access(request)
-    order = await session.get(SubscriptionOrder, payload)
-    if order is None:
-        raise HTTPException(status_code=404, detail="Subscription order not found")
-    if order.currency not in {"SOL", "USDT"}:
-        raise HTTPException(status_code=409, detail="Order does not require payment")
-
-    key = (payload, body.payment_signature)
-    evidence = await session.get(SubscriptionPaymentEvidence, key)
-    if evidence is None:
-        evidence = SubscriptionPaymentEvidence(
-            order_payload=payload, payment_signature=body.payment_signature,
+    try:
+        evidence, order = await record_subscription_payment_evidence(
+            session, payload, body.payment_signature,
         )
-        session.add(evidence)
-        try:
-            await session.commit()
-        except IntegrityError:
-            await session.rollback()
-            evidence = await session.get(SubscriptionPaymentEvidence, key)
-            if evidence is None:
-                raise
-        await session.refresh(evidence)
-    await session.refresh(order)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return _payment_evidence_response(evidence, order)
 
 
