@@ -442,6 +442,8 @@ async def complete_subscription_order(
             raise SubscriptionPasswordError("Paid subscription has no active entitlement")
         return order, password, expires_at, True
 
+    if allow_expired_verified_evidence and order.status != "expired":
+        raise SubscriptionConflictError("Only expired checkouts can use payment recovery")
     recovering_expired_order = (
         allow_expired_verified_evidence and order.status == "expired"
     )
