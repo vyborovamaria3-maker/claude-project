@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { PgTransaction } from "./entity-registry.js";
 
 export type SocialMetricSource = "tg" | "x";
 export type SocialMetricName = "copypasta_ratio" | "scam_ratio" | "bot_ratio";
@@ -152,4 +153,43 @@ export function socialMetricObservationFingerprint(input: SocialMetricObservatio
   const value = validateSocialMetricObservation(input);
   const canonical = Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)));
   return createHash("sha256").update(JSON.stringify(canonical), "utf8").digest("hex");
+}
+
+
+/**
+ * Persist one immutable observation inside the caller's existing destination
+ * transaction. Returns true on insert and false on an identical replay.
+ * An observation ID reused with different content is a hard collision.
+ */
+export async function recordSocialMetricObservation(
+  tx: PgTransaction,
+  input: SocialMetricObservation,
+): Promise<boolean> {
+  const observation = validateSocialMetricObservation(input);
+  const fingerprint = socialMetricObservationFingerprint(observation);
+  const inserted = await tx.query(`INSERT INTO social_metric_observations (
+      observation_id,schema_version,source_system,metric,scope,subject_ref,
+      window_start,window_end,value_kind,numerator,denominator,value,
+      model_id,model_version,observed_at,computed_at,coverage_status,
+      evidence_count,supersedes_observation_id,evidence_ref,observation_sha256
+    ) VALUES (
+      $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21
+    ) ON CONFLICT (observation_id) DO NOTHING RETURNING observation_id`, [
+    observation.observationId,observation.schemaVersion,observation.sourceSystem,
+    observation.metric,observation.scope,observation.subjectRef,
+    observation.windowStart,observation.windowEnd,observation.valueKind,
+    observation.numerator,observation.denominator,observation.value,
+    observation.modelId,observation.modelVersion,observation.observedAt,
+    observation.computedAt,observation.coverageStatus,observation.evidenceCount,
+    observation.supersedesObservationId,observation.evidenceRef,fingerprint,
+  ]);
+  if (inserted.rows.length === 1) return true;
+  const previous = await tx.query(
+    "SELECT observation_sha256 FROM social_metric_observations WHERE observation_id=$1",
+    [observation.observationId],
+  );
+  if (previous.rows.length !== 1 || previous.rows[0]?.observation_sha256 !== fingerprint) {
+    throw new TypeError("Social metric observation ID collision");
+  }
+  return false;
 }
