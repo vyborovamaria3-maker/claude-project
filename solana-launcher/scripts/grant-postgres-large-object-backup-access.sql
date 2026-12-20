@@ -2,17 +2,17 @@
 -- before the scheduled backup. PostgreSQL has no default-privilege mechanism
 -- for large objects, so grants made only during provisioning become stale.
 --
--- Required psql variables: migrator_user, backup_user, readonly_user.
--- This must run as the bootstrap superuser; it never changes large-object
+-- Required psql variables: bootstrap_user, migrator_user, backup_user, readonly_user.
+-- This must run as the configured bootstrap superuser; it never changes large-object
 -- ownership and refuses unknown owners rather than silently omitting data.
 
-SELECT rolsuper AS caller_is_superuser
+SELECT (rolsuper AND rolname = :'bootstrap_user') AS caller_is_bootstrap_superuser
 FROM pg_roles
 WHERE rolname = current_user
 \gset
 \if :caller_is_superuser
 \else
-  \echo 'Large-object ACL refresh requires the bootstrap superuser'
+  \echo 'Large-object ACL refresh requires the configured bootstrap superuser'
   \quit 3
 \endif
 
