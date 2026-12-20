@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0034_payment_evidence_chain_position"
+revision = "0034_payment_chain_pos"
 down_revision = "0033_unique_payment_evidence_signature"
 branch_labels = None
 depends_on = None
