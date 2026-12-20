@@ -564,6 +564,89 @@ async def test_paid_order_only_accepts_evidence_for_its_settled_signature(client
     assert matching.json()["settled"] is True
 
 
+async def test_admin_can_recover_expired_checkout_with_on_time_finalized_evidence(
+    client, test_app
+):
+    from datetime import UTC, datetime, timedelta
+
+    from tests.conftest import TEST_SUBSCRIPTION_ADMIN_KEY
+
+    payload = order_payload("r")
+    signature = "1" * 64
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=256,
+            login="recover_order",
+            ref="ref-recover-order",
+        ),
+    )
+    assert created.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        assert order is not None
+        order.status = "expired"
+        order.expires_at = datetime.now(UTC) - timedelta(minutes=5)
+        await session.commit()
+        timely_block_time = int(order.expires_at.timestamp()) - 60
+
+    recovery_url = f"/api/v1/subscriptions/orders/{payload}/recover"
+    unauthorized = await client.post(
+        recovery_url,
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert unauthorized.status_code == 403
+
+    missing_evidence = await client.post(
+        recovery_url,
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        json={"payment_signature": signature},
+    )
+    assert missing_evidence.status_code == 409
+
+    evidence = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature, "block_time": timely_block_time, "slot": 987654},
+    )
+    assert evidence.status_code == 200
+    assert evidence.json()["after_checkout_expiry"] is False
+
+    recovered = await client.post(
+        recovery_url,
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        json={"payment_signature": signature},
+    )
+    assert recovered.status_code == 200
+    data = recovered.json()
+    assert data["status"] == "paid"
+    assert data["payment_signature"] == signature
+    assert data["password"] and len(data["password"]) == 32
+    assert data["already_paid"] is False
+    assert data["subscription_expires_at"] is not None
+
+    repeated = await client.post(
+        recovery_url,
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        json={"payment_signature": signature},
+    )
+    assert repeated.status_code == 200
+    assert repeated.json()["already_paid"] is True
+    assert repeated.json()["password"] == data["password"]
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        user = await session.scalar(select(User).where(User.telegram_id == "256"))
+        assert order is not None and order.status == "paid"
+        assert order.payment_signature == signature
+        assert user is not None and user.is_active
+        assert verify_password(data["password"], user.hashed_password)
+
+
 async def test_late_payment_evidence_is_retained_for_expired_order_without_reopening(
     client, test_app
 ):
@@ -603,6 +686,15 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
     assert response.json()["block_time"] == block_time
     assert response.json()["slot"] == 321
     assert response.json()["after_checkout_expiry"] is True
+
+    from tests.conftest import TEST_SUBSCRIPTION_ADMIN_KEY
+    late_recovery = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/recover",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        json={"payment_signature": signature},
+    )
+    assert late_recovery.status_code == 409
+    assert "after checkout expiry" in late_recovery.json()["detail"].lower()
 
     retry_evidence = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
