@@ -5,7 +5,7 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,23 @@ class SubscriptionConflictError(ValueError):
 
 class SubscriptionPasswordError(RuntimeError):
     pass
+
+
+async def _lock_payment_signature(session: AsyncSession, signature: str) -> None:
+    """Serialize claims for one chain signature across evidence and settlement tables.
+
+    The order-row lock protects retries for one checkout. This transaction-scoped
+    advisory lock additionally closes the cross-table race where one transaction
+    records evidence while another settles a different order with the same
+    signature. Hash collisions only serialize unrelated signatures; they do not
+    weaken correctness.
+    """
+    bind = session.get_bind()
+    if bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:signature, 0))"),
+            {"signature": signature},
+        )
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -302,6 +319,7 @@ async def record_subscription_payment_evidence(
             "Paid order cannot accept evidence for a different payment signature"
         )
 
+    await _lock_payment_signature(session, payment_signature)
     conflicting_evidence = await session.scalar(
         select(SubscriptionPaymentEvidence.order_payload)
         .where(SubscriptionPaymentEvidence.payment_signature == payment_signature)
@@ -408,6 +426,7 @@ async def complete_subscription_order(
         raise SubscriptionConflictError("Verified Solana payment signature is required")
 
     if completion.payment_signature:
+        await _lock_payment_signature(session, completion.payment_signature)
         signature_result = await session.execute(
             select(SubscriptionOrder.payload)
             .where(SubscriptionOrder.payment_signature == completion.payment_signature)
