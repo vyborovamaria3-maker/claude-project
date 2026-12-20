@@ -597,6 +597,23 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
     assert response.json()["order_status"] == "expired"
     assert response.json()["settled"] is False
 
+    expired_queue = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        params={"order_status": "expired", "order_payload": payload},
+    )
+    assert expired_queue.status_code == 200
+    assert len(expired_queue.json()) == 1
+    assert expired_queue.json()[0]["payment_signature"] == signature
+
+    pending_queue = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        params={"order_status": "pending"},
+    )
+    assert pending_queue.status_code == 200
+    assert all(item["order_status"] == "pending" for item in pending_queue.json())
+
     admin_list = await client.get(
         "/api/v1/subscriptions/payment-evidence",
         headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
