@@ -405,6 +405,7 @@ async def complete_subscription_order(
     *,
     encryption_key: str,
     legacy_encryption_key: str | None = None,
+    allow_expired_verified_evidence: bool = False,
 ) -> tuple[SubscriptionOrder, str, datetime, bool]:
     result = await session.execute(
         select(SubscriptionOrder).where(SubscriptionOrder.payload == payload).with_for_update()
@@ -441,12 +442,39 @@ async def complete_subscription_order(
             raise SubscriptionPasswordError("Paid subscription has no active entitlement")
         return order, password, expires_at, True
 
-    if order.status != "pending":
+    recovering_expired_order = (
+        allow_expired_verified_evidence and order.status == "expired"
+    )
+    if order.status != "pending" and not recovering_expired_order:
         raise SubscriptionConflictError("Subscription order is not payable")
 
     now = datetime.now(UTC)
     order_expires_at = _as_utc(order.expires_at)
-    if order_expires_at is None or order_expires_at <= now:
+    if recovering_expired_order:
+        if order.currency not in {"SOL", "USDT"} or not completion.payment_signature:
+            raise SubscriptionConflictError(
+                "Only verified SOL or USDT payments can recover an expired checkout"
+            )
+        if order_expires_at is None:
+            raise SubscriptionConflictError("Expired checkout has no valid expiry timestamp")
+        await _lock_payment_signature(session, completion.payment_signature)
+        evidence = await session.scalar(
+            select(SubscriptionPaymentEvidence)
+            .where(
+                SubscriptionPaymentEvidence.order_payload == payload,
+                SubscriptionPaymentEvidence.payment_signature == completion.payment_signature,
+            )
+            .with_for_update()
+        )
+        if evidence is None or evidence.block_time is None or evidence.slot is None:
+            raise SubscriptionConflictError(
+                "Recovery requires matching finalized payment evidence with chain position"
+            )
+        if evidence.block_time > int(order_expires_at.timestamp()):
+            raise SubscriptionConflictError(
+                "Payment was confirmed after checkout expiry and cannot be auto-recovered"
+            )
+    elif order_expires_at is None or order_expires_at <= now:
         order.status = "expired"
         order.updated_at = now
         await session.commit()
