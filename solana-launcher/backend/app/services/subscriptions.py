@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_password_hash
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
 from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
@@ -278,6 +279,42 @@ async def get_subscription_order(session: AsyncSession, payload: str) -> Subscri
     await _expire_pending_orders(session, payload=payload)
     await session.commit()
     return await session.get(SubscriptionOrder, payload)
+
+
+async def record_subscription_payment_evidence(
+    session: AsyncSession,
+    payload: str,
+    payment_signature: str,
+) -> tuple[SubscriptionPaymentEvidence, SubscriptionOrder]:
+    """Persist trusted on-chain evidence once without granting subscription access."""
+    order = await session.get(SubscriptionOrder, payload)
+    if order is None:
+        raise LookupError("Subscription order not found")
+    if order.currency not in {"SOL", "USDT"}:
+        raise SubscriptionConflictError("Order does not require payment")
+
+    identity = (payload, payment_signature)
+    evidence = await session.get(SubscriptionPaymentEvidence, identity)
+    if evidence is None:
+        evidence = SubscriptionPaymentEvidence(
+            order_payload=payload,
+            payment_signature=payment_signature,
+        )
+        session.add(evidence)
+        try:
+            await session.commit()
+        except IntegrityError:
+            # A concurrent verifier may have inserted the same evidence after
+            # our initial read. Re-read only after rolling back the failed
+            # transaction so the idempotent request returns the canonical row.
+            await session.rollback()
+            evidence = await session.get(SubscriptionPaymentEvidence, identity)
+            if evidence is None:
+                raise
+        await session.refresh(evidence)
+
+    await session.refresh(order)
+    return evidence, order
 
 
 async def complete_subscription_order(
