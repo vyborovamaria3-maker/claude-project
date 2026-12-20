@@ -17,7 +17,7 @@ WHERE rolname = current_user
   \echo 'Large-object ACL refresh requires the configured bootstrap superuser'
   DO $lo$ BEGIN
     RAISE EXCEPTION 'Large-object ACL refresh bootstrap identity check failed';
-  END $lo$;
+  END; $lo$;
 \endif
 
 SELECT (
@@ -37,7 +37,7 @@ SELECT (
   \echo 'Large-object ACL refresh received missing or overlapping role identities'
   DO $lo$ BEGIN
     RAISE EXCEPTION 'Large-object ACL refresh role configuration check failed';
-  END $lo$;
+  END; $lo$;
 \endif
 
 SELECT EXISTS (
@@ -50,7 +50,7 @@ SELECT EXISTS (
   \echo 'Large-object ACL refresh refused: an object is not owned by the migration role'
   DO $lo$ BEGIN
     RAISE EXCEPTION 'Large-object ACL refresh ownership check failed';
-  END $lo$;
+  END; $lo$;
 \endif
 
 BEGIN;
