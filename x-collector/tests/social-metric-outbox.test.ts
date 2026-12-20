@@ -7,7 +7,9 @@ import { emitXAuthorScamRatioObservations } from "../src/collector/persistence/s
 test("X author/day scam ratios are scoped, privacy-safe and revisioned", async () => {
   const db = new PGlite();
   const previous = process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  const previousMetrics = process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
   process.env.X_INTELLIGENCE_OUTBOX_ENABLED = "true";
+  process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED = "true";
   try {
     await db.exec(`CREATE TABLE twitter_tweets(tweet_id text PRIMARY KEY,author_id text,posted_at bigint);
       CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,
@@ -53,6 +55,8 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
   } finally {
     if (previous === undefined) delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
     else process.env.X_INTELLIGENCE_OUTBOX_ENABLED = previous;
+    if (previousMetrics === undefined) delete process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
+    else process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED = previousMetrics;
     await db.close();
   }
 });
@@ -74,6 +78,8 @@ test("bounded X author metric refresh enforces as-of, threshold and minimum samp
   const db=new PGlite();
   const previous=process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
   process.env.X_INTELLIGENCE_OUTBOX_ENABLED="true";
+  process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED="true";
+  const previousMetrics=process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
   try{
     await db.exec(`CREATE TABLE twitter_tweets(tweet_id text PRIMARY KEY,author_id text,posted_at bigint);
       CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,
@@ -114,6 +120,8 @@ test("bounded X author metric refresh enforces as-of, threshold and minimum samp
   }finally{
     if(previous===undefined)delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
     else process.env.X_INTELLIGENCE_OUTBOX_ENABLED=previous;
+    if(previousMetrics===undefined)delete process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
+    else process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED=previousMetrics;
     await db.close();
   }
 });
