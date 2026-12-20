@@ -582,9 +582,10 @@ export default function MarketOverviewPage() {
     const tick = () => {
       const now = Date.now();
       setQuoteClock(now);
-      if (document.visibilityState !== "visible") return;
       const current = marketState.current;
-      if (shouldRefreshMarketOverview(current.data, current.isFetching, now)) {
+      if (shouldRefreshMarketOverview(
+        current.data, current.isFetching, now, document.visibilityState === "visible",
+      )) {
         void refreshMarket.current().catch(() => undefined);
       }
     };
