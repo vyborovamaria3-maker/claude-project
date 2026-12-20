@@ -9,6 +9,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_order_audit_event import SubscriptionOrderAuditEvent
 from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.user import User
 from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
@@ -509,6 +510,11 @@ async def test_postgres_concurrent_payment_evidence_is_idempotent():
                 )
             )
             await session.execute(
+                delete(SubscriptionOrderAuditEvent).where(
+                    SubscriptionOrderAuditEvent.order_payload == payload
+                )
+            )
+            await session.execute(
                 delete(SubscriptionOrder).where(SubscriptionOrder.payload == payload)
             )
             await session.execute(delete(User).where(User.email == login))
@@ -818,6 +824,16 @@ async def test_postgres_concurrent_admin_recovery_is_idempotent():
             assert persisted_order is not None
             assert persisted_order.status == "paid"
             assert persisted_order.payment_signature == signature
+            audit_events = (
+                await session.scalars(
+                    select(SubscriptionOrderAuditEvent).where(
+                        SubscriptionOrderAuditEvent.order_payload == payload
+                    )
+                )
+            ).all()
+            assert len(audit_events) == 1
+            assert audit_events[0].event_type == "admin_recovery_settled"
+            assert audit_events[0].payment_signature == signature
             assert persisted_user is not None and persisted_user.is_active
     finally:
         async with sessions() as session:
