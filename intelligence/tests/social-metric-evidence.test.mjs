@@ -116,3 +116,26 @@ test("fingerprint changes when a correction supersedes the original observation"
   };
   assert.notEqual(socialMetricObservationFingerprint(base), socialMetricObservationFingerprint(corrected));
 });
+
+test("supports cumulative author metrics without pretending they are token-day metrics", () => {
+  const authorLifetime = {
+    ...base,
+    observationId: "x:author:123:scam:lifetime:v1",
+    sourceSystem: "x",
+    metric: "scam_ratio",
+    scope: "author_lifetime",
+    subjectRef: "x:author:123",
+    windowStart: null,
+    windowEnd: null,
+    numerator: 2,
+    denominator: 20,
+    value: 0.1,
+    observedAt: "2026-10-23T00:05:00Z",
+    computedAt: "2026-10-23T00:04:00Z",
+    evidenceRef: "x:author-reputation:123",
+  };
+  assert.equal(validateSocialMetricObservation(authorLifetime).scope, "author_lifetime");
+  assert.throws(() => validateSocialMetricObservation({
+    ...authorLifetime, windowStart: "2026-10-22T00:00:00Z",
+  }), /must not declare an aggregate window/);
+});
