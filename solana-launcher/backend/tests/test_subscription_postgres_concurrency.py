@@ -214,6 +214,116 @@ async def test_postgres_payment_completion_races_checkout_replacement_without_de
         await engine.dispose()
 
 
+
+@pytest.mark.asyncio
+async def test_postgres_two_paid_orders_for_one_user_stack_entitlements_once():
+    """Different checkout rows must serialize on the user row without losing extensions."""
+    database_url = _disposable_ci_database_url()
+
+    engine = create_async_engine(database_url, pool_size=5, max_overflow=0)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid4().hex
+    login = f"pg{suffix[:20]}"
+    telegram_user_id = int(suffix[:12], 16) + 1
+    first_payload = f"sub:{uuid4().hex}"
+    second_payload = f"sub:{uuid4().hex}"
+    first_signature = f"pg-renewal-first-{suffix}"
+    second_signature = f"pg-renewal-second-{suffix}"
+
+    def order_input(payload: str, reference_suffix: str) -> SubscriptionOrderCreate:
+        reference = f"pgrenew-{suffix[:20]}-{reference_suffix}"
+        return SubscriptionOrderCreate(
+            payload=payload,
+            telegram_user_id=telegram_user_id,
+            username="postgres-renewal",
+            login=login,
+            currency="SOL",
+            total_amount=250_000_000,
+            access_days=30,
+            recipient_wallet=RECIPIENT,
+            payment_reference=reference,
+            payment_url=f"solana:{RECIPIENT}?reference={reference}",
+        )
+
+    async def settle(payload: str, signature: str) -> str:
+        async with sessions() as session:
+            order, _, expires_at, already_paid = await complete_subscription_order(
+                session,
+                payload,
+                SubscriptionOrderComplete(
+                    password="R" * 32,
+                    payment_signature=signature,
+                ),
+                encryption_key=f"pg-renewal-key-{suffix}",
+            )
+            assert order.status == "paid"
+            assert already_paid is False
+            return expires_at.isoformat()
+
+    try:
+        async with sessions() as session:
+            session.add(User(
+                email=login,
+                telegram_id=str(telegram_user_id),
+                is_active=True,
+            ))
+            await session.commit()
+
+        async with sessions() as session:
+            await create_subscription_order(session, order_input(first_payload, "first"))
+        first_expiry = await settle(first_payload, first_signature)
+
+        async with sessions() as session:
+            await create_subscription_order(session, order_input(second_payload, "second"))
+
+        # Two independent order locks contend on the same user row. The first
+        # payment's idempotent retry must not extend the entitlement a second time.
+        async def retry_first() -> str:
+            async with sessions() as session:
+                order, _, expiry, already_paid = await complete_subscription_order(
+                    session,
+                    first_payload,
+                    SubscriptionOrderComplete(
+                        password="X" * 32,
+                        payment_signature=first_signature,
+                    ),
+                    encryption_key=f"pg-renewal-key-{suffix}",
+                )
+                assert order.status == "paid"
+                assert already_paid is True
+                return expiry.isoformat()
+
+        results = await asyncio.wait_for(
+            asyncio.gather(
+                retry_first(),
+                settle(second_payload, second_signature),
+            ),
+            timeout=20,
+        )
+        assert results[0] == results[1]
+
+        from datetime import datetime, timedelta
+
+        async with sessions() as session:
+            user = await session.scalar(select(User).where(User.email == login))
+            first = await session.get(SubscriptionOrder, first_payload)
+            second = await session.get(SubscriptionOrder, second_payload)
+            assert user is not None and user.subscription_expires_at is not None
+            assert first is not None and first.status == "paid"
+            assert second is not None and second.status == "paid"
+            assert user.subscription_expires_at == (
+                datetime.fromisoformat(first_expiry) + timedelta(days=30)
+            )
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(SubscriptionOrder).where(SubscriptionOrder.login == login)
+            )
+            await session.execute(delete(User).where(User.email == login))
+            await session.commit()
+        await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_postgres_concurrent_payment_evidence_is_idempotent():
     """Concurrent verifier retries must converge on one durable evidence row."""
