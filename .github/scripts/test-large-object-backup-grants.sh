@@ -10,7 +10,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-docker run -d --rm --network none --name "$container" postgres:16-alpine >/dev/null
+docker run -d --rm --network none --name "$container" \
+  -e POSTGRES_PASSWORD=ci-large-object-bootstrap-password \
+  postgres:16-alpine >/dev/null
 ready=0
 for _ in $(seq 1 60); do
   if docker exec "$container" pg_isready -U postgres -d postgres >/dev/null 2>&1; then
