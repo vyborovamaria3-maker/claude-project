@@ -363,6 +363,12 @@ async def test_payment_evidence_is_idempotent_and_does_not_grant_access(client, 
     assert created.json()["status"] == "pending"
 
     evidence_url = f"/api/v1/subscriptions/orders/{payload}/payment-evidence"
+    unauthorized = await client.post(
+        evidence_url,
+        json={"payment_signature": signature},
+    )
+    assert unauthorized.status_code == 403
+
     first = await client.post(
         evidence_url,
         headers=INTERNAL_HEADERS,
