@@ -234,7 +234,7 @@ for source in postgres admin-postgres; do
         (table_name='tokens' AND column_name IN ('id','mint_address','status')) OR
         (table_name='wallets' AND column_name IN ('id','wallet_address'))
        )")"
-    [[ "$schema_contract" == 18 ]] || {
+    [[ "$schema_contract" == 8 ]] || {
       echo "Restored product database lacks critical application schema" >&2
       exit 1
     }
@@ -251,7 +251,7 @@ for source in postgres admin-postgres; do
         (table_name='admin_security_sessions' AND column_name IN ('nonce','username')) OR
         (table_name='revoked_admin_sessions' AND column_name IN ('nonce','expires_at','revoked_at'))
        )")"
-    [[ "$schema_contract" == 8 ]] || {
+    [[ "$schema_contract" == 18 ]] || {
       echo "Restored Admin database lacks critical application schema" >&2
       exit 1
     }
