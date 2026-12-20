@@ -1,0 +1,7 @@
+{
+  "db": {
+    "retryAttempts": 3,
+    "retryBaseMs": 100,
+    "retryMaxMs": 2000
+  }
+}

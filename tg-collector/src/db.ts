@@ -60,3 +60,36 @@ export async function migrate(): Promise<void> {
     client.release();
   }
 }
+
+/**
+ * Read-only migration preflight for scheduled jobs. Unlike migrate(), this
+ * never creates the ledger or applies SQL; every checked-in migration must
+ * already be present with its original checksum.
+ */
+export async function assertMigrationsCurrent(): Promise<void> {
+  const client = await pool.connect();
+  try {
+    const ledger = await client.query<{ present: boolean }>(
+      "SELECT to_regclass('schema_migrations') IS NOT NULL AS present"
+    );
+    if (!ledger.rows[0]?.present) throw new Error("tg_migration_ledger_missing");
+
+    const directory = new URL("../sql/", import.meta.url);
+    const names = (await readdir(directory))
+      .filter((name) => /^\d{3}_[a-z0-9_]+\.sql$/i.test(name))
+      .sort((a, b) => a.localeCompare(b, "en"));
+    const applied = await client.query<MigrationRow>(
+      "SELECT name, checksum FROM schema_migrations ORDER BY name"
+    );
+    const checksums = new Map(applied.rows.map((row) => [row.name, row.checksum.trim()]));
+
+    for (const name of names) {
+      const sql = await readFile(new URL(name, directory), "utf8");
+      const existing = checksums.get(name);
+      if (!existing) throw new Error("tg_migration_pending");
+      assertMigrationChecksum(name, existing, migrationChecksum(sql));
+    }
+  } finally {
+    client.release();
+  }
+}
