@@ -102,6 +102,7 @@ function verifiedSolTransfer(inner = false, netCredit = 1_000_000_000) {
   };
   return {
     blockTime: Math.floor(Date.now() / 1000),
+    slot: 1,
     meta: {
       err: null,
       preBalances: [2_000_000_000, 0],
@@ -156,7 +157,7 @@ describe("findVerifiedSolanaPayment signature pagination and reference binding",
 
     const result = await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString()));
 
-    expect(result).toBe(paymentSignature);
+    expect(result).toEqual({ signature: paymentSignature, blockTime: now, slot: 1 });
     expect(signaturesSpy).toHaveBeenCalledTimes(2);
     expect(signaturesSpy.mock.calls[1][1]?.before).toBe("filler-99");
   });
@@ -188,7 +189,7 @@ describe("findVerifiedSolanaPayment signature pagination and reference binding",
 
     const result = await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString()));
 
-    expect(result).toBe(paymentSignature);
+    expect(result).toEqual({ signature: paymentSignature, blockTime: now, slot: 1 });
   });
 
   it("rejects a reference that appears in another instruction but not the matching transfer", async () => {
@@ -323,7 +324,7 @@ describe("finalized payment evidence", () => {
     } as never);
     vi.spyOn(Connection.prototype, "getParsedTransaction").mockResolvedValue(verifiedSolTransfer());
     expect(await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString())))
-      .toBe(paymentSignature);
+      .toEqual({ signature: paymentSignature, blockTime: now, slot: 1 });
   });
 
   it("rejects a reference bound to a transfer of the wrong amount", async () => {
@@ -397,6 +398,7 @@ describe("USDT finalized transfer evidence", () => {
     } as never);
     vi.spyOn(Connection.prototype, "getParsedTransaction").mockResolvedValue({
       blockTime: fixtureNow,
+      slot: 1,
       transaction: { message: { instructions: [] } },
       meta: {
         err: null, preTokenBalances: [balance],
@@ -413,7 +415,7 @@ describe("USDT finalized transfer evidence", () => {
   }
 
   it.each([true, false])("accepts exact referenced SPL payment (checked=%s)", async (checked) => {
-    expect(await fixture({ checked })).toBe(paymentSignature);
+    expect(await fixture({ checked })).toEqual({ signature: paymentSignature, blockTime: fixtureNow, slot: 1 });
   });
 
   it.each([
