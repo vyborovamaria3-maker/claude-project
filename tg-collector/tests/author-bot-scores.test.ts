@@ -51,6 +51,7 @@ test("author score refresh is bounded, stable-ID-only, deletion-aware and local 
   assert.deepEqual(result, { scored: 1 });
   const select = calls.find((call) => call.sql.includes("WITH eligible AS"))!;
   assert.match(select.sql, /m\.deleted_at IS NULL/);
+  assert.match(select.sql, /CASE WHEN fp\.cluster_id IS NOT NULL THEN fp\.fingerprint END/);
   assert.match(select.sql, /m\.sender_id ~ '\^\[1-9\]\[0-9\]\{0,24\}\$'/);
   assert.match(select.sql, /m\.posted_at <= \$1::timestamptz/);
   assert.match(select.sql, /LIMIT 10000/);
