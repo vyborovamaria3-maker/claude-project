@@ -5,6 +5,7 @@ from sqlalchemy.dialects import postgresql
 
 from app.core.security import verify_password
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_order_audit_event import SubscriptionOrderAuditEvent
 from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.user import User
 from tests.conftest import TEST_SUBSCRIPTION_ADMIN_KEY, TEST_SUBSCRIPTION_INTERNAL_KEY
@@ -585,6 +586,11 @@ async def test_admin_can_recover_expired_checkout_with_on_time_finalized_evidenc
     )
     assert created.status_code == 201
 
+    audit_url = f"/api/v1/subscriptions/orders/{payload}/audit-events"
+    assert (await client.get(audit_url)).status_code == 403
+    assert (
+        await client.get(audit_url, headers=INTERNAL_HEADERS)
+    ).status_code == 403
     recovery_url = f"/api/v1/subscriptions/orders/{payload}/recover"
     legacy_pending_evidence = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
@@ -652,11 +658,39 @@ async def test_admin_can_recover_expired_checkout_with_on_time_finalized_evidenc
     assert repeated.json()["already_paid"] is True
     assert repeated.json()["password"] == data["password"]
 
+    audit = await client.get(
+        audit_url,
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+    )
+    assert audit.status_code == 200
+    assert len(audit.json()) == 1
+    audit_event = audit.json()[0]
+    assert audit_event["event_type"] == "admin_recovery_settled"
+    assert audit_event["actor"] == "subscription_admin_api_key"
+    assert audit_event["payment_signature"] == signature
+    assert audit_event["block_time"] == timely_block_time
+    assert audit_event["slot"] == 987654
+    assert "password" not in audit_event
+
+    missing_order_audit = await client.get(
+        f"/api/v1/subscriptions/orders/{order_payload('x')}/audit-events",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+    )
+    assert missing_order_audit.status_code == 404
+
     async with test_app.state.sessionmaker() as session:
         order = await session.get(SubscriptionOrder, payload)
         user = await session.scalar(select(User).where(User.telegram_id == "256"))
         assert order is not None and order.status == "paid"
         assert order.payment_signature == signature
+        audit_rows = (
+            await session.scalars(
+                select(SubscriptionOrderAuditEvent).where(
+                    SubscriptionOrderAuditEvent.order_payload == payload
+                )
+            )
+        ).all()
+        assert len(audit_rows) == 1
         assert user is not None and user.is_active
         assert verify_password(data["password"], user.hashed_password)
 
