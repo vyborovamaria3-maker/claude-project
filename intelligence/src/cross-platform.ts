@@ -576,6 +576,7 @@ export async function refreshTokenDailyCrossPlatform(
       AND metric.window_end=(($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
       AND metric.observed_at<=$3::timestamptz
       AND metric.created_at<=$3::timestamptz
+      AND metric.coverage_status='complete'
       AND NOT EXISTS (
         SELECT 1 FROM social_metric_observations correction
         WHERE correction.supersedes_observation_id=metric.observation_id
