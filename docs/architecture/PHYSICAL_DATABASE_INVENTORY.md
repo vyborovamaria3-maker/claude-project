@@ -9,6 +9,8 @@ Do not translate repository services, Compose files, environment examples, datab
 
 ## Application database registry
 
+The nine core rows below are supplemented by one **conditional legacy** file-backed Admin store (DB-10). It is intentionally not counted as a confirmed active database: current code includes a compatibility/backup path, while the live file's existence and active use must be checked on the operator host.
+
 | ID | Domain / owner | Logical store and engine | Repository evidence | Current physical placement / live status |
 |---|---|---|---|---|
 | DB-01 | POTAPoff product backend, workers and frontend | PostgreSQL 16; database `potapoff`; Compose volume `postgres-data` | `solana-launcher/docker-compose.production.yml`, `solana-launcher/docker-compose.yml`; production app DSNs target service `postgres` / DB `potapoff` | Production host, cluster identity, volume ID, running state and owner **UNKNOWN**. The two Compose files are deployment definitions, not proof of two instances. |
@@ -20,8 +22,9 @@ Do not translate repository services, Compose files, environment examples, datab
 | DB-07 | Blockchain / trade analytics | SQLite `trade.db`, WAL-aware online backup required | `docs/architecture/DATA_CONTRACTS.md`; `solana-launcher` frontend mounts `/app/data/trade.db`; central backup uses SQLite Online Backup API | Actual host/volume/file, active writer, row counts and authority relative to other copies **UNKNOWN**. Resolve the previously flagged `trade.db` authority ambiguity from the operator host. |
 | DB-08 | Memecoin Intelligence | PostgreSQL 16; default logical DB `memecoin`; Compose volume `postgres_data` | `memecoin-intelligence/docker-compose.production.yml`, `.env.example` | Whether deployed, host/cluster identity, volume, version, data owner and independent backup **UNKNOWN**. |
 | DB-09 | Subscription service | PostgreSQL 16; default logical DB `solsub`; Compose volume `postgres_data` | `solana-subscription-service/docker-compose.prod.yml`, `.env.example` | Whether deployed, host/cluster identity, volume, version, data owner and independent backup **UNKNOWN**. |
+| DB-10 | Admin legacy audit/session state (conditional) | SQLite `audit.db`; configured default `/var/lib/potapoff-admin/audit.db`; volume `admin-state` | `admin-site/docker-compose.yml` sets `ADMIN_AUDIT_DB`; `admin-site/app/audit.py` implements `admin_audit` and `revoked_admin_sessions`; `admin-site/deploy/production-deploy.sh` conditionally snapshots it using `scripts/backup_admin_state_sqlite.py` during deployment | Legacy/compatibility state; live file existence, active runtime use, migration completion and authority **UNKNOWN**. Do not assume active or empty. It is distinct from `admin-postgres-state` and Python `intelligence-state`.
 
-The nine rows above are **nine code-evidenced logical stores/domains**, not nine confirmed physical production instances. DB-04, DB-05 and DB-06 have no production placement established by these repository files. DB-01/02/08/09 each have a Compose-defined persistent PostgreSQL volume, but their runtime existence is unverified.
+The nine core rows plus DB-10 conditional legacy file represent **nine core logical stores/domains and one additional legacy file-backed state path**, not ten confirmed physical production instances. DB-04, DB-05 and DB-06 have no production placement established by these repository files. DB-01/02/08/09 each have a Compose-defined persistent PostgreSQL volume, but their runtime existence is unverified.
 
 ## Persistent infrastructure that is not an application database
 
@@ -31,6 +34,7 @@ The nine rows above are **nine code-evidenced logical stores/domains**, not nine
 | POTAPoff RabbitMQ | `rabbitmq-data`; Celery broker | Persistent queue infrastructure; not a relational DB. Confirm queue durability, recovery and message replay expectations. |
 | Memecoin Redis | `redis_data` | Persistent cache/queue infrastructure; not a relational application DB. |
 | Subscription Redis | `redis_data`; BullMQ | Persistent queue/cache infrastructure; not a relational application DB. |
+| Admin legacy audit SQLite | `admin-state` volume mounts `/var/lib/potapoff-admin`; `ADMIN_AUDIT_DB` defaults to `audit.db`. Deployment script conditionally creates a consistent SQLite snapshot when the legacy file exists and Admin writes are stopped. | Conditional legacy/compatibility state. Verify file existence, active use and migration status; do not assume it is active or absent. |
 | Admin / Python Intelligence local files | Additional file-backed state may exist beyond the named Intelligence SQLite file | Inventory actual mounted volumes and files; do not infer their presence from a code path alone. |
 
 ## Backup coverage visible in repository code
@@ -40,6 +44,7 @@ The nine rows above are **nine code-evidenced logical stores/domains**, not nine
 | DB-01 product PostgreSQL | `solana-launcher/scripts/backup-production.sh` writes `postgres.dump`, globals and role/ACL fingerprint. | Current scheduled execution, encrypted off-host copy, restore of a real backup and measured RPO/RTO. |
 | DB-02 Admin PostgreSQL | Same central script writes `admin-postgres.dump`, globals and role/ACL fingerprint. | Same operator evidence; whether Admin backup job is currently scheduled. |
 | DB-03 Python Intelligence SQLite | Same central script uses Python SQLite backup API and stores `intelligence.sqlite`. | Current file/volume existence, off-host copy and real isolated restore. |
+| DB-10 Admin legacy audit SQLite | `admin-site/deploy/production-deploy.sh` conditionally runs `admin-site/scripts/backup_admin_state_sqlite.py` and writes `audit.db` into its deployment backup directory when the legacy file exists. | This is a separate deployment-local backup path, not part of the central four-artifact bundle. Confirm whether the legacy DB still exists, whether this deploy path still runs, and whether its artifact is encrypted/off-host/retained/restorable. |
 | DB-07 Blockchain SQLite | Same central script uses better-sqlite3 Online Backup API and stores `trade.db`. | Current file authority, source host/volume, independent backup and real restore. |
 | DB-05 X Collector | `x-collector/scripts/backup-windows.ps1` implements a custom-format PostgreSQL backup path. | Whether Windows scheduled task is installed/enabled, last successful run, remote copy and real restore. |
 | DB-06 TG Collector | `tg-collector/scripts/backup.sh` implements custom-format dump, TOC check and optional Rclone copy. | Whether the job runs, remote is configured, retention is effective and real restore passed. |
@@ -77,6 +82,7 @@ Run only on the authorized operator host(s), read-only first. Do not paste secre
 - Actual current data authority for `trade.db`: **UNKNOWN**.
 - X Collector `x_collector` emptiness/row-count question: **UNRESOLVED**.
 - Current backup freshness, encryption, off-host durability and per-store coverage: **NOT VERIFIED**.
+- Admin legacy `audit.db` existence, migration state and off-host coverage: **UNKNOWN / NOT VERIFIED**.
 - Real isolated restore of independent encrypted off-host copy: **NOT RUN**.
 - Application/worker credential recovery validation: **NOT RUN**.
 - Measured RPO / RTO: **NOT MEASURED**.
