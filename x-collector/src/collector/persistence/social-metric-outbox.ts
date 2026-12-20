@@ -51,7 +51,7 @@ export async function emitXAuthorScamRatioObservations(
          AND t.posted_at >= $1::bigint - ($2::bigint * 86400000)
          AND t.posted_at <= $1::bigint
          AND tox.scored_at <= $1::bigint
-         AND tx.score_model ~ '^[A-Za-z0-9._:-]{1,64} t.author_id,(to_timestamp(t.posted_at/1000.0) AT TIME ZONE 'UTC')::date,tox.score_model
+         AND tox.score_model ~ '^[A-Za-z0-9._:-]{1,64} t.author_id,(to_timestamp(t.posted_at/1000.0) AT TIME ZONE 'UTC')::date,tox.score_model
        HAVING count(*) >= $4
      ), observations AS (
        SELECT g.*,
