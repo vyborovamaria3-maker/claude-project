@@ -235,6 +235,14 @@ assert(loRefreshIndex !== -1 && productDumpIndex !== -1 && loRefreshIndex < prod
   "large-object ACLs must refresh before the product database dump");
 assert(productionBackupScript.includes('-v bootstrap_user="$POSTGRES_BOOTSTRAP_USER"'),
   "large-object ACL refresh must bind to the configured bootstrap login");
+assert(productionBackupScript.includes('pg_dumpall -U "$POSTGRES_BOOTSTRAP_USER"'),
+  "global role metadata must be dumped using the configured bootstrap login");
+assert(productionBackupScript.includes('-U "$POSTGRES_BOOTSTRAP_USER" -d potapoff'),
+  "owner/ACL fingerprint must be captured using the configured bootstrap login");
+assert(!/pg_dumpall -U potapoff\\b/.test(productionBackupScript),
+  "backup must not hard-code the default bootstrap identity");
+assert(!/-U potapoff -d potapoff/.test(productionBackupScript),
+  "catalog fingerprint must not hard-code the default bootstrap identity");
 const migratorOwnershipGuard = read("scripts/check-postgres-migrator-ownership.sql");
 assert(migratorOwnershipGuard.includes("extension_members"), "migrator guard must identify extension-managed objects");
 assert(migratorOwnershipGuard.includes("has_non_migrator_objects"), "migrator guard must block legacy-owned application objects");
