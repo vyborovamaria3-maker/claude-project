@@ -91,6 +91,9 @@ jobs:
       - name: Run Twitter, KOL and migration regression tests
         working-directory: solana-launcher/backend
         run: pytest -q tests/test_twitter*.py tests/test_kol*.py tests/test_alembic_revision_ids.py
+      - name: Rehearse concurrent subscription checkout retries on PostgreSQL
+        working-directory: solana-launcher/backend
+        run: pytest -q tests/test_subscription_postgres_concurrency.py
 
   frontend:
     name: Frontend typecheck, regressions and build
