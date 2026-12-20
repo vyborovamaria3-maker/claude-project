@@ -5,6 +5,7 @@ import {PGlite} from "@electric-sql/pglite";
 import type {PoolClient} from "pg";
 import {
   buildXTweetOutboxEvent,emitXTweetOutbox,xIntelligenceOutboxEnabled,
+  emitXAuthorScamRatioObservations,
 } from "../src/collector/persistence/intelligence-outbox";
 
 const tweet={id:"1234567890123456789",authorId:"9223372036854775808123",
@@ -67,6 +68,62 @@ test("real PGlite: emission is atomic with source transaction and duplicates are
   } finally {
     if(old===undefined) delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
     else process.env.X_INTELLIGENCE_OUTBOX_ENABLED=old;
+    await pg.close();
+  }
+});
+
+
+test("X author scam ratios require two explicit opt-ins and stable author IDs",async()=>{
+  const pg=new PGlite();
+  const oldOutbox=process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  const oldMetrics=process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
+  const conn={query:(sql:string,params?:unknown[])=>pg.query(sql,params)} as unknown as PoolClient;
+  try{
+    await pg.exec(await fs.readFile("migrations/050_intelligence_source_outbox.sql","utf8"));
+    await pg.exec(`CREATE TABLE twitter_tweets(
+      tweet_id TEXT PRIMARY KEY,author_id TEXT,posted_at BIGINT NOT NULL
+    )`);
+    await pg.exec(`CREATE TABLE tweet_toxicity(
+      tweet_id TEXT PRIMARY KEY,scam_score NUMERIC(5,4) NOT NULL,
+      score_model TEXT NOT NULL DEFAULT 'heuristic-v1',scored_at BIGINT NOT NULL
+    )`);
+    const asOf=Date.now();
+    const postedAt=asOf-3_600_000;
+    for(let i=0;i<10;i++){
+      await pg.query("INSERT INTO twitter_tweets VALUES($1,$2,$3)",[
+        String(1000+i),"9223372036854775808123",postedAt+i,
+      ]);
+      await pg.query("INSERT INTO tweet_toxicity VALUES($1,$2,'heuristic-v1',$3)",[
+        String(1000+i),i<3?0.9:0.1,asOf-1000+i,
+      ]);
+    }
+    await pg.query("INSERT INTO twitter_tweets VALUES('2000',NULL,$1)",[postedAt]);
+    await pg.query("INSERT INTO tweet_toxicity VALUES('2000',0.99,'heuristic-v1',$1)",[asOf-1000]);
+    process.env.X_INTELLIGENCE_OUTBOX_ENABLED="true";
+    delete process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
+    assert.equal(await emitXAuthorScamRatioObservations(conn,{asOf:new Date(asOf)}),0);
+    process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED="true";
+    assert.equal(await emitXAuthorScamRatioObservations(conn,{asOf:new Date(asOf)}),1);
+    const rows=await pg.query<{payload:any}>(
+      "SELECT payload FROM outbox_events WHERE event_kind='social_metric_observed'",
+    );
+    assert.equal(rows.rows.length,1);
+    const observation=rows.rows[0]!.payload.observation;
+    assert.equal(observation.sourceSystem,"x");
+    assert.equal(observation.metric,"scam_ratio");
+    assert.equal(observation.scope,"author_window");
+    assert.equal(observation.subjectRef,"x:author:9223372036854775808123");
+    assert.equal(observation.numerator,3);
+    assert.equal(observation.denominator,10);
+    assert.equal(observation.value,0.3);
+    assert.equal(observation.coverageStatus,"unknown");
+    assert.equal(observation.modelId,null);
+    assert.match(observation.observationSha256,/^[a-f0-9]{64}$/);
+  }finally{
+    if(oldOutbox===undefined)delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+    else process.env.X_INTELLIGENCE_OUTBOX_ENABLED=oldOutbox;
+    if(oldMetrics===undefined)delete process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
+    else process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED=oldMetrics;
     await pg.close();
   }
 });
