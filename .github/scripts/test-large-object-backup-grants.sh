@@ -63,10 +63,10 @@ for role in potapoff_backup potapoff_readonly; do
   }
 done
 
-# A dump taken with the dedicated backup identity must include BLOBS DATA.
+# A dump taken with the dedicated backup identity must include  BLOBS .
 docker exec "$container" pg_dump -U potapoff_backup -d postgres -Fc > "$scratch/backup.dump"
 docker exec -i "$container" pg_restore --list < "$scratch/backup.dump" > "$scratch/toc.txt"
-grep -Fq "BLOBS DATA" "$scratch/toc.txt" || {
+grep -Fq " BLOBS " "$scratch/toc.txt" || {
   echo "Backup archive omitted large-object data" >&2
   exit 1
 }
