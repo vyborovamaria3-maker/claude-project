@@ -599,6 +599,21 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
     assert response.json()["block_time"] == 1_797_000_000
     assert response.json()["slot"] == 321
 
+    retry_evidence = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature, "block_time": 1_797_000_000, "slot": 321},
+    )
+    assert retry_evidence.status_code == 200
+    assert retry_evidence.json()["block_time"] == 1_797_000_000
+
+    conflicting_position = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature, "block_time": 1_797_000_001, "slot": 321},
+    )
+    assert conflicting_position.status_code == 409
+
     expired_queue = await client.get(
         "/api/v1/subscriptions/payment-evidence",
         headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
