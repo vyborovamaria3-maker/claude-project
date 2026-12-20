@@ -81,7 +81,7 @@
     "@heroui/theme": "^2.4.12",
     "@lightprotocol/compressed-token": "^0.23.3",
     "@lightprotocol/stateless.js": "^0.23.3",
-    "@sankyu/react-circle-flags": "^1.6.7",
+    "@sankyu/react-circle-flags": "^1.6.9",
     "@solana/spl-token": "^0.4.9",
     "@solana/wallet-adapter-base": "^0.9.27",
     "@solana/wallet-adapter-phantom": "^0.9.29",
