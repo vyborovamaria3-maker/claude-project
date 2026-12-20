@@ -21,7 +21,8 @@ export async function emitXAuthorScamRatioObservations(
   client: PoolClient,
   options: XAuthorScamMetricOptions = {},
 ): Promise<number> {
-  if (!xIntelligenceOutboxEnabled()) return 0;
+  if (!xIntelligenceOutboxEnabled() ||
+      process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED !== "true") return 0;
   const windowDays=options.windowDays??3650;
   const threshold=options.threshold??0.5;
   const minSample=options.minSample??1;
