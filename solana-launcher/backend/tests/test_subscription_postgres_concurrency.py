@@ -300,9 +300,13 @@ async def test_postgres_two_paid_orders_for_one_user_stack_entitlements_once():
             ),
             timeout=20,
         )
-        assert results[0] == results[1]
-
         from datetime import datetime, timedelta
+
+        # The idempotent retry may observe the entitlement before or after the
+        # second settlement, but it must never add another 30-day grant.
+        assert results[1] == (
+            datetime.fromisoformat(first_expiry) + timedelta(days=30)
+        ).isoformat()
 
         async with sessions() as session:
             user = await session.scalar(select(User).where(User.email == login))
