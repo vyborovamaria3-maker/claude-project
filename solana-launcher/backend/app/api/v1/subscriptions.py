@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC
 import hmac
+import secrets
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -18,6 +19,7 @@ from app.schemas.subscription import (
     SubscriptionOrderComplete,
     SubscriptionOrderCreate,
     SubscriptionOrderRead,
+    SubscriptionOrderRecover,
     SubscriptionPaymentEvidenceCreate,
     SubscriptionPaymentEvidenceRead,
     SubscriptionSettingsRead,
@@ -285,6 +287,50 @@ def _payment_evidence_response(
             and evidence.block_time > expiry_timestamp
         ),
     )
+
+
+@router.post("/orders/{payload}/recover", response_model=SubscriptionOrderRead)
+async def recover_expired_order(
+    payload: str,
+    body: SubscriptionOrderRecover,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+) -> SubscriptionOrderRead:
+    """Admin-only recovery for a timely finalized payment on an expired checkout."""
+    settings = _require_admin_access(request)
+    recovery_password = secrets.token_urlsafe(24)
+    try:
+        order, password, _expires_at, already_paid = await complete_subscription_order(
+            session,
+            payload,
+            SubscriptionOrderComplete(
+                password=recovery_password,
+                payment_signature=body.payment_signature,
+            ),
+            encryption_key=_password_encryption_key(settings),
+            legacy_encryption_key=settings.secret_key,
+            allow_expired_verified_evidence=True,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SubscriptionPasswordError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=str(exc),
+        ) from exc
+
+    try:
+        return await _as_response(
+            session,
+            order,
+            settings=settings,
+            already_paid=already_paid,
+            password=password,
+        )
+    except SubscriptionConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @router.post("/orders/{payload}/payment-evidence", response_model=SubscriptionPaymentEvidenceRead)
