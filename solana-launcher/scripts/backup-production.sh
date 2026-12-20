@@ -524,7 +524,7 @@ fi
 
 # A verified manifest and readable pg_restore TOC do not prove that data
 # can be restored. Fail closed unless THIS exact recovery set survives the
-# isolated offline PostgreSQL restore plus both SQLite integrity checks.
+# isolated offline PostgreSQL restore plus all three SQLite integrity/restore checks.
 # The verifier runs with --network none, without bind-mounting live databases.
 verifier="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/verify-backup-restore.sh"
 [[ -r "$verifier" ]] || {
