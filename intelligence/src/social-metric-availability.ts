@@ -49,7 +49,7 @@ export async function getSocialMetricAvailability(
     WITH expected(source_system,metric,scope,producer_status) AS (
       VALUES
         ('tg','copypasta_ratio','channel_day','verified'),
-        ('x','scam_ratio','author_window','verified'),
+        ('x','scam_ratio','author_window','unverified'),
         ('x','bot_ratio','author_window','unverified')
     ),
     days AS (
