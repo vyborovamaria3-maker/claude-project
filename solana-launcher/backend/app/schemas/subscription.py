@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 LOGIN_RE = re.compile(r"^[A-Za-z0-9_]{4,32}$")
 
@@ -84,13 +84,11 @@ class SubscriptionPaymentEvidenceCreate(BaseModel):
     block_time: int | None = Field(default=None, ge=0)
     slot: int | None = Field(default=None, ge=0)
 
-    @field_validator("slot")
-    @classmethod
-    def require_chain_position_pair(cls, value: int | None, info):
-        block_time = info.data.get("block_time")
-        if (value is None) != (block_time is None):
+    @model_validator(mode="after")
+    def require_chain_position_pair(self):
+        if (self.block_time is None) != (self.slot is None):
             raise ValueError("block_time and slot must be supplied together")
-        return value
+        return self
 
 
 class SubscriptionPaymentEvidenceRead(BaseModel):
