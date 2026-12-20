@@ -5,6 +5,7 @@
 const path = require("node:path");
 const { gunzipSync } = require("node:zlib");
 const { SOURCE_BITS, isSolanaAddress } = require("./blockchain-seed-core.cjs");
+const { buildWalletFlowGraph } = require("./blockchain-wallet-flow-graph.cjs");
 const MAX_PAYLOAD = 512 * 1024;
 
 function integer(value) {
@@ -174,7 +175,8 @@ function aggregateTarget(db, target, options) {
 
 function buildReport(db, input = {}) {
   const options = { since: null, until: null, maxEvents: 10000, limit: 50, offset: 0,
-    staleMs: 24 * 3600000, maxBytes: 64 * 1024 * 1024, now: Date.now(), includeInactive: false, kind: null, address: null, ...input };
+    staleMs: 24 * 3600000, maxBytes: 64 * 1024 * 1024, now: Date.now(), includeInactive: false, kind: null, address: null,
+    includeWalletGraph: false, graphWalletLimit: 100, graphMaxEvents: 1000, graphMaxBytes: 16 * 1024 * 1024, ...input };
   options.remainingBytes = options.maxBytes;
   for (const key of ["maxEvents", "limit", "offset", "staleMs", "now", "maxBytes"]) {
     if (!Number.isSafeInteger(options[key]) || options[key] < (key === "offset" || key === "now" ? 0 : 1)) throw new Error("Invalid " + key);
@@ -182,6 +184,9 @@ function buildReport(db, input = {}) {
   if (options.limit > 500 || options.maxEvents > 100000) throw new Error("Report limit too large");
   if (options.maxBytes > 64 * 1024 * 1024) throw new Error("Payload budget too large");
   if (options.limit * options.maxEvents > 1000000) throw new Error("Report work budget exceeds 1000000 events; reduce limit or max-events");
+  if (!Number.isSafeInteger(options.graphWalletLimit) || options.graphWalletLimit < 1 || options.graphWalletLimit > 100) throw new Error("Invalid graph wallet limit");
+  if (!Number.isSafeInteger(options.graphMaxEvents) || options.graphMaxEvents < 1 || options.graphMaxEvents > 1000) throw new Error("Invalid graph max-events");
+  if (!Number.isSafeInteger(options.graphMaxBytes) || options.graphMaxBytes < 1 || options.graphMaxBytes > 16 * 1024 * 1024) throw new Error("Invalid graph max-bytes");
   for (const key of ["since", "until"]) if (options[key] !== null && (!Number.isSafeInteger(options[key]) || options[key] < 0)) throw new Error("Invalid " + key);
   if (options.since !== null && options.until !== null && options.since >= options.until) throw new Error("since must precede until");
   if (options.kind !== null && !["token", "wallet"].includes(options.kind)) throw new Error("Invalid kind");
@@ -191,7 +196,7 @@ function buildReport(db, input = {}) {
     const params = [options.includeInactive ? 1 : 0, options.kind, options.kind, options.address, options.address];
     const totalTargets = db.prepare("SELECT COUNT(*) AS n FROM chain_seed_targets " + where).get(...params).n;
     const targets = db.prepare("SELECT * FROM chain_seed_targets " + where + " ORDER BY kind,address LIMIT ? OFFSET ?").all(...params, options.limit, options.offset);
-    const report = { version: 1, generatedAtMs: options.now, evidence: "Helius parsed provider data; not independent RPC reconciliation",
+    const report = { version: 1, generatedAtMs: options.now, evidence: "Stored parsed provider observations; not independent RPC reconciliation",
       window: { sinceInclusiveSeconds: options.since, untilExclusiveSeconds: options.until },
       pagination: { totalTargets, offset: options.offset, returned: targets.length,
         nextOffset: options.offset + targets.length < totalTargets ? options.offset + targets.length : null },
@@ -203,7 +208,12 @@ function buildReport(db, input = {}) {
         "Swap raw token flows describe parsed legs, not holdings, prices, USD volume or realized PnL"],
       categoryCoverage: Object.entries(SOURCE_BITS).map(([category, bit]) => ({ category,
         ...db.prepare("SELECT COUNT(*) AS targets, COALESCE(SUM(CASE WHEN last_success_at IS NULL THEN 1 ELSE 0 END),0) AS neverCollected, COALESCE(SUM(CASE WHEN backfill_complete=0 THEN 1 ELSE 0 END),0) AS backfillPending, COALESCE(SUM(CASE WHEN possible_gap<>0 OR forward_cursor IS NOT NULL THEN 1 ELSE 0 END),0) AS catchupGaps, COALESCE(SUM(CASE WHEN last_error IS NOT NULL THEN 1 ELSE 0 END),0) AS collectorErrors FROM chain_seed_targets " + where + " AND (source_mask & ?)<>0").get(...params, bit) })),
-      targets: targets.map(target => aggregateTarget(db, target, options)) };
+      targets: targets.map(target => aggregateTarget(db, target, options)),
+      ...(options.includeWalletGraph ? { walletFlowGraph: buildWalletFlowGraph(db, {
+        since: options.since, until: options.until, maxWallets: options.graphWalletLimit,
+        maxEventsPerWallet: options.graphMaxEvents, maxBytes: options.graphMaxBytes,
+        now: options.now, staleMs: options.staleMs,
+      }) } : {}) };
     report.payloadBudget = { maxBytes: options.maxBytes, consumedBytes: options.maxBytes - options.remainingBytes };
     return JSON.parse(JSON.stringify(report, (_, value) => typeof value === "bigint" ? value.toString() : value));
   })();
@@ -211,25 +221,28 @@ function buildReport(db, input = {}) {
 
 function parseArgs(argv) {
   const flags = {};
-  const allowed = new Set(["db", "since", "until", "max-events", "limit", "offset", "stale-hours", "kind", "address"]);
+  const allowed = new Set(["db", "since", "until", "max-events", "limit", "offset", "stale-hours", "kind", "address", "graph-wallet-limit", "graph-max-events", "graph-max-bytes"]);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].slice(2);
     if (!argv[i].startsWith("--")) throw new Error("Unexpected argument");
-    if (["help", "include-inactive"].includes(key)) { flags[key] = true; continue; }
+    if (["help", "include-inactive", "wallet-graph"].includes(key)) { flags[key] = true; continue; }
     if (!allowed.has(key) || !argv[i+1] || argv[i+1].startsWith("--")) throw new Error("Unknown/missing flag: " + key);
     flags[key] = argv[++i];
   }
-  const options = { includeInactive: Boolean(flags["include-inactive"]) };
+  const options = { includeInactive: Boolean(flags["include-inactive"]), includeWalletGraph: Boolean(flags["wallet-graph"]) };
   for (const [flag, key] of [["since", "since"], ["until", "until"], ["max-events", "maxEvents"], ["limit", "limit"], ["offset", "offset"]]) {
     if (flags[flag] !== undefined) options[key] = Number(flags[flag]);
   }
   if (flags["stale-hours"] !== undefined) options.staleMs = Number(flags["stale-hours"]) * 3600000;
+  if (flags["graph-wallet-limit"] !== undefined) options.graphWalletLimit = Number(flags["graph-wallet-limit"]);
+  if (flags["graph-max-events"] !== undefined) options.graphMaxEvents = Number(flags["graph-max-events"]);
+  if (flags["graph-max-bytes"] !== undefined) options.graphMaxBytes = Number(flags["graph-max-bytes"]);
   for (const key of ["kind", "address"]) if (flags[key]) options[key] = flags[key];
   return { dbPath: path.resolve(flags.db || path.join(process.cwd(), "data/trade.db")), help: flags.help, options };
 }
 function main(argv) {
   const args = parseArgs(argv);
-  if (args.help) return console.log("Read-only Solana seed analytics JSON\n--db <existing trade.db> --kind token|wallet --address <public key>\n--since <unix seconds> --until <unix seconds> --limit 50 --offset 0\n--max-events 10000 --stale-hours 24 --include-inactive");
+  if (args.help) return console.log("Read-only Solana seed analytics JSON\n--db <existing trade.db> --kind token|wallet --address <public key>\n--since <unix seconds> --until <unix seconds> --limit 50 --offset 0\n--max-events 10000 --stale-hours 24 --include-inactive\n--wallet-graph [--graph-wallet-limit 100] [--graph-max-events 1000] [--graph-max-bytes 16777216]");
   const Database = require("better-sqlite3");
   const db = new Database(args.dbPath, { readonly: true, fileMustExist: true });
   try {
