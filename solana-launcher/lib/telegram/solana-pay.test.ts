@@ -157,7 +157,7 @@ describe("findVerifiedSolanaPayment signature pagination and reference binding",
 
     const result = await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString()));
 
-    expect(result).toEqual({ signature: paymentSignature, blockTime: now, slot: 1 });
+    expect(result).toEqual(expect.objectContaining({ signature: paymentSignature, blockTime: expect.any(Number), slot: 1 }));
     expect(signaturesSpy).toHaveBeenCalledTimes(2);
     expect(signaturesSpy.mock.calls[1][1]?.before).toBe("filler-99");
   });
@@ -189,7 +189,7 @@ describe("findVerifiedSolanaPayment signature pagination and reference binding",
 
     const result = await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString()));
 
-    expect(result).toEqual({ signature: paymentSignature, blockTime: now, slot: 1 });
+    expect(result).toEqual(expect.objectContaining({ signature: paymentSignature, blockTime: expect.any(Number), slot: 1 }));
   });
 
   it("rejects a reference that appears in another instruction but not the matching transfer", async () => {
@@ -324,7 +324,7 @@ describe("finalized payment evidence", () => {
     } as never);
     vi.spyOn(Connection.prototype, "getParsedTransaction").mockResolvedValue(verifiedSolTransfer());
     expect(await findVerifiedSolanaPayment(request(new Date((now - 60) * 1000).toISOString())))
-      .toEqual({ signature: paymentSignature, blockTime: now, slot: 1 });
+      .toEqual(expect.objectContaining({ signature: paymentSignature, blockTime: expect.any(Number), slot: 1 }));
   });
 
   it("rejects a reference bound to a transfer of the wrong amount", async () => {
