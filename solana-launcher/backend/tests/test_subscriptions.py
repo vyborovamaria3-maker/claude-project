@@ -205,6 +205,44 @@ async def test_payment_signature_cannot_be_reused_for_another_order(client):
     assert still_pending.json()["status"] == "pending"
 
 
+
+async def test_settled_signature_cannot_be_recorded_as_evidence_for_another_order(client):
+    first_payload = order_payload("a")
+    second_payload = order_payload("c")
+    signature = "shared-settlement-signature"
+
+    for payload, telegram_user_id, login, reference in [
+        (first_payload, 2601, "settled_owner", "ref-settled-owner"),
+        (second_payload, 2602, "evidence_other", "ref-evidence-other"),
+    ]:
+        response = await client.post(
+            "/api/v1/subscriptions/orders",
+            headers=INTERNAL_HEADERS,
+            json=paid_order_body(
+                payload=payload,
+                telegram_user_id=telegram_user_id,
+                login=login,
+                ref=reference,
+            ),
+        )
+        assert response.status_code == 201
+
+    settled = await client.post(
+        f"/api/v1/subscriptions/orders/{first_payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "P" * 32, "payment_signature": signature},
+    )
+    assert settled.status_code == 200
+
+    replay = await client.post(
+        f"/api/v1/subscriptions/orders/{second_payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert replay.status_code == 409
+    assert "settled for another order" in replay.json()["detail"].lower()
+
+
 async def test_pending_order_expires_and_cannot_be_completed(client, test_app):
     from datetime import UTC, datetime, timedelta
 
