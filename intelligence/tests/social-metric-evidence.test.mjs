@@ -354,7 +354,7 @@ test("availability diagnostic reports per-day producer coverage without subject 
           partial_observations:"0",unknown_observations:"0",zero_denominator_observations:"0",
           evidence_count:"0",denominator_count:"0",latest_observed_at:null },
         { day:"2026-10-22",source_system:"x",metric:"scam_ratio",scope:"author_window",
-          producer_status:"verified",observations:"2",complete_observations:"2",
+          producer_status:"unverified",observations:"2",complete_observations:"2",
           partial_observations:"0",unknown_observations:"0",zero_denominator_observations:"0",
           evidence_count:"20",denominator_count:"20",latest_observed_at:"2026-10-23T00:06:00Z" },
         { day:"2026-10-22",source_system:"tg",metric:"bot_ratio",scope:"author_lifetime",
