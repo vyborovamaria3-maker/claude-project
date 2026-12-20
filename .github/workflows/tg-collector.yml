@@ -85,7 +85,7 @@ jobs:
           # checksum gate before the disposable restore target is inspected.
           cp "$archive" "$corrupt"
           sed "s|$(basename "$archive")|$(basename "$corrupt")|" "$archive.sha256" > "$corrupt.sha256"
-          printf '\\0' >> "$corrupt"
+          printf '\0' >> "$corrupt"
           if bash scripts/restore-check.sh "$corrupt"; then
             echo "ERROR: restore accepted an archive whose SHA-256 does not match" >&2
             exit 1
