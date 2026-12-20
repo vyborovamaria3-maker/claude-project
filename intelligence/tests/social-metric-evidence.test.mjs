@@ -1,0 +1,118 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  validateSocialMetricObservation,
+  socialMetricObservationFingerprint,
+} from "../dist/index.js";
+
+const base = {
+  schemaVersion: "social-metric-v1",
+  observationId: "tg:channel:123:copypasta:2026-10-22:v1",
+  sourceSystem: "tg",
+  metric: "copypasta_ratio",
+  scope: "channel_day",
+  subjectRef: "tg:source:123",
+  windowStart: "2026-10-22T00:00:00Z",
+  windowEnd: "2026-10-23T00:00:00Z",
+  valueKind: "ratio",
+  numerator: 2,
+  denominator: 10,
+  value: 0.2,
+  modelId: null,
+  modelVersion: "normalized-exact-v3",
+  observedAt: "2026-10-23T00:05:00Z",
+  computedAt: "2026-10-23T00:04:00Z",
+  coverageStatus: "complete",
+  evidenceCount: 10,
+  supersedesObservationId: null,
+  evidenceRef: "tg:metrics:channel:123:2026-10-22",
+};
+
+test("validates and canonicalizes a channel/day empirical ratio", () => {
+  const result = validateSocialMetricObservation(base);
+  assert.equal(result.value, 0.2);
+  assert.equal(result.windowStart, "2026-10-22T00:00:00.000Z");
+  assert.match(socialMetricObservationFingerprint(base), /^[a-f0-9]{64}$/);
+});
+
+test("rejects invalid numerator, denominator, and ratio mismatch", () => {
+  assert.throws(() => validateSocialMetricObservation({ ...base, numerator: 11 }), /cannot exceed/);
+  assert.throws(() => validateSocialMetricObservation({ ...base, value: 0.3 }), /must match/);
+  assert.throws(() => validateSocialMetricObservation({ ...base, denominator: 0, numerator: 0, value: 0 }), /must match/);
+});
+
+test("allows complete zero-coverage windows without manufacturing a zero ratio", () => {
+  const result = validateSocialMetricObservation({
+    ...base, numerator: 0, denominator: 0, value: null, evidenceCount: 0,
+  });
+  assert.equal(result.value, null);
+  assert.equal(result.coverageStatus, "complete");
+});
+
+test("rejects complete aggregate coverage known before the window ends", () => {
+  assert.throws(() => validateSocialMetricObservation({
+    ...base, observedAt: "2026-10-22T23:59:59Z",
+  }), /before windowEnd/);
+});
+
+test("rejects channel-level observations masquerading as token-day evidence", () => {
+  assert.throws(() => validateSocialMetricObservation({
+    ...base, scope: "token_day", subjectRef: "tg:source:123",
+  }), /canonical Solana token ID/);
+});
+
+test("accepts token/day scope only with canonical token subject", () => {
+  const result = validateSocialMetricObservation({
+    ...base,
+    observationId: "tg:token:So11111111111111111111111111111111111111112:copy:2026-10-22:v1",
+    scope: "token_day",
+    subjectRef: "solana:So11111111111111111111111111111111111111112",
+    evidenceRef: "tg:token-metrics:So11111111111111111111111111111111111111112:2026-10-22",
+  });
+  assert.equal(result.scope, "token_day");
+});
+
+test("message-level classifier outputs require model-backed probability and no aggregate window", () => {
+  const message = {
+    ...base,
+    observationId: "x:tweet:123:bot:v1",
+    sourceSystem: "x",
+    metric: "bot_ratio",
+    scope: "message",
+    subjectRef: "x:tweet:123",
+    windowStart: null,
+    windowEnd: null,
+    valueKind: "probability",
+    numerator: null,
+    denominator: null,
+    value: 0.87,
+    modelId: "x-bot-classifier",
+    modelVersion: "v2",
+    observedAt: "2026-10-22T00:01:00Z",
+    computedAt: "2026-10-22T00:00:59Z",
+    coverageStatus: "unknown",
+    evidenceCount: 1,
+    evidenceRef: "x:tweet:123",
+  };
+  assert.equal(validateSocialMetricObservation(message).value, 0.87);
+  assert.throws(() => validateSocialMetricObservation({ ...message, modelId: null }), /registered modelId/);
+  assert.throws(() => validateSocialMetricObservation({ ...message, windowStart: "2026-10-22T00:00:00Z" }), /must not declare/);
+});
+
+test("rejects non-opaque evidence references and computed timestamps after observation", () => {
+  assert.throws(() => validateSocialMetricObservation({ ...base, evidenceRef: "https://example.com/raw-message" }), /opaque reference/);
+  assert.throws(() => validateSocialMetricObservation({ ...base, computedAt: "2026-10-23T00:06:00Z" }), /after observedAt/);
+});
+
+test("fingerprint changes when a correction supersedes the original observation", () => {
+  const corrected = {
+    ...base,
+    observationId: "tg:channel:123:copypasta:2026-10-22:v2",
+    numerator: 3,
+    value: 0.3,
+    supersedesObservationId: base.observationId,
+    observedAt: "2026-10-23T00:10:00Z",
+    computedAt: "2026-10-23T00:09:00Z",
+  };
+  assert.notEqual(socialMetricObservationFingerprint(base), socialMetricObservationFingerprint(corrected));
+});
