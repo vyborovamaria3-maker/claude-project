@@ -104,9 +104,9 @@ test("refresh query separates transactions, supported swap evidence, and settled
   assert.match(aggregateSql,/metric.created_at<=\$3::timestamptz/);
   assert.match(aggregateSql,/metric.coverage_status='complete'/);
   assert.match(aggregateSql,/correction.supersedes_observation_id=metric.observation_id/);
-  assert.doesNotMatch(aggregateSql,/AVG\(.*copypasta_ratio/);
-  assert.doesNotMatch(aggregateSql,/AVG\(.*scam_ratio/);
-  assert.doesNotMatch(aggregateSql,/AVG\(.*bot_ratio/);
+  assert.doesNotMatch(aggregateSql,/payload->'copypasta_ratio'/);
+  assert.doesNotMatch(aggregateSql,/payload->'scam_ratio'/);
+  assert.doesNotMatch(aggregateSql,/payload->'bot_ratio'/);
   assert.match(aggregateSql, /fe\.max_historical_event_observed_at/);
   assert.match(aggregateSql, /inbox\.ingested_at <= \$3::timestamptz/);
   assert.match(aggregateSql, /MAX\(GREATEST\(observed_at,ingested_at\)\)/);
