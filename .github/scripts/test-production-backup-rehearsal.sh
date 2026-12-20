@@ -219,14 +219,31 @@ backup="$(bash "$root/solana-launcher/scripts/backup-production.sh")"
   echo "A successful new backup erased an older recovery point" >&2
   exit 1
 }
-[[ -s "$backup/postgres.dump" && -s "$backup/admin-postgres.dump" ]]
+for required in postgres.dump admin-postgres.dump trade.db intelligence.sqlite SHA256SUMS; do
+  [[ -s "$backup/$required" ]] || {
+    echo "Verified backup is missing required artifact: $required (backup=$backup)" >&2
+    find "$backup" -maxdepth 2 -type f -printf '%P\\n' >&2
+    exit 1
+  }
+done
+[[ -r "$backup/admin-site/.env" ]] || {
+  echo "Verified backup is missing admin-site/.env" >&2
+  exit 1
+}
 docker exec -i "$product" pg_restore --list < "$backup/postgres.dump" | grep -Fq " BLOBS " || {
   echo "Scheduled backup omitted the post-provisioning large object" >&2
   exit 1
 }
-[[ -s "$backup/trade.db" && -s "$backup/intelligence.sqlite" && -s "$backup/SHA256SUMS" && -r "$backup/admin-site/.env" ]]
-grep -Fq "  ./trade.db" "$backup/SHA256SUMS"
-grep -Fq "  ./intelligence.sqlite" "$backup/SHA256SUMS"
+grep -Fq "  ./trade.db" "$backup/SHA256SUMS" || {
+  echo "SHA256SUMS does not list trade.db" >&2
+  cat "$backup/SHA256SUMS" >&2
+  exit 1
+}
+grep -Fq "  ./intelligence.sqlite" "$backup/SHA256SUMS" || {
+  echo "SHA256SUMS does not list intelligence.sqlite" >&2
+  cat "$backup/SHA256SUMS" >&2
+  exit 1
+}
 [[ ! -e "$BACKUP_ROOT/.incomplete-" ]] || {
   echo "Incomplete backup was promoted" >&2; exit 1;
 }
