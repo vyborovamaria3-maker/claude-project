@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS social_metric_observations (
   schema_version TEXT NOT NULL CHECK (schema_version = 'social-metric-v1'),
   source_system TEXT NOT NULL CHECK (source_system IN ('tg','x')),
   metric TEXT NOT NULL CHECK (metric IN ('copypasta_ratio','scam_ratio','bot_ratio')),
-  scope TEXT NOT NULL CHECK (scope IN ('channel_day','author_window','token_day','message')),
+  scope TEXT NOT NULL CHECK (scope IN ('channel_day','author_window','author_lifetime','token_day','message')),
   subject_ref TEXT NOT NULL CHECK (length(subject_ref) BETWEEN 1 AND 256),
   window_start TIMESTAMPTZ,
   window_end TIMESTAMPTZ,
@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS social_metric_observations (
   CHECK (window_start IS NULL OR window_start < window_end),
   CHECK (
     (scope = 'message' AND window_start IS NULL AND value_kind = 'probability')
+    OR
+    (scope = 'author_lifetime' AND window_start IS NULL)
     OR
     (scope <> 'message' AND window_start IS NOT NULL)
   ),
