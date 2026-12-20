@@ -49,6 +49,7 @@
     "x-collector:reply:worker": "npm --prefix x-collector run reply:worker --",
     "x-collector:reply:telegram": "npm --prefix x-collector run reply:telegram",
     "x-collector:reply:token": "npm --prefix x-collector run reply:token --",
-    "x-collector:reply:rotate-key": "npm --prefix x-collector run reply:rotate-key"
+    "x-collector:reply:rotate-key": "npm --prefix x-collector run reply:rotate-key",
+    "runtime:check": "node scripts/check-runtime-contract.mjs"
   }
 }
