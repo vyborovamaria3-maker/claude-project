@@ -1,6 +1,6 @@
-# Social metric evidence contract (proposal)
+# Social metric evidence contract
 
-Status: design proposal; not a production schema or enabled producer.
+Status: additive implementation in PR #367; Telegram channel/day copy-ratio producer and Intelligence consumer path are implemented but remain opt-in and are not deployed.
 
 Related: #364, #174.
 
@@ -13,7 +13,7 @@ There are existing upstream metrics, but their scopes differ:
 - Telegram's `refreshTokenChannelMetrics()` in `tg-collector/src/analytics/token-intelligence.ts` computes `tg_channel_metrics_daily.copypasta_ratio` at **channel/day** scope. It is not a token-message score.
 - `tg_author_bot_scores` is declared in `tg-collector/sql/011_token_intelligence.sql`; a repository-wide search did not find a producer write. Table existence is not evidence of populated scores.
 - The inspected X Timeline outbox builder does not include a bot ratio. Any account-level bot-risk data must be traced to its actual producer and denominator before it is considered usable.
-- The inspected TG/X outbox builders do not emit scam-ratio observations.
+- No trustworthy TG/X scam-ratio producer is wired to the Intelligence outbox.
 
 A channel/day or account-level score must never be copied onto every token-linked message. Doing so falsely turns a source-wide metric into token-level evidence and biases token averages.
 
@@ -74,8 +74,8 @@ Missing observations remain NULL. A zero value is valid only when a producer has
 
 1. Trace and test the authoritative producer for each metric; document whether it is a rate, probability, or score.
 2. Add a shared typed schema and validation tests.
-3. Add a source-side outbox event in the same transaction as the source observation, with idempotent revision identity.
-4. Add destination persistence with source/scope/window uniqueness and immutable supersession.
+3. Telegram channel/day copy-ratio observations now emit a separate `social_metric_observed` source outbox event in the same transaction as the daily aggregate refresh. Event identity is revision-specific and the payload contains no message text.
+4. The Intelligence delivery path validates and persists this event into the append-only destination table; identical replay is idempotent and conflicting ID reuse fails closed.
 5. Add as-of queries that select only observations known by the requested cutoff.
 6. Update Cross-Platform scoring to consume only explicitly supported scopes. Keep channel/author metrics in their own views until token attribution is defensible.
 7. Add diagnostics by source, metric, scope, day, and NULL reason without exposing source content.
@@ -95,6 +95,8 @@ Missing observations remain NULL. A zero value is valid only when a producer has
 
 ## Implementation status
 
-The Intelligence package now contains a pure typed validator in `src/social-metric-evidence.ts`, exported from `src/index.ts`, plus an additive migration `022_social_metric_observations.sql` and unit tests in `tests/social-metric-evidence.test.mjs`.
+The Intelligence package contains the typed validator and transactional persistence function in `src/social-metric-evidence.ts`, plus migration `022_social_metric_observations.sql`. The delivery layer has a dedicated `social_metric_observed` route; it does not create a fake registry entity or Timeline event.
 
-The destination table is append-only: corrections are new observations linked by `supersedes_observation_id`. It validates scope/window, value kind, numerator/denominator consistency, model provenance for probabilities, and complete-coverage timing. It does not yet have a source outbox consumer or any enabled producer. The new migration must be applied through the repository's normal reviewed migration process; it has not been applied to a live database.
+Telegram's `refreshTokenChannelMetrics()` now emits `copypasta_ratio` at `channel_day` scope into its existing source outbox, in the same source transaction as the aggregate refresh. The payload carries exact numerator/denominator, UTC window, model version, opaque evidence reference, and `coverageStatus: unknown`. Coverage is intentionally unknown because a collected day is not proof of complete source history. The producer is still gated by `TG_INTELLIGENCE_OUTBOX_ENABLED` and is not enabled in production.
+
+Corrections are new observations linked by `supersedes_observation_id`; source revisions are idempotent, and destination persistence rejects ID/content collisions. Unit tests cover the typed producer and destination delivery. The migration has not been applied to a live database. X author/scam/bot producers, as-of query APIs, and Cross-Platform scope-aware consumption remain outstanding.
