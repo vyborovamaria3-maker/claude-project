@@ -7,8 +7,12 @@ BACKUP_ROOT="${BACKUP_ROOT:-$DEPLOY_DIR/backups}"
 ADMIN_DIR="${ADMIN_DIR:-/opt/claude-project/admin-site}"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROLE_FINGERPRINT_SQL="$SCRIPT_DIR/postgres-role-restoration-fingerprint.sql"
+LARGE_OBJECT_GRANT_SQL="$SCRIPT_DIR/grant-postgres-large-object-backup-access.sql"
 [[ -s "$ROLE_FINGERPRINT_SQL" ]] || {
   echo "Missing role/ACL fingerprint SQL next to backup script" >&2; exit 1;
+}
+[[ -s "$LARGE_OBJECT_GRANT_SQL" ]] || {
+  echo "Missing large-object ACL refresh SQL next to backup script" >&2; exit 1;
 }
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
 FINAL_DEST="$BACKUP_ROOT/$STAMP"
@@ -51,6 +55,7 @@ for file in .env.server .env.runtime backend.env docker-compose.production.yml; 
   cp -a "$DEPLOY_DIR/$file" "$DEST/"
 done
 cp -a "$ROLE_FINGERPRINT_SQL" "$DEST/"
+cp -a "$LARGE_OBJECT_GRANT_SQL" "$DEST/"
 cp -a "$DEPLOY_DIR/scripts/provision-postgres-roles.sql" "$DEST/"
 if [[ -r "$DEPLOY_DIR/.current-image-tag" ]]; then
   cp -a "$DEPLOY_DIR/.current-image-tag" "$DEST/"
@@ -81,10 +86,36 @@ POSTGRES_CONTAINER="${POSTGRES_CONTAINERS[0]}"
 
 POSTGRES_BACKUP_USER="$(sed -n 's/^POSTGRES_BACKUP_USER=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
 POSTGRES_BACKUP_PASSWORD="$(sed -n 's/^POSTGRES_BACKUP_PASSWORD=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
+POSTGRES_MIGRATOR_USER="$(sed -n 's/^POSTGRES_MIGRATOR_USER=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
+POSTGRES_READONLY_USER="$(sed -n 's/^POSTGRES_READONLY_USER=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
+POSTGRES_MIGRATOR_USER="${POSTGRES_MIGRATOR_USER:-potapoff_migrator}"
+POSTGRES_READONLY_USER="${POSTGRES_READONLY_USER:-potapoff_readonly}"
 if [[ ! "$POSTGRES_BACKUP_USER" =~ ^[a-z_][a-z0-9_]{0,62}$ || ! "$POSTGRES_BACKUP_PASSWORD" =~ ^[A-Fa-f0-9]{64}$ ]]; then
   echo "Dedicated PostgreSQL backup credentials are missing or invalid" >&2
   exit 1
 fi
+for role in "$POSTGRES_MIGRATOR_USER" "$POSTGRES_READONLY_USER"; do
+  if [[ ! "$role" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
+    echo "PostgreSQL migration/read-only role identity is invalid" >&2
+    exit 1
+  fi
+done
+if [[ "$POSTGRES_MIGRATOR_USER" == "$POSTGRES_BACKUP_USER" ||
+      "$POSTGRES_MIGRATOR_USER" == "$POSTGRES_READONLY_USER" ||
+      "$POSTGRES_BACKUP_USER" == "$POSTGRES_READONLY_USER" ]]; then
+  echo "PostgreSQL large-object role identities must be distinct" >&2
+  exit 1
+fi
+
+# Large-object ACLs do not support default privileges. Refresh SELECT for
+# every migration-owned object on EACH backup cycle, before pg_dump runs.
+# Unknown ownership fails closed; the backup role is never given broad grants.
+docker exec -i "$POSTGRES_CONTAINER" psql -X -U potapoff -d potapoff \
+  -v ON_ERROR_STOP=1 \
+  -v migrator_user="$POSTGRES_MIGRATOR_USER" \
+  -v backup_user="$POSTGRES_BACKUP_USER" \
+  -v readonly_user="$POSTGRES_READONLY_USER" \
+  < "$LARGE_OBJECT_GRANT_SQL"
 
 docker_exec_with_pgpassword "$POSTGRES_CONTAINER" "$POSTGRES_BACKUP_PASSWORD" \
   pg_dump -h 127.0.0.1 -U "$POSTGRES_BACKUP_USER" -d potapoff -Fc \
