@@ -15,13 +15,21 @@ docker run -d --rm --network none --name "$container" \
   postgres:16-alpine >/dev/null
 ready=0
 for _ in $(seq 1 60); do
-  if docker exec "$container" pg_isready -U postgres -d postgres >/dev/null 2>&1; then
+  # pg_isready on the Unix socket can observe the image's temporary init
+  # server, which is stopped before the final postmaster starts. Require the
+  # init-complete marker and a successful authenticated TCP query instead.
+  if docker logs "$container" 2>&1 | grep -Fq 'PostgreSQL init process complete; ready for start up.' &&
+     docker exec -e PGPASSWORD=ci-large-object-bootstrap-password "$container" \
+       pg_isready -h 127.0.0.1 -U postgres -d postgres >/dev/null 2>&1 &&
+     docker exec -e PGPASSWORD=ci-large-object-bootstrap-password "$container" \
+       psql -h 127.0.0.1 -X -U postgres -d postgres -Atq -v ON_ERROR_STOP=1 \
+       -c "SELECT 1" 2>/dev/null | grep -qx "1"; then
     ready=1
     break
   fi
   sleep 1
 done
-[[ "$ready" == 1 ]] || { echo "Disposable PostgreSQL did not start" >&2; exit 1; }
+[[ "$ready" == 1 ]] || { echo "Disposable PostgreSQL final postmaster did not become ready" >&2; exit 1; }
 
 # The object is deliberately created AFTER the initial role setup, reproducing
 # the gap: PostgreSQL has no ALTER DEFAULT PRIVILEGES equivalent for LOs.
