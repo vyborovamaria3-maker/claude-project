@@ -169,7 +169,7 @@ def provision_test_cluster() -> None:
     try:
         provision()
     except RuntimeError as exc:
-        assert "privileged PostgreSQL role" in str(exc), str(exc)
+        assert "superuser" in str(exc), str(exc)
     else:
         raise AssertionError("Provisioner accepted an existing superuser target role")
     with psycopg.connect(BOOTSTRAP_ADMIN_DB) as bootstrap:
