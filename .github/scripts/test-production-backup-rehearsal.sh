@@ -220,7 +220,7 @@ backup="$(bash "$root/solana-launcher/scripts/backup-production.sh")"
   exit 1
 }
 [[ -s "$backup/postgres.dump" && -s "$backup/admin-postgres.dump" ]]
-docker exec -i "$product" pg_restore --list < "$backup/postgres.dump" | grep -Fq "BLOBS DATA" || {
+docker exec -i "$product" pg_restore --list < "$backup/postgres.dump" | grep -Fq " BLOBS " || {
   echo "Scheduled backup omitted the post-provisioning large object" >&2
   exit 1
 }
