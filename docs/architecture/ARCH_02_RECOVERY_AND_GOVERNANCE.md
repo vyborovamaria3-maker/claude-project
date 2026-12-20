@@ -130,9 +130,10 @@ Until that approval, merging release-workflow corrections can still publish imag
 ## 8. Unified recovery set and source-to-consumer rehearsal — 2026-10-31 (Draft PR #212)
 
 This section supersedes the historical statements above that the central
-POTAPoff backup omitted SQLite stores. The existing main-branch bundle keeps the Blockchain and Python Intelligence
-SQLite databases distinct. PR #369 proposes a third SQLite artifact for Admin
-operational audit/control state; that proposed change is not merged or deployed.
+POTAPoff backup omitted SQLite stores. The existing main-branch bundle keeps the
+Blockchain and Python Intelligence SQLite databases distinct. PR #369 proposes
+a third SQLite artifact for Admin operational audit/control state; that proposed
+change is not merged or deployed.
 
 ### Central POTAPoff backup contents
 
