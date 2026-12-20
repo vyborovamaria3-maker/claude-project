@@ -121,7 +121,7 @@ export async function checkDestination(pool,options={}){
     to_regclass('entity_evidence') IS NOT NULL AS evidence,
     to_regclass('timeline_events') IS NOT NULL AS timeline,
     to_regclass('token_link_observations') IS NOT NULL AS token_links,
-    to_regclass('blockchain_swap_evidence_revisions') IS NOT NULL AS blockchain_revisions,
+    to_regclass('blockchain_swap_evidence_revisions') IS NOT NULL AS blockchain_revisions,\n    to_regclass('social_metric_observations') IS NOT NULL AS social_metric_observations,\n    EXISTS (SELECT 1 FROM model_registry WHERE model_id='tg-author-bot-score' AND task='bot_score') AS tg_bot_score_model,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
       AND attname='payload_sha256' AND NOT attisdropped) AS inbox_fingerprint,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
