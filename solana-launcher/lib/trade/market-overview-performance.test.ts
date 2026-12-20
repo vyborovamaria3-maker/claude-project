@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { solQuoteCacheControl, solQuoteStatus } from "../market-quote";
+import { shouldRefreshMarketOverview, solQuoteCacheControl, solQuoteStatus } from "../market-quote";
 
 type TradeDb = ReturnType<typeof import("./db")["getDb"]>;
 
@@ -148,4 +148,20 @@ describe("SOL quote provenance", () => {
     expect(solQuoteCacheControl(false, 90_000, now)).toBe("public, max-age=20");
     expect(solQuoteCacheControl(true, 90_000, now)).toBe("no-store");
   });
+
+  it("refreshes when quote or market snapshot expires, but never overlaps or polls in background", () => {
+    const now = 100_000;
+    const fresh = { meta: { updatedAt: 95_000, solPriceUpdatedAt: 90_000 } };
+
+    expect(shouldRefreshMarketOverview(null, false, now)).toBe(true);
+    expect(shouldRefreshMarketOverview(fresh, false, now)).toBe(false);
+    expect(shouldRefreshMarketOverview(
+      { meta: { updatedAt: 95_000, solPriceUpdatedAt: 69_999 } }, false, now,
+    )).toBe(true);
+    expect(shouldRefreshMarketOverview(
+      { meta: { updatedAt: 70_000, solPriceUpdatedAt: 90_000 } }, false, now,
+    )).toBe(true);
+    expect(shouldRefreshMarketOverview(fresh, true, now)).toBe(false);
+  });
+
 });
