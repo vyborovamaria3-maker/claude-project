@@ -1,6 +1,6 @@
 "use client";
 
-import { solQuoteStatus } from "@/lib/market-quote";
+import { shouldRefreshMarketOverview, solQuoteStatus } from "@/lib/market-quote";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@/lib/react-query";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -584,9 +584,7 @@ export default function MarketOverviewPage() {
       setQuoteClock(now);
       if (document.visibilityState !== "visible") return;
       const current = marketState.current;
-      if (!current.isFetching && (!current.data ||
-          solQuoteStatus(current.data.meta.solPriceUpdatedAt, now) !== "live" ||
-          now - current.data.meta.updatedAt >= 30_000)) {
+      if (shouldRefreshMarketOverview(current.data, current.isFetching, now)) {
         void refreshMarket.current().catch(() => undefined);
       }
     };
