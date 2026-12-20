@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   validateSocialMetricObservation,
   socialMetricObservationFingerprint,
+  recordSocialMetricObservation,
 } from "../dist/index.js";
 
 const base = {
@@ -138,4 +139,47 @@ test("supports cumulative author metrics without pretending they are token-day m
   assert.throws(() => validateSocialMetricObservation({
     ...authorLifetime, windowStart: "2026-10-22T00:00:00Z",
   }), /must not declare an aggregate window/);
+});
+
+
+test("persists a metric observation and treats identical replay as idempotent", async () => {
+  const inserted = [];
+  const tx = {
+    async query(sql, values = []) {
+      if (sql.includes("INSERT INTO social_metric_observations")) {
+        inserted.push(values);
+        return { rows: [{ observation_id: values[0] }] };
+      }
+      throw new Error("unexpected query");
+    },
+  };
+  assert.equal(await recordSocialMetricObservation(tx, base), true);
+  assert.equal(inserted.length, 1);
+  assert.equal(inserted[0].length, 21);
+});
+
+test("rejects observation ID reuse with different content", async () => {
+  const tx = {
+    async query(sql) {
+      if (sql.includes("INSERT INTO social_metric_observations")) return { rows: [] };
+      if (sql.includes("SELECT observation_sha256")) return { rows: [{ observation_sha256: "0".repeat(64) }] };
+      throw new Error("unexpected query");
+    },
+  };
+  await assert.rejects(
+    () => recordSocialMetricObservation(tx, base),
+    /observation ID collision/,
+  );
+});
+
+test("returns false for an identical previously stored observation", async () => {
+  const fingerprint = socialMetricObservationFingerprint(base);
+  const tx = {
+    async query(sql) {
+      if (sql.includes("INSERT INTO social_metric_observations")) return { rows: [] };
+      if (sql.includes("SELECT observation_sha256")) return { rows: [{ observation_sha256: fingerprint }] };
+      throw new Error("unexpected query");
+    },
+  };
+  assert.equal(await recordSocialMetricObservation(tx, base), false);
 });
