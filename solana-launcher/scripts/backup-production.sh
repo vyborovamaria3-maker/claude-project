@@ -312,7 +312,7 @@ fi
 
 # A verified manifest and readable pg_restore TOC do not prove that data
 # can be restored. Fail closed unless THIS exact recovery set survives the
-# isolated offline PostgreSQL restore plus both SQLite integrity checks.
+# isolated offline PostgreSQL restore plus all three SQLite integrity/restore checks.
 # The verifier runs with --network none, without bind-mounting live databases.
 verifier="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/verify-backup-restore.sh"
 [[ -r "$verifier" ]] || {
@@ -324,7 +324,7 @@ if ! bash "$verifier" "$DEST" > "$verification_log" 2>&1; then
   echo "Isolated backup restore verification failed; refusing publication" >&2
   # Report only fixed stage markers; raw PostgreSQL diagnostics/catalogs may
   # contain private deployment metadata and must never reach shared CI logs.
-  grep -E '^(BACKUP_MANIFEST_VERIFIED|DISPOSABLE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_PG_RESTORE_OK source=(postgres|admin-postgres) tables=[0-9]+|DISPOSABLE_PG_ROLE_ACL_RESTORE_OK source=(postgres|admin-postgres) version=(16|17)|Owner/ACL mismatch after isolated role-aware restore: (postgres|admin-postgres))$' \
+  grep -E '^(BACKUP_MANIFEST_VERIFIED|DISPOSABLE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_ADMIN_AUDIT_SQLITE_RESTORE_OK tables=[0-9]+ rows=[0-9]+|DISPOSABLE_PG_RESTORE_OK source=(postgres|admin-postgres) tables=[0-9]+|DISPOSABLE_PG_ROLE_ACL_RESTORE_OK source=(postgres|admin-postgres) version=(16|17)|Owner/ACL mismatch after isolated role-aware restore: (postgres|admin-postgres))$' \
     "$verification_log" >&2 || true
   rm -f -- "$verification_log"
   exit 1
