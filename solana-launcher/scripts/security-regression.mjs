@@ -239,7 +239,7 @@ assert(productionBackupScript.includes('pg_dumpall -U "$POSTGRES_BOOTSTRAP_USER"
   "global role metadata must be dumped using the configured bootstrap login");
 assert(productionBackupScript.includes('-U "$POSTGRES_BOOTSTRAP_USER" -d potapoff'),
   "owner/ACL fingerprint must be captured using the configured bootstrap login");
-assert(!/pg_dumpall -U potapoff\\b/.test(productionBackupScript),
+assert(!/pg_dumpall -U potapoff\b/.test(productionBackupScript),
   "backup must not hard-code the default bootstrap identity");
 assert(!/-U potapoff -d potapoff/.test(productionBackupScript),
   "catalog fingerprint must not hard-code the default bootstrap identity");
