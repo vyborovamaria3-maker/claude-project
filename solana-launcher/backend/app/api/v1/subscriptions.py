@@ -273,6 +273,11 @@ def _payment_evidence_response(
         settled=order.status == "paid" and order.payment_signature == evidence.payment_signature,
         block_time=evidence.block_time,
         slot=evidence.slot,
+        after_checkout_expiry=(
+            evidence.block_time is not None
+            and order.expires_at is not None
+            and evidence.block_time > int(order.expires_at.timestamp())
+        ),
     )
 
 
