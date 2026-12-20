@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
@@ -299,12 +300,14 @@ async def list_payment_evidence(
     request: Request,
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0, le=10000),
+    order_payload: str | None = Query(default=None, min_length=16, max_length=128),
+    order_status: Literal["pending", "expired", "cancelled"] | None = Query(default=None),
     session: AsyncSession = Depends(get_db),
 ) -> list[SubscriptionPaymentEvidenceRead]:
     _require_admin_access(request)
     evidence = SubscriptionPaymentEvidence
     order = SubscriptionOrder
-    result = await session.execute(
+    statement = (
         select(evidence, order)
         .join(order, order.payload == evidence.order_payload)
         .where(
@@ -312,6 +315,14 @@ async def list_payment_evidence(
             | order.payment_signature.is_(None)
             | (order.payment_signature != evidence.payment_signature)
         )
+    )
+    if order_payload is not None:
+        statement = statement.where(evidence.order_payload == order_payload)
+    if order_status is not None:
+        statement = statement.where(order.status == order_status)
+
+    result = await session.execute(
+        statement
         .order_by(evidence.observed_at.desc(), evidence.order_payload, evidence.payment_signature)
         .offset(offset)
         .limit(limit)
