@@ -271,6 +271,8 @@ def _payment_evidence_response(
         currency=order.currency,
         total_amount=order.total_amount,
         settled=order.status == "paid" and order.payment_signature == evidence.payment_signature,
+        block_time=evidence.block_time,
+        slot=evidence.slot,
     )
 
 
@@ -286,7 +288,11 @@ async def record_payment_evidence(
     _require_checkout_access(request)
     try:
         evidence, order = await record_subscription_payment_evidence(
-            session, payload, body.payment_signature,
+            session,
+            payload,
+            body.payment_signature,
+            block_time=body.block_time,
+            slot=body.slot,
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
