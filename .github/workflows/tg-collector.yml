@@ -73,7 +73,7 @@ jobs:
           archive="$(find "$TG_BACKUP_DIR" -name 'tg-collector-*.dump' -type f -print -quit)"
           test -s "$archive"
           test -s "$archive.sha256"
-          sha256sum -c "$archive.sha256"
+          (cd "$TG_BACKUP_DIR" && sha256sum -c "$(basename "$archive").sha256")
           if find "$TG_BACKUP_DIR" -type f -name '*.partial' -print -quit | grep -q .; then
             echo "ERROR: backup left a partial artifact after successful publication" >&2
             exit 1
