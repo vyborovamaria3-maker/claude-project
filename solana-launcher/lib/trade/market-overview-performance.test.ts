@@ -149,19 +149,25 @@ describe("SOL quote provenance", () => {
     expect(solQuoteCacheControl(true, 90_000, now)).toBe("no-store");
   });
 
-  it("refreshes when quote or market snapshot expires, but never overlaps or polls in background", () => {
+  it("refreshes only visible, idle dashboards when quote or snapshot data expires", () => {
     const now = 100_000;
     const fresh = { meta: { updatedAt: 95_000, solPriceUpdatedAt: 90_000 } };
 
-    expect(shouldRefreshMarketOverview(null, false, now)).toBe(true);
-    expect(shouldRefreshMarketOverview(fresh, false, now)).toBe(false);
+    expect(shouldRefreshMarketOverview(null, false, now, true)).toBe(true);
+    expect(shouldRefreshMarketOverview(fresh, false, now, true)).toBe(false);
     expect(shouldRefreshMarketOverview(
-      { meta: { updatedAt: 95_000, solPriceUpdatedAt: 69_999 } }, false, now,
+      { meta: { updatedAt: 95_000, solPriceUpdatedAt: 69_999 } }, false, now, true,
     )).toBe(true);
     expect(shouldRefreshMarketOverview(
-      { meta: { updatedAt: 70_000, solPriceUpdatedAt: 90_000 } }, false, now,
+      { meta: { updatedAt: 70_000, solPriceUpdatedAt: 90_000 } }, false, now, true,
     )).toBe(true);
-    expect(shouldRefreshMarketOverview(fresh, true, now)).toBe(false);
+    expect(shouldRefreshMarketOverview(
+      { meta: { updatedAt: 100_001, solPriceUpdatedAt: 90_000 } }, false, now, true,
+    )).toBe(true);
+    expect(shouldRefreshMarketOverview(fresh, true, now, true)).toBe(false);
+    expect(shouldRefreshMarketOverview(
+      { meta: { updatedAt: 70_000, solPriceUpdatedAt: 69_999 } }, false, now, false,
+    )).toBe(false);
   });
 
 });
