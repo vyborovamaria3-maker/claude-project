@@ -11,8 +11,8 @@ permissions:
 jobs:
   backup:
     runs-on: ${{ vars.POTAPOFF_RUNNER || 'self-hosted' }}
-    # trade.db, Python Intelligence and Admin audit SQLite are online snapshots; allow time for all,
-    # PostgreSQL dumps, isolated restore verification and checksum generation.
+    # trade.db and Python Intelligence SQLite are WAL-backed stores; allow time for both online snapshots,
+    # PostgreSQL dumps and checksum verification.
     timeout-minutes: 30
 
     steps:
