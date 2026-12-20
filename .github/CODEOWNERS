@@ -1,0 +1,7 @@
+* @vyborovamaria3-maker
+
+# Security and deployment changes require repository-owner review.
+/.github/ @vyborovamaria3-maker
+/security/ @vyborovamaria3-maker
+/solana-launcher/backend/ @vyborovamaria3-maker
+/solana-subscription-service/ @vyborovamaria3-maker
