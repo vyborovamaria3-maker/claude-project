@@ -1,9 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 archive="${1:?usage: restore-check.sh /path/to/tg-collector-YYYYMMDDTHHMMSSZ.dump}"
-[[ -f "$archive" ]] || { echo "Archive not found: $archive" >&2; exit 1; }
+[[ -f "$archive" && ! -L "$archive" ]] || { echo "Archive not found or is a symlink" >&2; exit 1; }
+checksum_file="$archive.sha256"
+[[ -f "$checksum_file" && ! -L "$checksum_file" ]] || {
+  echo "Required SHA-256 sidecar is missing or is a symlink" >&2
+  exit 1
+}
 : "${TG_RESTORE_CHECK_DATABASE_URL:?Set TG_RESTORE_CHECK_DATABASE_URL to an EMPTY disposable PostgreSQL database. This script restores into it.}"
+
+if command -v sha256sum >/dev/null 2>&1; then
+  (cd -- "$(dirname -- "$archive")" && sha256sum --check "$(basename -- "$checksum_file")")
+elif command -v shasum >/dev/null 2>&1; then
+  (cd -- "$(dirname -- "$archive")" && shasum -a 256 --check "$(basename -- "$checksum_file")")
+else
+  echo "sha256sum or shasum is required to verify the archive" >&2
+  exit 1
+fi
 
 pg_restore --list "$archive" >/dev/null
 existing_objects="$(psql "$TG_RESTORE_CHECK_DATABASE_URL" -v ON_ERROR_STOP=1 -Atc \
@@ -27,4 +42,5 @@ psql "$TG_RESTORE_CHECK_DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -c \
    UNION ALL SELECT 'tg_token_mentions',count(*) FROM tg_token_mentions
    UNION ALL SELECT 'tg_graph_daily_edges',count(*) FROM tg_graph_daily_edges"
 
-echo "PASS: archive restored successfully. The disposable target now contains restored data; drop/recreate it before another run."
+echo "TG_COLLECTOR_RESTORE_CHECK_OK archive_checksum_verified=true target=disposable"
+echo "The disposable target now contains restored data; drop/recreate it before another run."
