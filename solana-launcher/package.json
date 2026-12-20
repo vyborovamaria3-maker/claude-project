@@ -124,7 +124,7 @@
     "@types/react-dom": "^18",
     "@types/react-window": "^1.8.8",
     "autoprefixer": "^10.4.19",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "eslint-config-next": "^16.4.2",
     "figma-mcp": "^0.1.4",
     "playwright": "^1.60.0",
