@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_password_hash
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_order_audit_event import SubscriptionOrderAuditEvent
 from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
@@ -556,6 +557,18 @@ async def complete_subscription_order(
     order.password_ciphertext = encrypt_order_password(completion.password, encryption_key)
     order.payment_signature = completion.payment_signature
     order.paid_at = now
+
+    if recovering_expired_order:
+        session.add(
+            SubscriptionOrderAuditEvent(
+                order_payload=order.payload,
+                event_type="admin_recovery_settled",
+                actor="subscription_admin_api_key",
+                payment_signature=completion.payment_signature,
+                block_time=evidence.block_time,
+                slot=evidence.slot,
+            )
+        )
 
     try:
         await session.commit()
