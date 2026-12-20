@@ -97,7 +97,9 @@ test("bounded X author metric refresh enforces as-of, threshold and minimum samp
       CREATE TABLE outbox_events(id bigserial PRIMARY KEY,source_system text NOT NULL,event_kind text NOT NULL,
         event_key text NOT NULL,schema_version text NOT NULL,payload jsonb NOT NULL,created_at timestamptz NOT NULL,
         UNIQUE(source_system,event_kind,event_key));`);
-    const asOf=Date.now(),postedAt=asOf-3_600_000;
+    const asOf=Date.now();
+    const windowEnd=Date.UTC(new Date(asOf).getUTCFullYear(),new Date(asOf).getUTCMonth(),new Date(asOf).getUTCDate());
+    const postedAt=windowEnd-3_600_000;
     for(let i=0;i<10;i++){
       await db.query("INSERT INTO twitter_tweets VALUES($1,$2,$3)",[
         "stable-"+i,"123456789",postedAt+i,
@@ -127,6 +129,8 @@ test("bounded X author metric refresh enforces as-of, threshold and minimum samp
     assert.equal(observation.denominator,10);
     assert.equal(observation.value,0.4);
     assert.equal(observation.modelVersion,"heuristic-v1:scam-score-threshold-0.7");
+    assert.equal(Date.parse(observation.windowEnd),windowEnd);
+    assert.equal(Date.parse(observation.windowStart),windowEnd-86_400_000);
   }finally{
     if(previous===undefined)delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
     else process.env.X_INTELLIGENCE_OUTBOX_ENABLED=previous;
