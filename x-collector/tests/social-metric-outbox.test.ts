@@ -10,7 +10,8 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
   process.env.X_INTELLIGENCE_OUTBOX_ENABLED = "true";
   try {
     await db.exec(`CREATE TABLE twitter_tweets(tweet_id text PRIMARY KEY,author_id text,posted_at bigint);
-      CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,scored_at bigint NOT NULL);
+      CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,
+        score_model text NOT NULL DEFAULT 'heuristic-v1',scored_at bigint NOT NULL);
       CREATE TABLE outbox_events(id bigserial PRIMARY KEY,source_system text NOT NULL,event_kind text NOT NULL,
         event_key text NOT NULL,schema_version text NOT NULL,payload jsonb NOT NULL,created_at timestamptz NOT NULL,
         UNIQUE(source_system,event_kind,event_key));`);
