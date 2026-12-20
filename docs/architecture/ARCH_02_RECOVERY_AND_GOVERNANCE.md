@@ -213,3 +213,10 @@ account, off-host backup or deployment was accessed. Keep ARCH-02 and issue
 OPEN until a named operator inventories physical stores, verifies effective
 grants, creates an approved off-host backup, executes a real isolated restore,
 and records actual restore duration, RPO and RTO.
+
+
+## Admin PostgreSQL recovery contract
+
+The production Admin entrypoint uses `ADMIN_STATE_POSTGRES_DSN` and replaces the base-app SQLite audit/control stores with PostgreSQL-backed implementations. The Admin PostgreSQL dump is therefore the authoritative runtime recovery artifact when production Compose is configured as checked in. The Admin `audit.db` file is a conditional legacy/fallback migration source: deployment captures it locally before the one-time SQLite-to-PostgreSQL migration when it exists. It must not be treated as an independent live production database without host-side evidence.
+
+The recovery verifier checks the restored Admin PostgreSQL archive for the core state tables and critical columns used by audit, feature flags, alerts, analysis overrides, background tasks, security sessions and revoked sessions. The synthetic rehearsal seeds representative rows in these tables and verifies the restored schema contract. This is CI-only evidence; it does not prove that a production migration was completed or that an off-host backup exists.
