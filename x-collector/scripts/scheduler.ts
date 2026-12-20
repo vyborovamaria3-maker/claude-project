@@ -4,6 +4,7 @@ import { log } from "../lib/trade/logger";
 import { withAdvisoryLock } from "../lib/trade/advisory";
 import { schedulerTicks, schedulerDuration, schedulerRunning } from "../lib/trade/metrics";
 import { scoreSentimentForRecent, scoreToxicityForRecent, extractEntitiesForRecent } from "../lib/trade/analytics-nlp";
+import { emitXAuthorScamRatioObservations } from "../src/collector/persistence/social-metric-outbox";
 import { rebuildAuthorReputation, rebuildAuthorBehavior } from "../lib/trade/analytics-kol";
 import { rebuildClusters } from "../lib/trade/analytics-clusters";
 import {
@@ -164,7 +165,7 @@ const tasks: TaskDef[] = [
   {
     name: "nlp-toxicity",
     intervalMs: 10 * 60_000,
-    run: async () => { const n = await scoreToxicityForRecent(5000); log.info("toxicity scored", { n }); },
+    run: async () => { const n = await scoreToxicityForRecent(5000); const emitted = await tx((client) => emitXAuthorScamRatioObservations(client)); log.info("toxicity scored", { n, socialMetricObservations: emitted }); },
   },
   {
     name: "nlp-entities",
