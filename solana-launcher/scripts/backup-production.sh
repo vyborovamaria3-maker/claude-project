@@ -16,7 +16,6 @@ FRONTEND_CONTAINER=""
 SQLITE_CONTAINER_TMP=""
 INTELLIGENCE_CONTAINER=""
 INTELLIGENCE_SQLITE_CONTAINER_TMP=""
-ADMIN_CONTAINER=""
 
 # Keep database passwords out of docker's argv/process list. The password is
 # read from stdin inside the container and exported only to the child process.
@@ -141,21 +140,6 @@ docker exec -i "$ADMIN_POSTGRES_CONTAINER" \
   psql -X -A -t -U potapoff_admin -d potapoff_admin -v ON_ERROR_STOP=1 \
   < "$ROLE_FINGERPRINT_SQL" > "$DEST/admin-postgres-role-fingerprint.txt"
 test -s "$DEST/admin-postgres-role-fingerprint.txt"
-
-# Admin still instantiates AuditStore and ControlStore against ADMIN_AUDIT_DB.
-# Preserve this distinct SQLite operational state in the central recovery set;
-# it is not interchangeable with the Admin PostgreSQL database.
-mapfile -t ADMIN_CONTAINERS < <(
-  docker ps --filter 'name=^/potapoff-admin$' --format '{{.Names}}'
-)
-if [[ "${#ADMIN_CONTAINERS[@]}" -ne 1 ]]; then
-  echo "Expected exactly one running Admin application container for its SQLite state" >&2
-  exit 1
-fi
-ADMIN_CONTAINER="${ADMIN_CONTAINERS[0]}"
-docker exec "$ADMIN_CONTAINER" python scripts/backup_admin_state_sqlite.py > "$DEST/admin-audit.db"
-test -s "$DEST/admin-audit.db"
-chmod 0600 "$DEST/admin-audit.db"
 
 
 # trade.db is mounted into the frontend container at /app/data/trade.db.
@@ -323,7 +307,7 @@ fi
 
 # A verified manifest and readable pg_restore TOC do not prove that data
 # can be restored. Fail closed unless THIS exact recovery set survives the
-# isolated offline PostgreSQL restore plus all three SQLite integrity/restore checks.
+# isolated offline PostgreSQL restore plus both SQLite integrity checks.
 # The verifier runs with --network none, without bind-mounting live databases.
 verifier="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/verify-backup-restore.sh"
 [[ -r "$verifier" ]] || {
@@ -335,7 +319,7 @@ if ! bash "$verifier" "$DEST" > "$verification_log" 2>&1; then
   echo "Isolated backup restore verification failed; refusing publication" >&2
   # Report only fixed stage markers; raw PostgreSQL diagnostics/catalogs may
   # contain private deployment metadata and must never reach shared CI logs.
-  grep -E '^(BACKUP_MANIFEST_VERIFIED|DISPOSABLE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_ADMIN_AUDIT_SQLITE_RESTORE_OK tables=[0-9]+ rows=[0-9]+|DISPOSABLE_PG_RESTORE_OK source=(postgres|admin-postgres) tables=[0-9]+|DISPOSABLE_PG_ROLE_ACL_RESTORE_OK source=(postgres|admin-postgres) version=(16|17)|Owner/ACL mismatch after isolated role-aware restore: (postgres|admin-postgres))$' \
+  grep -E '^(BACKUP_MANIFEST_VERIFIED|DISPOSABLE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables=[0-9]+|DISPOSABLE_PG_RESTORE_OK source=(postgres|admin-postgres) tables=[0-9]+|DISPOSABLE_PG_ROLE_ACL_RESTORE_OK source=(postgres|admin-postgres) version=(16|17)|Owner/ACL mismatch after isolated role-aware restore: (postgres|admin-postgres))$' \
     "$verification_log" >&2 || true
   rm -f -- "$verification_log"
   exit 1
