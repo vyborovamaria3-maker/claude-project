@@ -390,3 +390,55 @@ test("availability diagnostic rejects invalid or overlong ranges before querying
     fromDay:"2026-01-01",toDay:"2026-04-02",asOf:"2026-10-24T00:00:00Z",
   }), /date range/);
 });
+
+
+test("delivery accepts Telegram author-lifetime bot probabilities with registered model identity",async()=>{
+  const calls=[];
+  const tx={
+    async query(sql,values=[]){
+      calls.push({sql,values});
+      if(sql.includes("INSERT INTO social_metric_observations"))
+        return {rows:[{observation_id:values[0]}]};
+      throw new Error("unexpected query");
+    },
+  };
+  const observation={
+    ...base,
+    observationId:"tg:author:123456789:bot:0123456789abcdef0123456789abcdef",
+    sourceSystem:"tg",metric:"bot_ratio",scope:"author_lifetime",
+    subjectRef:"tg:author:123456789",windowStart:null,windowEnd:null,
+    valueKind:"probability",numerator:null,denominator:null,value:0.73,
+    modelId:"tg-author-bot-score",modelVersion:"heuristic-v1",
+    observedAt:"2026-10-23T00:05:00Z",computedAt:"2026-10-23T00:04:00Z",
+    coverageStatus:"unknown",evidenceCount:24,
+    evidenceRef:"tg:author-bot-score:123456789:0123456789abcdef01234567",
+  };
+  const event={
+    sourceSystem:"tg",eventKind:"social_metric_observed",
+    eventKey:observation.observationId,schemaVersion:"social-metric-v1",
+    createdAt:"2026-10-23T00:05:01Z",payload:{observation},
+  };
+  assert.equal(await ingestDestinationEvent(tx,event),true);
+  assert.equal(calls.length,1);
+  assert.match(calls[0].sql,/INSERT INTO social_metric_observations/);
+  assert.equal(calls[0].values[2],"tg");
+  assert.equal(calls[0].values[3],"bot_ratio");
+  assert.equal(calls[0].values[4],"author_lifetime");
+});
+
+test("delivery still rejects cross-source social metric combinations",async()=>{
+  const tx={async query(){throw new Error("must not write");}};
+  const observation={
+    ...base,observationId:"x:author:123:copy:v1",
+    sourceSystem:"x",metric:"copypasta_ratio",
+    scope:"author_lifetime",subjectRef:"x:author:123",
+    windowStart:null,windowEnd:null,coverageStatus:"unknown",
+    observedAt:"2026-10-23T00:05:00Z",computedAt:"2026-10-23T00:04:00Z",
+    evidenceRef:"x:author-copy:123",
+  };
+  await assert.rejects(()=>ingestDestinationEvent(tx,{
+    sourceSystem:"x",eventKind:"social_metric_observed",
+    eventKey:observation.observationId,schemaVersion:"social-metric-v1",
+    createdAt:"2026-10-23T00:05:01Z",payload:{observation},
+  }),/identity mismatch/);
+});
