@@ -8,10 +8,11 @@ product="potapoff-ci-product-$$"
 admin="potapoff-admin-postgres"
 frontend="potapoff-ci-frontend-$$"
 intelligence="potapoff-intelligence"
+admin_app="potapoff-admin"
 intelligence_volume="potapoff-intelligence-ci-$$"
 
 cleanup(){
-  docker rm -f "$product" "$admin" "$frontend" "$intelligence" >/dev/null 2>&1 || true
+  docker rm -f "$product" "$admin" "$frontend" "$intelligence" "$admin_app" >/dev/null 2>&1 || true
   docker volume rm "$intelligence_volume" >/dev/null 2>&1 || true
   rm -rf -- "$scratch"
 }
@@ -21,7 +22,7 @@ trap cleanup EXIT
   echo "Install solana-launcher dependencies before this rehearsal" >&2
   exit 1
 }
-mkdir -p "$scratch/deploy/scripts" "$scratch/admin" "$scratch/frontend-data" "$scratch/backups"
+mkdir -p "$scratch/deploy/scripts" "$scratch/admin" "$scratch/frontend-data" "$scratch/admin-state" "$scratch/backups"
 cp "$root/solana-launcher/scripts/provision-postgres-roles.sql" "$scratch/deploy/scripts/"
 chmod 0777 "$scratch/frontend-data"
 
@@ -119,6 +120,21 @@ done
 }
 docker exec "$intelligence" test -s /var/lib/potapoff-intelligence/intelligence.sqlite3-wal
 
+# Separate synthetic Admin application container and state volume. This
+# exercises the same backup helper shipped in the Admin image and ensures
+# audit/control SQLite is captured independently from Admin PostgreSQL.
+docker run -d --rm --network none --name "$admin_app" -e ADMIN_AUDIT_DB=/var/lib/potapoff-admin/audit.db -v "$scratch/admin-state:/var/lib/potapoff-admin" -v "$root/admin-site:/app:ro" -w /app python:3.12-alpine sleep infinity >/dev/null
+docker exec "$admin_app" python -c '
+from app.audit import AuditStore
+from app.control import ControlStore
+path = "/var/lib/potapoff-admin/audit.db"
+audit = AuditStore(path)
+audit.record(action="backup-ci-fixture", success=True, username="synthetic")
+control = ControlStore(path)
+control.set_flag("ci.fixture", True, "synthetic backup fixture", "synthetic")
+control.create_alert("info", "backup-ci-fixture", "synthetic row", "ci")
+'
+
 # These are disposable test-only PostgreSQL containers; no live host is used.
 docker run -d --rm --network none --name "$product" \
   --label com.docker.compose.project=potapoff \
@@ -215,9 +231,10 @@ backup="$(bash "$root/solana-launcher/scripts/backup-production.sh")"
   exit 1
 }
 [[ -s "$backup/postgres.dump" && -s "$backup/admin-postgres.dump" ]]
-[[ -s "$backup/trade.db" && -s "$backup/intelligence.sqlite" && -s "$backup/SHA256SUMS" && -r "$backup/admin-site/.env" ]]
+[[ -s "$backup/trade.db" && -s "$backup/intelligence.sqlite" && -s "$backup/admin-audit.db" && -s "$backup/SHA256SUMS" && -r "$backup/admin-site/.env" ]]
 grep -Fq "  ./trade.db" "$backup/SHA256SUMS"
 grep -Fq "  ./intelligence.sqlite" "$backup/SHA256SUMS"
+grep -Fq "  ./admin-audit.db" "$backup/SHA256SUMS"
 [[ ! -e "$BACKUP_ROOT/.incomplete-" ]] || {
   echo "Incomplete backup was promoted" >&2; exit 1;
 }
@@ -422,6 +439,19 @@ finally:
 
 bash "$root/solana-launcher/scripts/verify-backup-restore.sh" "$backup" |
   grep -Fq 'BACKUP_RESTORE_REHEARSAL_OK'
+docker run --rm --network none --read-only --pids-limit 32 --tmpfs /tmp:size=16m,mode=1777 --mount "type=bind,src=$backup,dst=/backup,readonly" python:3.12-alpine python -c '
+import sqlite3
+db = sqlite3.connect("file:/backup/admin-audit.db?mode=ro", uri=True)
+try:
+    audit = db.execute("SELECT action FROM admin_audit WHERE username=?", ("synthetic",)).fetchone()
+    flag = db.execute("SELECT enabled FROM feature_flags WHERE name=?", ("ci.fixture",)).fetchone()
+    alert = db.execute("SELECT title FROM alerts WHERE title=?", ("backup-ci-fixture",)).fetchone()
+    if audit != ("backup-ci-fixture",) or flag != (1,) or alert != ("backup-ci-fixture",):
+        raise SystemExit("Admin audit/control SQLite marker rows did not restore")
+    print("ADMIN_AUDIT_SQLITE_MARKERS_RESTORED_OK")
+finally:
+    db.close()
+' | grep -Fq "ADMIN_AUDIT_SQLITE_MARKERS_RESTORED_OK"
 echo "SYNTHETIC_RESTORE_TEST_OK product_pg admin_pg blockchain_sqlite_wal intelligence_sqlite_wal"
 
 # A valid SHA256 manifest is NOT proof of owner/ACL fidelity. Corrupt the
@@ -493,6 +523,15 @@ if bash "$root/solana-launcher/scripts/verify-backup-restore.sh" "$backup" >/dev
 fi
 mv "$scratch/trade.db.original" "$backup/trade.db"
 echo "CORRUPTED_SQLITE_BACKUP_REJECTED_OK"
+
+cp "$backup/admin-audit.db" "$scratch/admin-audit.db.original"
+printf 'corruption' >> "$backup/admin-audit.db"
+if bash "$root/solana-launcher/scripts/verify-backup-restore.sh" "$backup" >/dev/null 2>&1; then
+  echo "Corrupted Admin audit SQLite backup passed restore gate" >&2
+  exit 1
+fi
+mv "$scratch/admin-audit.db.original" "$backup/admin-audit.db"
+echo "CORRUPTED_ADMIN_AUDIT_SQLITE_REJECTED_OK"
 
 cp "$backup/intelligence.sqlite" "$scratch/intelligence.sqlite.original"
 printf 'corruption' >> "$backup/intelligence.sqlite"
