@@ -52,7 +52,7 @@ test("allows complete zero-coverage windows without manufacturing a zero ratio",
 
 test("rejects complete aggregate coverage known before the window ends", () => {
   assert.throws(() => validateSocialMetricObservation({
-    ...base, observedAt: "2026-10-22T23:59:59Z",
+    ...base, observedAt: "2026-10-22T23:59:59Z", computedAt: "2026-10-22T23:59:58Z",
   }), /before windowEnd/);
 });
 
