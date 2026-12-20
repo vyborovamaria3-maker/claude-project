@@ -206,3 +206,117 @@ export async function recordSocialMetricObservation(
   }
   return false;
 }
+
+
+export type SocialMetricAsOfRequest = Readonly<{
+  sourceSystem: SocialMetricSource;
+  metric: SocialMetricName;
+  scope: SocialMetricScope;
+  subjectRef: string;
+  windowStart: string | null;
+  windowEnd: string | null;
+  asOf: string;
+}>;
+
+/**
+ * Return the latest exact-scope observation that was both observed and
+ * durably ingested by the requested cutoff. Scope, subject and UTC window
+ * are exact-match dimensions; this function never promotes author/channel
+ * evidence to token scope.
+ */
+export async function getSocialMetricObservationAsOf(
+  tx: PgTransaction,
+  request: SocialMetricAsOfRequest,
+): Promise<SocialMetricObservation | null> {
+  if (request.sourceSystem !== "tg" && request.sourceSystem !== "x") {
+    throw new TypeError("Invalid social metric sourceSystem");
+  }
+  if (!["copypasta_ratio", "scam_ratio", "bot_ratio"].includes(request.metric)) {
+    throw new TypeError("Invalid social metric metric");
+  }
+  if (request.metric === "copypasta_ratio" && request.sourceSystem !== "tg") {
+    throw new TypeError("copypasta_ratio is only defined for Telegram");
+  }
+  if (!["channel_day", "author_window", "author_lifetime", "token_day", "message"].includes(request.scope)) {
+    throw new TypeError("Invalid social metric scope");
+  }
+  const subjectRef = requiredString(request.subjectRef, "subjectRef");
+  if (/\s/.test(subjectRef) || /https?:\/\//i.test(subjectRef)) {
+    throw new TypeError("subjectRef must be a stable opaque reference");
+  }
+  if (request.scope === "channel_day" &&
+      (request.sourceSystem !== "tg" || !/^tg:source:-?[1-9][0-9]{0,19}$/.test(subjectRef))) {
+    throw new TypeError("channel_day requires a stable Telegram source peer reference");
+  }
+  if ((request.scope === "author_window" || request.scope === "author_lifetime") &&
+      !new RegExp("^" + request.sourceSystem + ":author:[1-9][0-9]{0,24}$").test(subjectRef)) {
+    throw new TypeError("author scope requires a stable numeric author reference");
+  }
+  if (request.scope === "token_day" && !/^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(subjectRef)) {
+    throw new TypeError("token_day subjectRef must be a canonical Solana token ID");
+  }
+  if (request.scope === "message") {
+    const pattern = request.sourceSystem === "x"
+      ? /^x:tweet:[1-9][0-9]{0,24}$/
+      : /^tg:message:-?[1-9][0-9]{0,19}:[1-9][0-9]*$/;
+    if (!pattern.test(subjectRef)) throw new TypeError("message scope requires a stable source message reference");
+  }
+  const windowStart = request.windowStart === null ? null : timestamp(request.windowStart, "windowStart");
+  const windowEnd = request.windowEnd === null ? null : timestamp(request.windowEnd, "windowEnd");
+  if (request.scope === "message" || request.scope === "author_lifetime") {
+    if (windowStart !== null || windowEnd !== null) throw new TypeError("This scope must not declare an aggregate window");
+  } else if (windowStart === null || windowEnd === null || windowStart >= windowEnd) {
+    throw new TypeError("Aggregate scopes require a valid half-open window");
+  }
+  const asOf = timestamp(request.asOf, "asOf");
+  const result = await tx.query(
+    `SELECT observation_id,schema_version,source_system,metric,scope,subject_ref,
+       window_start,window_end,value_kind,numerator,denominator,value,model_id,
+       model_version,observed_at,computed_at,coverage_status,evidence_count,
+       supersedes_observation_id,evidence_ref
+     FROM social_metric_observations
+     WHERE source_system=$1 AND metric=$2 AND scope=$3 AND subject_ref=$4
+       AND window_start IS NOT DISTINCT FROM $5::timestamptz
+       AND window_end IS NOT DISTINCT FROM $6::timestamptz
+       AND observed_at <= $7::timestamptz AND created_at <= $7::timestamptz
+     ORDER BY observed_at DESC,created_at DESC,observation_id DESC
+     LIMIT 1`,
+    [request.sourceSystem,request.metric,request.scope,subjectRef,windowStart,windowEnd,asOf],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  const dateValue = (value: unknown, field: string): string | null =>
+    value === null ? null : timestamp(value instanceof Date ? value.toISOString() : value, field);
+  const numericValue = (value: unknown, field: string): number | null => {
+    if (value === null) return null;
+    const number = typeof value === "number" ? value : Number(value);
+    if (!Number.isSafeInteger(number) && (field !== "value" || !Number.isFinite(number))) {
+      throw new TypeError("Invalid stored social metric " + field);
+    }
+    return number;
+  };
+  const observation: SocialMetricObservation = {
+    schemaVersion: row.schema_version as "social-metric-v1",
+    observationId: String(row.observation_id),
+    sourceSystem: row.source_system as SocialMetricSource,
+    metric: row.metric as SocialMetricName,
+    scope: row.scope as SocialMetricScope,
+    subjectRef: String(row.subject_ref),
+    windowStart: dateValue(row.window_start,"window_start"),
+    windowEnd: dateValue(row.window_end,"window_end"),
+    valueKind: row.value_kind as SocialMetricValueKind,
+    numerator: numericValue(row.numerator,"numerator"),
+    denominator: numericValue(row.denominator,"denominator"),
+    value: numericValue(row.value,"value"),
+    modelId: row.model_id === null ? null : String(row.model_id),
+    modelVersion: String(row.model_version),
+    observedAt: dateValue(row.observed_at,"observed_at")!,
+    computedAt: dateValue(row.computed_at,"computed_at")!,
+    coverageStatus: row.coverage_status as SocialMetricCoverage,
+    evidenceCount: numericValue(row.evidence_count,"evidence_count")!,
+    supersedesObservationId: row.supersedes_observation_id === null
+      ? null : String(row.supersedes_observation_id),
+    evidenceRef: String(row.evidence_ref),
+  };
+  return validateSocialMetricObservation(observation);
+}
