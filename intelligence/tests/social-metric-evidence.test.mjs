@@ -6,6 +6,7 @@ import {
   recordSocialMetricObservation,
   ingestDestinationEvent,
   getSocialMetricObservationAsOf,
+  getSocialMetricAvailability,
 } from "../dist/index.js";
 
 const base = {
@@ -335,4 +336,51 @@ test("as-of reads reject cross-scope attribution and malformed author identities
     subjectRef: "tg:source:123", windowStart: "2026-10-22T00:00:00Z",
     windowEnd: "2026-10-23T00:00:00Z", asOf: "2026-10-24T00:00:00Z",
   }), /canonical Solana token ID/);
+});
+
+
+test("availability diagnostic reports per-day producer coverage without subject identifiers", async () => {
+  let captured;
+  const tx = {
+    async query(sql, values) {
+      captured = { sql, values };
+      return { rows: [
+        { day:"2026-10-22",source_system:"tg",metric:"copypasta_ratio",scope:"channel_day",
+          producer_status:"verified",observations:"1",complete_observations:"0",
+          partial_observations:"0",unknown_observations:"1",zero_denominator_observations:"0",
+          evidence_count:"50",denominator_count:"50",latest_observed_at:"2026-10-23T00:05:00Z" },
+        { day:"2026-10-22",source_system:"x",metric:"scam_ratio",scope:"author_window",
+          producer_status:"verified",observations:"2",complete_observations:"2",
+          partial_observations:"0",unknown_observations:"0",zero_denominator_observations:"0",
+          evidence_count:"20",denominator_count:"20",latest_observed_at:"2026-10-23T00:06:00Z" },
+        { day:"2026-10-22",source_system:"x",metric:"bot_ratio",scope:"author_window",
+          producer_status:"unverified",observations:"0",complete_observations:"0",
+          partial_observations:"0",unknown_observations:"0",zero_denominator_observations:"0",
+          evidence_count:"0",denominator_count:"0",latest_observed_at:null },
+      ] };
+    },
+  };
+  const rows = await getSocialMetricAvailability(tx, {
+    fromDay:"2026-10-22",toDay:"2026-10-22",asOf:"2026-10-24T00:00:00Z",
+  });
+  assert.equal(rows.length,3);
+  assert.equal(rows[0].availability,"unknown");
+  assert.equal(rows[0].nullReason,"unknown_coverage");
+  assert.equal(rows[1].availability,"available");
+  assert.equal(rows[1].nullReason,null);
+  assert.equal(rows[2].availability,"no_observation");
+  assert.equal(rows[2].nullReason,"producer_not_verified");
+  assert.match(captured.sql,/observed_at <= \$3::timestamptz AND created_at <= \$3::timestamptz/);
+  assert.doesNotMatch(captured.sql,/subject_ref|evidence_ref|handle|text/i);
+  assert.deepEqual(captured.values,["2026-10-22","2026-10-22","2026-10-24T00:00:00.000Z"]);
+});
+
+test("availability diagnostic rejects invalid or overlong ranges before querying", async () => {
+  const tx = { async query() { throw new Error("must not query"); } };
+  await assert.rejects(() => getSocialMetricAvailability(tx, {
+    fromDay:"2026-10-23",toDay:"2026-10-22",asOf:"2026-10-24T00:00:00Z",
+  }), /date range/);
+  await assert.rejects(() => getSocialMetricAvailability(tx, {
+    fromDay:"2026-01-01",toDay:"2026-04-02",asOf:"2026-10-24T00:00:00Z",
+  }), /date range/);
 });
