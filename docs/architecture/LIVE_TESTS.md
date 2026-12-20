@@ -188,3 +188,14 @@ A deeper read of `admin-site/app/main_admin.py`, `admin-site/docker-compose.yml`
 - The earlier CI PASS for the superseded SQLite-artifact proposal does not validate the revised PR head. Fresh checks for `aede3d73f81cb7c4a002e80530d14c618205b489` are required.
 
 **Still unknown:** whether the production environment actually has the expected DSN, whether the SQLite-to-PostgreSQL migration completed on the live host, whether any legacy rows remain unreconciled, and whether the central Admin PostgreSQL backup is independently copied off-host and recoverable. No production host, database, credentials or backup was accessed; live migration verification and RPO/RTO remain NOT RUN / NOT MEASURED.
+
+
+## Revised Admin PostgreSQL recovery contract — exact-head CI evidence — 2026-12-20
+
+- PR #369 revised head: `c6507fe20b0814c6cd728749651dcac5175572ed`.
+- [ARCH-02 SSH pins and restore rehearsal run 50649517773](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/50649517773) completed **SUCCESS** on that exact head. All three jobs passed: port-aware SSH pin negative regressions; synthetic PostgreSQL 16/17 role-isolation and backup restore; synthetic PG16/PG17 + SQLite WAL full backup/restore and corruption rejection. The revised Admin contract checks seven required table-data entries, 18 critical columns and representative restored rows in alerts, analysis overrides and revoked sessions.
+- Also completed SUCCESS at collection time: Repository hygiene, TG Collector security, Intelligence CI, Blockchain Settings V2, TG Collector frontend quality, Social campaigns/blockchain evidence, Mobile Responsive CI and Frontend Quality CI.
+- Security Gates, Full Backtest Audit and POTAPoff predeploy gate were still **IN PROGRESS** at collection time. Security Lock Refresh was **SKIPPED**.
+- This is synthetic CI only. No production database, live host, SSH connection, credential or backup was accessed. It does not prove live migration completion, off-host encryption/replication, independent operator restore, retention or measured RPO/RTO.
+
+The earlier CI record for the superseded unconditional Admin SQLite-artifact proposal must not be used as evidence for this revised contract. PR #369 remains open and not deployed.
