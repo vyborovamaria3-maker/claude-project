@@ -35,7 +35,7 @@
     "test:security-guard": "node scripts/test-production-security-guard.mjs"
   },
   "dependencies": {
-    "@fastify/cors": "^10.0.2",
+    "@fastify/cors": "^11.4.3",
     "@fastify/helmet": "^13.0.1",
     "@fastify/rate-limit": "^10.3.0",
     "@tanstack/react-query": "^5.90.21",
