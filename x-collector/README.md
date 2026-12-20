@@ -142,3 +142,20 @@ After updating the autopost schema, run **node scripts/setup-autopost.cjs** from
 - Документы задают целевую версию; реализация v2 в текущем runtime ещё не выполнена.
 
 - [Политика хранения, защиты и резервного копирования журнала X Autopost](docs/AUTOPOST_AUDIT_RETENTION_RU.md).
+
+
+### Local Windows backup and optional off-host replication
+
+Run from `x-collector/` on the Windows workstation that owns the X Collector database:
+
+```powershell
+npm run db:backup:windows
+```
+
+The helper creates a PostgreSQL custom-format dump, validates its archive TOC with `pg_restore --list`, and writes a mandatory SHA-256 sidecar before publishing the archive. Incomplete temporary files are removed on failure. Local retention defaults to seven newest archives; the archive and matching `.sha256` sidecar are pruned together.
+
+To copy to an independently configured Rclone destination, set `X_BACKUP_RCLONE_REMOTE` in the process environment before running the command. The helper uploads both files, downloads both again and compares their bytes before it prunes older local backups. If the copy or comparison fails, the command exits non-zero and local retention is not pruned.
+
+**Encryption is not inferred or enforced by this script.** If encryption at rest is required, configure and independently verify that `X_BACKUP_RCLONE_REMOTE` points to an Rclone `crypt` remote with separately protected configuration/key material. The helper does not create the remote, install a schedule, prove that Task Scheduler ran, or restore into a database. The optional daily Windows Task Scheduler task remains local-time scheduling only; verify it with `Get-ScheduledTaskInfo -TaskName XCollectorPostgresBackup`.
+
+Do not treat archive TOC inspection or CI fixture restoration as a live restore. Rehearse restoration of an off-host copy into a fresh disposable PostgreSQL database before declaring the store recoverable. Never commit `backups/*.dump`, checksum sidecars, session files, credentials or Rclone configuration.
