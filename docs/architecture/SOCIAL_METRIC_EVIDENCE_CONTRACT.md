@@ -1,6 +1,6 @@
 # Social metric evidence contract
 
-Status: additive implementation in PR #367; Telegram channel/day copy-ratio producer and Intelligence consumer path are implemented but remain opt-in and are not deployed.
+Status: additive implementation in PR #367; Telegram channel/day copy-ratio and X author/day scam-ratio producers plus Intelligence consumer path are implemented but remain opt-in and are not deployed.
 
 Related: #364, #174.
 
@@ -32,7 +32,7 @@ Required fields:
 | `scope` | One of `channel_day`, `author_window`, `author_lifetime`, `token_day`, `message`. |
 | `subjectRef` | Stable canonical reference for the scope subject; never a mutable handle. |
 | `windowStart`, `windowEnd` | UTC half-open measurement window `[start,end)`; required for aggregate scopes. |
-| `numerator`, `denominator` | Nonnegative integer counts when the metric is a rate. Denominator must be positive. |
+| `numerator`, `denominator` | Nonnegative integer counts when the metric is a rate. A zero denominator is represented as `value: null`, never as a zero ratio. |
 | `value` | Finite ratio in [0,1], derived as numerator/denominator and checked against it. |
 | `modelId`, `modelVersion` | Required for model-derived metrics; deterministic rule version for rule-derived metrics. |
 | `observedAt` | When the source system had this result available. |
@@ -56,7 +56,7 @@ Aggregation code must match exact metric + scope + subject + window. It must not
 ## Metric definitions and provenance
 
 - **Copypasta ratio**: current TG implementation is channel/day: `1 - unique_copy_clusters / clustered_messages` for messages assigned to an exact-normalized copy cluster. Its denominator excludes unclustered messages. This denominator must be preserved and displayed; do not relabel it as a percentage of all channel messages.
-- **Scam ratio**: X has a legacy author-level calculation, but its missing-coverage semantics and mutable-handle identity are unsafe for direct ingestion. No trustworthy TG producer was verified. Do not emit a value until a classifier/rule, eligible population, labels, calibration, stable identity, and denominator are specified.
+- **Scam ratio**: X author/day ratio = count of scored tweets with `tweet_toxicity.scam_score >= 0.5` divided by all tweets scored that UTC day for the same stable numeric author ID. Provenance is `heuristic-v1:scam-score-threshold-0.5`; this is a deterministic rule-threshold rate, not a calibrated probability or proof that an author is a scammer. Coverage remains `unknown` because the collector cannot prove that every post in the window was observed. No trustworthy TG scam producer was verified.
 - **Bot ratio**: no X Timeline producer was verified in the inspected path. `tg_author_bot_scores` is only a schema declaration in the inspected migration. Do not emit a value until producer, scope, model/rule version, and calibration are verified.
 
 Missing observations remain NULL. A zero value is valid only when a producer has established complete coverage and the denominator/metric definition makes zero meaningful.
@@ -74,7 +74,7 @@ Missing observations remain NULL. A zero value is valid only when a producer has
 
 1. Trace and test the authoritative producer for each metric; document whether it is a rate, probability, or score.
 2. Add a shared typed schema and validation tests.
-3. Telegram channel/day copy-ratio observations now emit a separate `social_metric_observed` source outbox event in the same transaction as the daily aggregate refresh. Event identity is revision-specific and the payload contains no message text.
+3. Telegram channel/day copy-ratio observations emit a separate `social_metric_observed` source outbox event in the same transaction as the daily aggregate refresh. X author/day scam-ratio observations emit after the existing toxicity scorer in a source outbox transaction. Both are opt-in, revision-specific, and contain no message text.
 4. The Intelligence delivery path validates and persists this event into the append-only destination table; identical replay is idempotent and conflicting ID reuse fails closed.
 5. Add as-of queries that select only observations known by the requested cutoff.
 6. Update Cross-Platform scoring to consume only explicitly supported scopes. Keep channel/author metrics in their own views until token attribution is defensible.
