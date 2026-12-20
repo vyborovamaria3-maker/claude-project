@@ -212,6 +212,25 @@ assert(!postgresRoleProvisioner.includes("REVOKE ALL ON SCHEMA public"), "provis
 assert(!/\bGRANT\s+pg_read_all_data\b/i.test(postgresRoleProvisioner), "backup role must use explicit SELECT grants, not a broad predefined role");
 assert(postgresRoleProvisioner.includes('GRANT SELECT ON ALL TABLES IN SCHEMA public TO :"backup_user"'),
   "backup role must receive explicit table SELECT grants");
+
+const largeObjectGrantSql = read("scripts/grant-postgres-large-object-backup-access.sql");
+const productionBackupScript = read("scripts/backup-production.sh");
+assert(largeObjectGrantSql.includes("caller_is_bootstrap_superuser"),
+  "large-object ACL refresh must verify the configured bootstrap identity");
+assert(largeObjectGrantSql.includes("pg_largeobject_metadata"),
+  "large-object ACL refresh must enumerate catalogued large objects");
+assert(largeObjectGrantSql.includes("GRANT SELECT ON LARGE OBJECT"),
+  "large-object ACL refresh must grant read-only large-object access");
+assert(!/GRANT\\s+(?:ALL|UPDATE)\\s+ON\\s+LARGE\\s+OBJECT/i.test(largeObjectGrantSql),
+  "large-object ACL refresh must never grant write or all privileges");
+assert(!/ALTER\\s+LARGE\\s+OBJECT|REASSIGN\\s+OWNED/i.test(largeObjectGrantSql),
+  "large-object ACL refresh must never change ownership");
+const loRefreshIndex = productionBackupScript.indexOf('< "$LARGE_OBJECT_GRANT_SQL"');
+const productDumpIndex = productionBackupScript.indexOf('> "$DEST/postgres.dump"');
+assert(loRefreshIndex !== -1 && productDumpIndex !== -1 && loRefreshIndex < productDumpIndex,
+  "large-object ACLs must refresh before the product database dump");
+assert(productionBackupScript.includes('-v bootstrap_user="$POSTGRES_BOOTSTRAP_USER"'),
+  "large-object ACL refresh must bind to the configured bootstrap login");
 const migratorOwnershipGuard = read("scripts/check-postgres-migrator-ownership.sql");
 assert(migratorOwnershipGuard.includes("extension_members"), "migrator guard must identify extension-managed objects");
 assert(migratorOwnershipGuard.includes("has_non_migrator_objects"), "migrator guard must block legacy-owned application objects");
