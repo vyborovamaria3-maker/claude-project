@@ -137,6 +137,61 @@ async function insertOutbox(
     ]);
 }
 
+/**
+ * Export an already-computed Telegram author bot score as typed evidence.
+ * This is transport only: it does not calculate scores or imply classifier
+ * accuracy. Numeric Telegram author IDs are mandatory; handles are rejected.
+ */
+export function buildTgAuthorBotScoreOutboxEvent(input:{
+  authorId:string; botScore:number; modelVersion:string;
+  computedAt:Date; evidenceCount:number;
+}) {
+  if(!/^[1-9][0-9]{0,24}$/.test(input.authorId) ||
+     typeof input.botScore!=="number" || !Number.isFinite(input.botScore) ||
+     input.botScore<0 || input.botScore>1 ||
+     typeof input.modelVersion!=="string" || !input.modelVersion.trim() ||
+     input.modelVersion.length>128 ||
+     !(input.computedAt instanceof Date) || !Number.isFinite(input.computedAt.getTime()) ||
+     !Number.isSafeInteger(input.evidenceCount) || input.evidenceCount<0) {
+    throw new TypeError("Invalid Telegram author bot score");
+  }
+  const computedAt=input.computedAt.toISOString();
+  const observationId="tg:author:"+input.authorId+":bot:"+
+    createHash("sha256").update(JSON.stringify([
+      input.modelVersion,computedAt,input.botScore,input.evidenceCount,
+    ])).digest("hex").slice(0,32);
+  const observation={
+    schemaVersion:"social-metric-v1",
+    observationId,sourceSystem:"tg",metric:"bot_ratio",scope:"author_lifetime",
+    subjectRef:"tg:author:"+input.authorId,
+    windowStart:null,windowEnd:null,valueKind:"probability",
+    numerator:null,denominator:null,value:input.botScore,
+    modelId:"tg-author-bot-score",modelVersion:input.modelVersion,
+    observedAt:computedAt,computedAt,coverageStatus:"unknown",
+    evidenceCount:input.evidenceCount,supersedesObservationId:null,
+    evidenceRef:"tg:author-bot-score:"+input.authorId+":"+
+      createHash("sha256").update(input.modelVersion).digest("hex").slice(0,24),
+  };
+  return {
+    sourceSystem:"tg",eventKind:"social_metric_observed",
+    eventKey:observationId,schemaVersion:"social-metric-v1",
+    payload:{observation},
+  };
+}
+
+/** Emit in the same source transaction that persists the score row. */
+export async function emitTgAuthorBotScoreOutbox(
+  tx:PoolClient,input:{
+    authorId:string;botScore:number;modelVersion:string;
+    computedAt:Date;evidenceCount:number;
+  },
+):Promise<boolean> {
+  if(!telegramOutboxEnabled())return false;
+  const event=buildTgAuthorBotScoreOutboxEvent(input);
+  await insertOutbox(tx,event);
+  return true;
+}
+
 const VERIFIED_TOKEN_PROGRAMS=new Set([
   "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
   "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
