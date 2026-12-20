@@ -304,6 +304,12 @@ function hasReferenceOnMatchingTransferInstruction(
   return matchedAmount === expectedAmount;
 }
 
+export type VerifiedSolanaPayment = {
+  signature: string;
+  blockTime: number;
+  slot: number;
+};
+
 export async function findVerifiedSolanaPayment(input: {
   rpcUrl: string;
   reference: string;
@@ -311,7 +317,7 @@ export async function findVerifiedSolanaPayment(input: {
   currency: SolanaPaymentCurrency;
   totalAmount: number;
   createdAt: string;
-}): Promise<string | null> {
+}): Promise<VerifiedSolanaPayment | null> {
   const reference = new PublicKey(input.reference);
   const recipient = new PublicKey(input.recipient).toBase58();
   if (!Number.isSafeInteger(input.totalAmount) || input.totalAmount <= 0) {
@@ -365,7 +371,9 @@ export async function findVerifiedSolanaPayment(input: {
       });
       if (!transaction?.meta || transaction.meta.err) continue;
       const blockTime = transaction.blockTime ?? signatureInfo.blockTime;
-      if (blockTime == null || !Number.isSafeInteger(blockTime) || blockTime < createdAfter) continue;
+      const slot = transaction.slot;
+      if (blockTime == null || !Number.isSafeInteger(blockTime) || blockTime < createdAfter ||
+          !Number.isSafeInteger(slot) || slot < 0) continue;
 
       const valid =
         input.currency === "SOL"
@@ -381,7 +389,7 @@ export async function findVerifiedSolanaPayment(input: {
             ) && validateSolSettlement(transaction, recipient, expectedAmount)
           : validateUsdtTransfer(transaction.meta, recipient, expectedAmount);
 
-      if (valid) return signatureInfo.signature;
+      if (valid) return { signature: signatureInfo.signature, blockTime, slot };
     }
 
     if (reachedOrderWindow || signatures.length < pageSize) return null;
