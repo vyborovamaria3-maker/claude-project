@@ -55,6 +55,12 @@ class SubscriptionOrderComplete(BaseModel):
     payment_signature: str | None = Field(default=None, max_length=128)
 
 
+class SubscriptionOrderRecover(BaseModel):
+    payment_signature: str = Field(
+        min_length=64, max_length=128, pattern=r"^[1-9A-HJ-NP-Za-km-z]+$"
+    )
+
+
 class SubscriptionOrderRead(BaseModel):
     payload: str
     telegram_user_id: int
