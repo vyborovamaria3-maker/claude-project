@@ -56,7 +56,7 @@ Aggregation code must match exact metric + scope + subject + window. It must not
 ## Metric definitions and provenance
 
 - **Copypasta ratio**: current TG implementation is channel/day: `1 - unique_copy_clusters / clustered_messages` for messages assigned to an exact-normalized copy cluster. Its denominator excludes unclustered messages. This denominator must be preserved and displayed; do not relabel it as a percentage of all channel messages.
-- **Scam ratio**: no producer was verified in the inspected path. Do not emit a value until a classifier/rule, eligible population, labels, calibration, and denominator are specified.
+- **Scam ratio**: X has a legacy author-level calculation, but its missing-coverage semantics and mutable-handle identity are unsafe for direct ingestion. No trustworthy TG producer was verified. Do not emit a value until a classifier/rule, eligible population, labels, calibration, stable identity, and denominator are specified.
 - **Bot ratio**: no X Timeline producer was verified in the inspected path. `tg_author_bot_scores` is only a schema declaration in the inspected migration. Do not emit a value until producer, scope, model/rule version, and calibration are verified.
 
 Missing observations remain NULL. A zero value is valid only when a producer has established complete coverage and the denominator/metric definition makes zero meaningful.
