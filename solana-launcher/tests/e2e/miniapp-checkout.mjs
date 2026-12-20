@@ -203,7 +203,7 @@ async function testDelayedVerificationIsSerialized(browser) {
   const firstRequestSeen = new Promise(resolve => { notifyFirstRequest = resolve; });
   const firstResponseSent = new Promise(resolve => { notifyFirstResponse = resolve; });
   try {
-    await page.clock.install({ time: Date.now() });
+    await page.clock.install({ time: new Date() });
     await page.route("**/api/miniapp/create-invoice", route => route.fulfill({
       status: 200,
       contentType: "application/json",
