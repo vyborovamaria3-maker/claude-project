@@ -457,6 +457,8 @@ async def complete_subscription_order(
             )
         if order_expires_at is None:
             raise SubscriptionConflictError("Expired checkout has no valid expiry timestamp")
+        if order_expires_at > now:
+            raise SubscriptionConflictError("Checkout has not reached its expiry timestamp")
         await _lock_payment_signature(session, completion.payment_signature)
         evidence = await session.scalar(
             select(SubscriptionPaymentEvidence)
