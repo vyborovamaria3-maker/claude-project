@@ -334,6 +334,116 @@ async def test_paid_order_requires_verified_signature(client):
     assert complete.status_code == 409
 
 
+
+async def test_payment_evidence_is_idempotent_and_does_not_grant_access(client, test_app):
+    payload = order_payload("v")
+    login = "evidence_test"
+    signature = "A" * 64
+
+    async with test_app.state.sessionmaker() as session:
+        session.add(User(
+            email=login,
+            telegram_id="251",
+            is_active=True,
+        ))
+        await session.commit()
+
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=251,
+            login=login,
+            ref="ref-evidence",
+        ),
+    )
+    assert created.status_code == 201
+    assert created.json()["status"] == "pending"
+
+    evidence_url = f"/api/v1/subscriptions/orders/{payload}/payment-evidence"
+    first = await client.post(
+        evidence_url,
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert first.status_code == 200
+    first_data = first.json()
+    assert first_data["order_payload"] == payload
+    assert first_data["payment_signature"] == signature
+    assert first_data["order_status"] == "pending"
+    assert first_data["settled"] is False
+
+    retry = await client.post(
+        evidence_url,
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert retry.status_code == 200
+    assert retry.json()["observed_at"] == first_data["observed_at"]
+
+    denied_list = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers=INTERNAL_HEADERS,
+    )
+    assert denied_list.status_code == 403
+
+    admin_list = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+    )
+    assert admin_list.status_code == 200
+    matching = [
+        item for item in admin_list.json()
+        if item["order_payload"] == payload
+        and item["payment_signature"] == signature
+    ]
+    assert len(matching) == 1
+    assert matching[0]["settled"] is False
+
+    async with test_app.state.sessionmaker() as session:
+        evidence_rows = (
+            await session.scalars(
+                select(SubscriptionPaymentEvidence).where(
+                    SubscriptionPaymentEvidence.order_payload == payload,
+                )
+            )
+        ).all()
+        assert len(evidence_rows) == 1
+
+        order = await session.get(SubscriptionOrder, payload)
+        user = await session.scalar(select(User).where(User.telegram_id == "251"))
+        assert order is not None
+        assert order.status == "pending"
+        assert order.payment_signature is None
+        assert order.password_ciphertext is None
+        assert user is not None
+        assert user.hashed_password is None
+        assert user.subscription_expires_at is None
+
+
+async def test_payment_evidence_requires_a_valid_base58_signature(client):
+    payload = order_payload("u")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=252,
+            login="evidence_invalid",
+            ref="ref-evidence-invalid",
+        ),
+    )
+    assert created.status_code == 201
+
+    response = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": "0" * 64},
+    )
+    assert response.status_code == 422
+
+
 async def test_same_user_reuses_matching_pending_order(client):
     first_payload = order_payload("d")
     first = await client.post(
