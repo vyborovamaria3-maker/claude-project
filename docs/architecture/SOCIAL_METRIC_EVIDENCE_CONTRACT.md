@@ -1,6 +1,6 @@
 # Social metric evidence contract
 
-Status: additive implementation in PR #367; Telegram channel/day copy-ratio and X author/day scam-ratio producers plus Intelligence consumer path are implemented but remain opt-in and are not deployed.
+Status: additive implementation in PR #367; Telegram channel/day copy-ratio and X author/day scam-ratio producers plus typed Telegram author bot-score transport and Intelligence consumer path are implemented but remain opt-in and are not deployed. Bot-score calculation and accuracy are not verified.
 
 Related: #364, #174.
 
@@ -11,7 +11,7 @@ The current Timeline event payloads emitted by the X and Telegram outbox builder
 There are existing upstream metrics, but their scopes differ:
 
 - Telegram's `refreshTokenChannelMetrics()` in `tg-collector/src/analytics/token-intelligence.ts` computes `tg_channel_metrics_daily.copypasta_ratio` at **channel/day** scope. It is not a token-message score.
-- `tg_author_bot_scores` is declared in `tg-collector/sql/011_token_intelligence.sql`; a repository-wide search did not find a producer write. Table existence is not evidence of populated scores.
+- `tg_author_bot_scores` is declared in `tg-collector/sql/011_token_intelligence.sql`; a repository-wide search did not find a producer write. A typed outbox adapter now exports an already-computed row if a reviewed caller invokes it in the same source transaction, but there is still no verified score writer or calibrated accuracy. Table existence is not evidence of populated scores.
 - The inspected X Timeline outbox builder does not include a bot ratio. Any account-level bot-risk data must be traced to its actual producer and denominator before it is considered usable.
 - X has an existing deterministic `scan_tweet_toxicity()` heuristic that writes `tweet_toxicity.scam_score` (`heuristic-v1`). This is a rule score, not a calibrated classifier probability. The new X producer defines `scam_ratio` explicitly as the fraction of scored posts with `scam_score >= 0.5`, aggregated by stable numeric author ID and UTC day. It is emitted at `author_window` scope with `coverageStatus: unknown`; no handle or tweet text is exported.
 
@@ -101,6 +101,22 @@ Telegram's `refreshTokenChannelMetrics()` emits `copypasta_ratio` at `channel_da
 
 Corrections are new observations linked by `supersedes_observation_id`; source revisions are idempotent, and destination persistence rejects ID/content collisions. Unit tests cover the typed producer and destination delivery. The migration has not been applied to a live database. X bot-ratio producer and Cross-Platform scope-aware consumption remain outstanding. The existing X suspicion heuristic and TG bot-score table were inspected; neither currently provides trustworthy, stable-ID evidence for ingestion. The X scam ratio is an explicit heuristic threshold rate, not a calibrated scam probability; consumers must not treat it as such.
 
+
+## Telegram author bot-score transport
+
+A typed source adapter, `buildTgAuthorBotScoreOutboxEvent()` /
+`emitTgAuthorBotScoreOutbox()`, transports an already-computed TG score as
+`metric=bot_ratio`, `scope=author_lifetime`, `valueKind=probability`.
+It requires a stable numeric Telegram author ID and carries no handles,
+features JSON, raw message text, or credentials. The model registry identity
+`tg-author-bot-score` is deliberately `shadow`; observation
+`coverageStatus` is `unknown`. This is not a verified bot classifier, a
+claim that an author is a bot, or token-level evidence. The source score table
+has no verified writer, so transport is not yet a live producer.
+
+X bot scoring remains unavailable. The graph export's zero is a placeholder;
+handle-based behavior heuristics cannot be promoted to stable numeric author
+scores. X bot availability therefore remains `producer_not_verified`.
 
 ## Availability diagnostic
 
