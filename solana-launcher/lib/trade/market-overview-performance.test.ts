@@ -156,6 +156,9 @@ describe("SOL quote provenance", () => {
     expect(shouldRefreshMarketOverview(null, false, now, true)).toBe(true);
     expect(shouldRefreshMarketOverview(fresh, false, now, true)).toBe(false);
     expect(shouldRefreshMarketOverview(
+      { meta: { updatedAt: 95_000 } }, false, now, true,
+    )).toBe(true);
+    expect(shouldRefreshMarketOverview(
       { meta: { updatedAt: 95_000, solPriceUpdatedAt: 69_999 } }, false, now, true,
     )).toBe(true);
     expect(shouldRefreshMarketOverview(
