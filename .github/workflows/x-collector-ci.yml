@@ -38,6 +38,9 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: x-collector/package-lock.json
+      # Resolve patched transitive versions into the lockfile before npm ci.
+      # This keeps the committed manifest overrides and installed tree aligned.
+      - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
       - run: npm ci
       - name: Parse Windows backup PowerShell script
         shell: pwsh
@@ -68,6 +71,14 @@ jobs:
       - run: npm run test:postgres
         env:
           REPLY_TEST_DATABASE_URL: postgresql://collector:isolated_ci_fixture@127.0.0.1:5432/x_collector_test
+      - name: Upload resolved dependency lockfile
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: x-collector-resolved-package-lock
+          path: x-collector/package-lock.json
+          if-no-files-found: error
+          retention-days: 1
 
       - name: PostgreSQL backup and isolated restore round-trip
         env:
