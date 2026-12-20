@@ -64,7 +64,7 @@ npm run api:local
 Следующий отдельный этап: ARCH-11 — авторизованный backend proxy POTAPoff + UI, использующий только этот read-only API, не соединяющий браузер с источниками и не раскрывающий серверный токен.
 
 
-## Cross-platform analytics routes (migrations 006 and 008)
+## Cross-platform analytics routes (migrations 006, 008 and 022)
 
 Migration 003 (Feature Store), 006 (cross-platform analytics), 008 and 009 are required only when INTELLIGENCE_CROSS_PLATFORM_ENABLED=true (default false). Migration 007 is optional for API startup and is required only for pgvector embeddings.
 
@@ -140,6 +140,6 @@ Memecoin Intelligence, admin/подписки, raw source DBs, аккаунты 
 не означают отсутствие активности в источниках.
 
 Cross-platform routes require INTELLIGENCE_CROSS_PLATFORM_ENABLED=true (default false).
-Only this opt-in requires migrations 003, 006, 008 and 009; the original API keeps its original
+Only this opt-in requires migrations 003, 006, 008, 009 and 022 (typed social metric observations); the original API keeps its original
 readiness contract. On-demand provider execution has a separate explicit opt-in and requires the
 ordinary service credential. The aggregate-only AI credential cannot start paid work.
