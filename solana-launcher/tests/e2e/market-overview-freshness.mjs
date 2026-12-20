@@ -67,7 +67,7 @@ const trendsFixture = {
 const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage();
-  await page.clock.install({ time: initialTime });
+  await page.clock.install({ time: new Date(initialTime) });
   let marketRequests = 0;
   let releaseSecondResponse;
   let notifySecondRequest;
