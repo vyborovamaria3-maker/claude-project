@@ -81,6 +81,16 @@ class SubscriptionPaymentEvidenceCreate(BaseModel):
     payment_signature: str = Field(
         min_length=64, max_length=128, pattern=r"^[1-9A-HJ-NP-Za-km-z]+$"
     )
+    block_time: int | None = Field(default=None, ge=0)
+    slot: int | None = Field(default=None, ge=0)
+
+    @field_validator("slot")
+    @classmethod
+    def require_chain_position_pair(cls, value: int | None, info):
+        block_time = info.data.get("block_time")
+        if (value is None) != (block_time is None):
+            raise ValueError("block_time and slot must be supplied together")
+        return value
 
 
 class SubscriptionPaymentEvidenceRead(BaseModel):
@@ -91,3 +101,5 @@ class SubscriptionPaymentEvidenceRead(BaseModel):
     currency: str
     total_amount: int
     settled: bool
+    block_time: int | None = None
+    slot: int | None = None
