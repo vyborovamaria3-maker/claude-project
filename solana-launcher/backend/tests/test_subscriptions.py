@@ -480,6 +480,30 @@ async def test_payment_evidence_api_auth_idempotency_and_no_entitlement(client, 
     assert len(matching) == 1
     assert matching[0]["settled"] is False
 
+    filtered_by_order = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        params={"order_payload": payload},
+    )
+    assert filtered_by_order.status_code == 200
+    assert len(filtered_by_order.json()) == 1
+    assert filtered_by_order.json()[0]["order_payload"] == payload
+
+    filtered_by_status = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        params={"order_status": "pending"},
+    )
+    assert filtered_by_status.status_code == 200
+    assert all(item["order_status"] == "pending" for item in filtered_by_status.json())
+
+    invalid_status = await client.get(
+        "/api/v1/subscriptions/payment-evidence",
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        params={"order_status": "unknown"},
+    )
+    assert invalid_status.status_code == 422
+
     async with test_app.state.sessionmaker() as session:
         evidence_rows = (
             await session.scalars(
