@@ -324,6 +324,105 @@ async def test_postgres_two_paid_orders_for_one_user_stack_entitlements_once():
         await engine.dispose()
 
 
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_renewals_for_one_telegram_user_do_not_lose_days():
+    """Two distinct paid checkouts for one Telegram user must both extend access."""
+    database_url = _disposable_ci_database_url()
+
+    engine = create_async_engine(database_url, pool_size=6, max_overflow=0)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid4().hex
+    telegram_user_id = int(suffix[:12], 16) + 1
+    logins = [f"pg{suffix[:18]}a", f"pg{suffix[:18]}b"]
+    payloads = [f"sub:{uuid4().hex}", f"sub:{uuid4().hex}"]
+    signatures = [f"pg-renewal-race-a-{suffix}", f"pg-renewal-race-b-{suffix}"]
+
+    orders = [
+        SubscriptionOrderCreate(
+            payload=payloads[index],
+            telegram_user_id=telegram_user_id,
+            username="postgres-renewal-race",
+            login=logins[index],
+            currency="SOL",
+            total_amount=250_000_000,
+            access_days=30,
+            recipient_wallet=RECIPIENT,
+            payment_reference=f"pgrace-renew-{suffix[:18]}-{index}",
+            payment_url=(
+                f"solana:{RECIPIENT}?reference=pgrace-renew-{suffix[:18]}-{index}"
+            ),
+        )
+        for index in range(2)
+    ]
+
+    try:
+        async with sessions() as session:
+            session.add(User(
+                email=logins[0],
+                telegram_id=str(telegram_user_id),
+                is_active=True,
+            ))
+            await session.commit()
+
+        for checkout in orders:
+            async with sessions() as session:
+                created = await create_subscription_order(session, checkout)
+                assert created.status == "pending"
+
+        async def settle(index: int) -> str:
+            async with sessions() as session:
+                order, _, expiry, already_paid = await complete_subscription_order(
+                    session,
+                    payloads[index],
+                    SubscriptionOrderComplete(
+                        password="T" * 32,
+                        payment_signature=signatures[index],
+                    ),
+                    encryption_key=f"pg-renewal-race-key-{suffix}",
+                )
+                assert order.status == "paid"
+                assert already_paid is False
+                return expiry.isoformat()
+
+        expiries = await asyncio.wait_for(
+            asyncio.gather(settle(0), settle(1)),
+            timeout=20,
+        )
+        assert expiries[0] == expiries[1]
+
+        from datetime import UTC, datetime, timedelta
+
+        async with sessions() as session:
+            user = await session.scalar(
+                select(User).where(User.telegram_id == str(telegram_user_id))
+            )
+            persisted = (
+                await session.scalars(
+                    select(SubscriptionOrder).where(
+                        SubscriptionOrder.payload.in_(payloads)
+                    )
+                )
+            ).all()
+            assert user is not None and user.subscription_expires_at is not None
+            assert len(persisted) == 2
+            assert all(order.status == "paid" for order in persisted)
+            # Both 30-day grants are applied to the same locked account row.
+            assert user.subscription_expires_at > datetime.now(UTC) + timedelta(days=59)
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(SubscriptionOrder).where(
+                    SubscriptionOrder.payload.in_(payloads)
+                )
+            )
+            await session.execute(
+                delete(User).where(User.telegram_id == str(telegram_user_id))
+            )
+            await session.commit()
+        await engine.dispose()
+
+
 @pytest.mark.asyncio
 async def test_postgres_concurrent_payment_evidence_is_idempotent():
     """Concurrent verifier retries must converge on one durable evidence row."""
