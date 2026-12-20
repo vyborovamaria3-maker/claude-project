@@ -156,6 +156,25 @@ export async function checkDestination(pool,options={}){
   if(options.requireBlockchainRevisions===true && !row.blockchain_revisions){
     throw new Error("destination Intelligence migration 005 required before Blockchain claim");
   }
+  if(options.requireSocialMetricEvidence===true && !row.social_metric_observations){
+    throw new Error("destination Intelligence migration 022 required before social metric source claims");
+  }
+  if(options.requireTgBotScoreModel===true){
+    if(!row.model_registry){
+      throw new Error("destination Intelligence migration 006 required before Telegram bot score claims");
+    }
+    const model=await pool.query(`SELECT EXISTS (
+      SELECT 1 FROM model_registry
+      WHERE model_id='tg-author-bot-score'
+        AND provider='tg'
+        AND name='Telegram author bot score transport'
+        AND version='source-versioned'
+        AND task='bot_score'
+    ) AS present`);
+    if(model.rows[0]?.present!==true){
+      throw new Error("destination Intelligence migration 023 required before Telegram bot score claims");
+    }
+  }
   // A legacy inbox identity with no payload fingerprint is not a safe
   // idempotent duplicate. Consumers must not claim source events until every
   // legacy row has been verified against its source outbox. The bounded
