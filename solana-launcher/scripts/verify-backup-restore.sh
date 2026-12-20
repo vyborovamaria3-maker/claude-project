@@ -196,7 +196,7 @@ print(
 )
 PY
 
-container="potapoff-restore-test-$-$RANDOM"
+container="potapoff-restore-test-$$-$RANDOM"
 acl_containers=()
 acl_temp_files=()
 cleanup(){
