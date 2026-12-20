@@ -36,6 +36,7 @@
     "chain:ingest": "tsx scripts/chain-ingest.ts",
     "investigation:run": "tsx scripts/investigation-run.ts",
     "intelligence:health": "tsx scripts/intelligence-health.ts",
+    "intelligence:author-metrics": "tsx scripts/refresh-intelligence-author-metrics.ts",
     "intelligence:retention": "tsx scripts/intelligence-retention.ts",
     "kol:test": "node --import tsx --test tests/authors.test.ts",
     "kol:report": "tsx scripts/kol-report.ts",
