@@ -154,7 +154,7 @@ docker exec "$product" psql -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
 
 POSTGRES_BACKUP_PASSWORD=0000000000000000000000000000000000000000000000000000000000000000
 docker exec "$product" psql -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
-  -c "CREATE ROLE potapoff_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; CREATE ROLE potapoff_backup LOGIN PASSWORD '$POSTGRES_BACKUP_PASSWORD' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; CREATE ROLE potapoff_readonly LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; GRANT CONNECT ON DATABASE potapoff TO potapoff_migrator, potapoff_backup, potapoff_readonly; GRANT USAGE ON SCHEMA public TO potapoff_backup, potapoff_readonly; ALTER ROLE potapoff_backup SET default_transaction_read_only=on; ALTER ROLE potapoff_readonly SET default_transaction_read_only=on; GRANT SELECT ON ALL TABLES IN SCHEMA public TO potapoff_backup, potapoff_readonly; GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO potapoff_backup, potapoff_readonly;" >/dev/null
+  -c "CREATE ROLE ci_backup_bootstrap SUPERUSER LOGIN; CREATE ROLE potapoff_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; CREATE ROLE potapoff_backup LOGIN PASSWORD '$POSTGRES_BACKUP_PASSWORD' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; CREATE ROLE potapoff_readonly LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; GRANT CONNECT ON DATABASE potapoff TO potapoff_migrator, potapoff_backup, potapoff_readonly; GRANT USAGE ON SCHEMA public TO potapoff_backup, potapoff_readonly; ALTER ROLE potapoff_backup SET default_transaction_read_only=on; ALTER ROLE potapoff_readonly SET default_transaction_read_only=on; GRANT SELECT ON ALL TABLES IN SCHEMA public TO potapoff_backup, potapoff_readonly; GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO potapoff_backup, potapoff_readonly;" >/dev/null
 docker exec "$product" psql -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
   -c "CREATE TYPE public.backup_fixture_state AS ENUM ('queued','done'); REVOKE USAGE ON TYPE public.backup_fixture_state FROM PUBLIC; GRANT USAGE ON TYPE public.backup_fixture_state TO potapoff_backup;" >/dev/null
 
@@ -195,7 +195,7 @@ for database in "$product potapoff potapoff potapoff_backup_ci_product_fixture" 
   }
 done
 
-printf 'POSTGRES_PASSWORD=ci-synthetic\nPOSTGRES_BACKUP_USER=potapoff_backup\nPOSTGRES_BACKUP_PASSWORD=%s\nPOSTGRES_MIGRATOR_USER=potapoff_migrator\nPOSTGRES_READONLY_USER=potapoff_readonly\n' "$POSTGRES_BACKUP_PASSWORD" > "$scratch/deploy/.env.server"
+printf 'POSTGRES_USER=ci_backup_bootstrap\nPOSTGRES_PASSWORD=ci-synthetic\nPOSTGRES_BACKUP_USER=potapoff_backup\nPOSTGRES_BACKUP_PASSWORD=%s\nPOSTGRES_MIGRATOR_USER=potapoff_migrator\nPOSTGRES_READONLY_USER=potapoff_readonly\n' "$POSTGRES_BACKUP_PASSWORD" > "$scratch/deploy/.env.server"
 printf 'TEST_ONLY=1\n' > "$scratch/deploy/backend.env"
 printf 'ADMIN_ENVIRONMENT=test\n' > "$scratch/deploy/.env.runtime"
 printf 'services: {}\n' > "$scratch/deploy/docker-compose.production.yml"
