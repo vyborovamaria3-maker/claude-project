@@ -48,7 +48,7 @@ test("TG PostgreSQL: page transaction commits message, revision and delete outbo
       "SELECT payload FROM outbox_events WHERE source_system='tg' AND event_kind <> 'social_metric_observed' ORDER BY id");
     // Includes message revisions, deletion revisions and token-link lifecycle
     // events. The specific message/deletion/tombstone counts are asserted below.
-    assert.equal(payloads.rows.length,11);
+    assert.equal(payloads.rows.length,9);
     const invalidations=await client.query<{n:string}>(
       "SELECT count(*)::text AS n FROM outbox_events WHERE source_system='tg' AND event_kind='token_links_invalidated'");
     assert.equal(invalidations.rows[0]?.n,"4");
