@@ -357,19 +357,25 @@ test("availability diagnostic reports per-day producer coverage without subject 
           producer_status:"unverified",observations:"0",complete_observations:"0",
           partial_observations:"0",unknown_observations:"0",zero_denominator_observations:"0",
           evidence_count:"0",denominator_count:"0",latest_observed_at:null },
+        { day:"2026-10-23",source_system:"x",metric:"scam_ratio",scope:"author_window",
+          producer_status:"unverified",observations:"0",complete_observations:"0",
+          partial_observations:"0",unknown_observations:"0",zero_denominator_observations:"0",
+          evidence_count:"0",denominator_count:"0",latest_observed_at:null },
       ] };
     },
   };
   const rows = await getSocialMetricAvailability(tx, {
     fromDay:"2026-10-22",toDay:"2026-10-22",asOf:"2026-10-24T00:00:00Z",
   });
-  assert.equal(rows.length,3);
+  assert.equal(rows.length,4);
   assert.equal(rows[0].availability,"unknown");
   assert.equal(rows[0].nullReason,"unknown_coverage");
   assert.equal(rows[1].availability,"available");
   assert.equal(rows[1].nullReason,null);
   assert.equal(rows[2].availability,"no_observation");
   assert.equal(rows[2].nullReason,"producer_not_verified");
+  assert.equal(rows[3].availability,"no_observation");
+  assert.equal(rows[3].nullReason,"producer_not_verified");
   assert.match(captured.sql,/observed_at <= \$3::timestamptz AND created_at <= \$3::timestamptz/);
   assert.doesNotMatch(captured.sql,/subject_ref|evidence_ref|handle|text/i);
   assert.deepEqual(captured.values,["2026-10-22","2026-10-22","2026-10-24T00:00:00.000Z"]);
