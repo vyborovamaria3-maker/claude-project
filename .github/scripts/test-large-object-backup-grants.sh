@@ -38,6 +38,7 @@ docker exec "$container" psql -X -U postgres -d postgres -v ON_ERROR_STOP=1 -c "
 refresh() {
   docker exec -i "$container" psql -X -U postgres -d postgres \
     -v ON_ERROR_STOP=1 \
+    -v bootstrap_user=postgres \
     -v migrator_user=potapoff_migrator \
     -v backup_user=potapoff_backup \
     -v readonly_user=potapoff_readonly \
@@ -90,6 +91,7 @@ grep -Fq "Large-object ACL refresh refused" "$scratch/unowned.log" || {
 # The helper must refuse a non-superuser caller.
 if docker exec -i "$container" psql -X -U potapoff_backup -d postgres \
     -v ON_ERROR_STOP=1 \
+    -v bootstrap_user=postgres \
     -v migrator_user=potapoff_migrator \
     -v backup_user=potapoff_backup \
     -v readonly_user=potapoff_readonly \
