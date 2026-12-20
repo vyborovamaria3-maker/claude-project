@@ -463,6 +463,45 @@ async def test_payment_evidence_api_auth_idempotency_and_no_entitlement(client, 
         assert user.subscription_expires_at is None
 
 
+
+async def test_paid_order_only_accepts_evidence_for_its_settled_signature(client):
+    payload = order_payload("q")
+    signature = "1" * 64
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=255,
+            login="settled_evidence",
+            ref="ref-settled-evidence",
+        ),
+    )
+    assert created.status_code == 201
+
+    completed = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "S" * 32, "payment_signature": signature},
+    )
+    assert completed.status_code == 200
+
+    conflicting = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": "2" * 64},
+    )
+    assert conflicting.status_code == 409
+
+    matching = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert matching.status_code == 200
+    assert matching.json()["settled"] is True
+
+
 async def test_late_payment_evidence_is_retained_for_expired_order_without_reopening(
     client, test_app
 ):
