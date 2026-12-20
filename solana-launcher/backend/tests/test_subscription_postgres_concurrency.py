@@ -18,14 +18,27 @@ from app.services.subscriptions import (
 )
 
 RECIPIENT = "11111111111111111111111111111111"
+CI_POSTGRES_URL = (
+    "postgresql+asyncpg://potapoff:ci-postgres-password@127.0.0.1:55433/potapoff_ci"
+)
+
+
+def _disposable_ci_database_url() -> str:
+    """Never let a concurrency rehearsal mutate a developer or production database."""
+    database_url = os.getenv("DATABASE_URL", "")
+    if (
+        os.getenv("GITHUB_ACTIONS") != "true"
+        or os.getenv("ENVIRONMENT") != "test"
+        or database_url != CI_POSTGRES_URL
+    ):
+        pytest.skip("requires the exact disposable PostgreSQL fixture from predeploy CI")
+    return database_url
 
 
 @pytest.mark.asyncio
 async def test_concurrent_postgres_checkout_retries_reuse_one_pending_order():
     """Exercise the real order -> user row-lock sequence with concurrent PostgreSQL sessions."""
-    database_url = os.getenv("DATABASE_URL", "")
-    if not database_url.startswith("postgresql+asyncpg://"):
-        pytest.skip("requires the disposable PostgreSQL service configured by predeploy CI")
+    database_url = _disposable_ci_database_url()
 
     engine = create_async_engine(database_url, pool_size=5, max_overflow=0)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
@@ -103,9 +116,7 @@ async def test_concurrent_postgres_checkout_retries_reuse_one_pending_order():
 @pytest.mark.asyncio
 async def test_postgres_payment_completion_races_checkout_replacement_without_deadlock():
     """Payment completion and checkout replacement must serialize on order -> user locks."""
-    database_url = os.getenv("DATABASE_URL", "")
-    if not database_url.startswith("postgresql+asyncpg://"):
-        pytest.skip("requires the disposable PostgreSQL service configured by predeploy CI")
+    database_url = _disposable_ci_database_url()
 
     engine = create_async_engine(database_url, pool_size=5, max_overflow=0)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
