@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC
+from datetime import UTC, datetime
 import hmac
 from typing import Literal
 
@@ -264,6 +264,11 @@ async def complete_order(
 def _payment_evidence_response(
     evidence: SubscriptionPaymentEvidence, order: SubscriptionOrder,
 ) -> SubscriptionPaymentEvidenceRead:
+    expires_at = order.expires_at
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    expiry_timestamp = int(expires_at.timestamp()) if expires_at is not None else None
+
     return SubscriptionPaymentEvidenceRead(
         order_payload=evidence.order_payload,
         payment_signature=evidence.payment_signature,
@@ -276,8 +281,8 @@ def _payment_evidence_response(
         slot=evidence.slot,
         after_checkout_expiry=(
             evidence.block_time is not None
-            and order.expires_at is not None
-            and evidence.block_time > int((order.expires_at.replace(tzinfo=UTC) if order.expires_at.tzinfo is None else order.expires_at).timestamp())
+            and expiry_timestamp is not None
+            and evidence.block_time > expiry_timestamp
         ),
     )
 
