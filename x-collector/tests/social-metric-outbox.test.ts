@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+import type { PoolClient } from "pg";
+import { emitXAuthorScamRatioObservations } from "../src/collector/persistence/social-metric-outbox";
+
+test("X author/day scam ratios are scoped, privacy-safe and revisioned", async () => {
+  const db = new PGlite();
+  const previous = process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  process.env.X_INTELLIGENCE_OUTBOX_ENABLED = "true";
+  try {
+    await db.exec(`CREATE TABLE twitter_tweets(tweet_id text PRIMARY KEY,author_id text,posted_at bigint);
+      CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,scored_at bigint NOT NULL);
+      CREATE TABLE outbox_events(id bigserial PRIMARY KEY,source_system text NOT NULL,event_kind text NOT NULL,
+        event_key text NOT NULL,schema_version text NOT NULL,payload jsonb NOT NULL,created_at timestamptz NOT NULL,
+        UNIQUE(source_system,event_kind,event_key));`);
+    const day = Date.parse("2026-10-22T12:00:00Z");
+    await db.query("INSERT INTO twitter_tweets VALUES ($1,$2,$3),($4,$2,$5),($6,$2,$7),($8,NULL,$3)",
+      ["1","9223372036854775808123",day,"2",day+1000,"3",day+2000,"4"]);
+    await db.query("INSERT INTO tweet_toxicity VALUES ($1,0.8,$2),($3,0.2,$4),($5,0.9,$6)",
+      ["1",day+3000,"2",day+4000,"3",day+5000]);
+    const client = { query: (sql: string, params?: unknown[]) => db.query(sql, params) } as unknown as PoolClient;
+    assert.equal(await emitXAuthorScamRatioObservations(client), 1);
+    let rows = (await db.query<{event_key:string;payload:Record<string,any>}>(
+      "SELECT event_key,payload FROM outbox_events")).rows;
+    assert.equal(rows.length,1);
+    const first = rows[0]!.payload.observation;
+    assert.equal(first.sourceSystem,"x");
+    assert.equal(first.metric,"scam_ratio");
+    assert.equal(first.scope,"author_window");
+    assert.equal(first.subjectRef,"x:author:9223372036854775808123");
+    assert.equal(first.windowStart,"2026-10-22T00:00:00+00:00");
+    assert.equal(first.numerator,2);
+    assert.equal(first.denominator,3);
+    assert.ok(Math.abs(first.value-2/3)<1e-9);
+    assert.equal(first.coverageStatus,"unknown");
+    assert.equal(first.modelId,null);
+    assert.equal(first.modelVersion,"heuristic-v1:scam-score-threshold-0.5");
+    assert.equal(first.evidenceCount,3);
+    assert.equal(JSON.stringify(rows).includes("handle"),false);
+    assert.equal(await emitXAuthorScamRatioObservations(client),0,"identical observation replay must be idempotent");
+    await db.query("INSERT INTO twitter_tweets VALUES ($1,$2,$3)",["5","9223372036854775808123",day+3000]);
+    await db.query("INSERT INTO tweet_toxicity VALUES ($1,0.7,$2)",["5",day+6000]);
+    assert.equal(await emitXAuthorScamRatioObservations(client),1);
+    rows = (await db.query<{event_key:string;payload:Record<string,any>}>(
+      "SELECT event_key,payload FROM outbox_events ORDER BY id")).rows;
+    assert.equal(rows.length,2);
+    const second = rows[1]!.payload.observation;
+    assert.equal(second.numerator,3);
+    assert.equal(second.denominator,4);
+    assert.equal(second.supersedesObservationId,first.observationId);
+  } finally {
+    if (previous === undefined) delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+    else process.env.X_INTELLIGENCE_OUTBOX_ENABLED = previous;
+    await db.close();
+  }
+});
+
+test("X scam metric producer stays inert unless the source outbox is explicitly enabled", async () => {
+  const previous = process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  let queries = 0;
+  try {
+    const client = { async query() { queries++; return { rowCount: 0, rows: [] }; } } as unknown as PoolClient;
+    assert.equal(await emitXAuthorScamRatioObservations(client),0);
+    assert.equal(queries,0);
+  } finally {
+    if (previous !== undefined) process.env.X_INTELLIGENCE_OUTBOX_ENABLED = previous;
+  }
+});
