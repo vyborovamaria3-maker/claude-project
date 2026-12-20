@@ -38,14 +38,13 @@ async function openMiniApp(browser) {
   return { context, page };
 }
 
-async function createPendingCheckout(page, payload) {
+async function createPendingCheckout(page) {
   await page.getByPlaceholder("Логин").fill("ci_trader");
   await page.getByRole("button", { name: "Оплатить 0.1 SOL" }).click();
   await page.getByText("0.1 SOL", { exact: true }).waitFor({ state: "visible" });
   await page.getByRole("button", { name: "Открыть в кошельке" }).waitFor({ state: "visible" });
   assert.equal(await page.locator('input[aria-label="Password"]').inputValue(), "",
     "A password must never be shown before payment verification");
-  assert.equal(payload, "ci-payload-" + payload.split("-").at(-1));
 }
 
 async function testPendingThenPaid(browser) {
@@ -89,7 +88,7 @@ async function testPendingThenPaid(browser) {
 
     await page.goto(BASE_URL + "/miniapp", { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Оплатить 0.1 SOL" }).waitFor({ state: "visible" });
-    await createPendingCheckout(page, "ci-payload-paid");
+    await createPendingCheckout(page);
 
     await page.getByRole("button", { name: "Я оплатил — проверить" }).click();
     await page.getByText("Транзакция пока не подтверждена. Продолжаем проверку…")
@@ -134,7 +133,7 @@ async function testClosedCheckout(browser) {
 
     await page.goto(BASE_URL + "/miniapp", { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Оплатить 0.1 SOL" }).waitFor({ state: "visible" });
-    await createPendingCheckout(page, "ci-payload-closed");
+    await createPendingCheckout(page);
     await page.getByRole("button", { name: "Я оплатил — проверить" }).click();
 
     await page.getByText("Платёжный заказ закрыт. Требуется проверка.")
