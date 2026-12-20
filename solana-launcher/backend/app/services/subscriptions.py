@@ -287,11 +287,20 @@ async def record_subscription_payment_evidence(
     payment_signature: str,
 ) -> tuple[SubscriptionPaymentEvidence, SubscriptionOrder]:
     """Persist trusted on-chain evidence once without granting subscription access."""
-    order = await session.get(SubscriptionOrder, payload)
+    order_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.payload == payload)
+        .with_for_update()
+    )
+    order = order_result.scalar_one_or_none()
     if order is None:
         raise LookupError("Subscription order not found")
     if order.currency not in {"SOL", "USDT"}:
         raise SubscriptionConflictError("Order does not require payment")
+    if order.status == "paid" and order.payment_signature != payment_signature:
+        raise SubscriptionConflictError(
+            "Paid order cannot accept evidence for a different payment signature"
+        )
 
     conflicting_evidence = await session.scalar(
         select(SubscriptionPaymentEvidence.order_payload)
