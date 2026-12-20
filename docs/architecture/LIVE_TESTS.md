@@ -166,28 +166,9 @@ A follow-up entrypoint audit refined the Admin state classification in PR #368. 
 The inventory document now classifies the nine main application data domains separately from this conditional legacy/fallback SQLite file and two optional/local SQLite candidates. This is source-code interpretation only; it does not establish the actual production environment variables, live file contents, migration completeness or backup durability. Physical inventory and RPO/RTO remain NOT VERIFIED / NOT MEASURED.
 
 
-## Admin audit/control SQLite backup expansion — PR #369 CI-only rehearsal — 2026-12-20
+## Superseded Admin SQLite backup proposal — historical note
 
-- Proposed code head: `e82a93307b23cb67347a636874a6f9dd4144ac58` in [PR #369](https://github.com/vyborovamaria3-maker/claude-project/pull/369).
-- [ARCH-02 SSH pins and restore rehearsal run 50647531022](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/50647531022) completed **SUCCESS**. Its three jobs passed: pinned-SSH positive/negative tests; synthetic PostgreSQL 16/17 role-isolation restore; synthetic PG16/PG17 + SQLite WAL full backup/restore and corruption rejection. The latter now creates a disposable Admin app state, backs up `admin-audit.db`, validates required tables and row counts after isolated restore, checks representative audit/feature-flag/alert rows, and rejects a corrupted Admin SQLite artifact.
-- On the same exact PR head, Repository hygiene, Security Gates, Intelligence CI, Mobile Responsive CI, Blockchain Settings V2, Social campaigns and blockchain evidence, TG Collector security/frontend quality, Frontend Quality CI, Full Backtest Audit and POTAPoff predeploy gate all completed **SUCCESS**. Security Lock Refresh was **SKIPPED**. Exact workflow conclusions are recorded against the SHA above.
-- Scope is **synthetic CI only**. The test uses disposable containers and fixture data; it does not establish a real production Admin file, live backup schedule, off-host encryption/copy, real operator restore, application/credential recovery, retention or measured RPO/RTO.
-- PR #369 remains OPEN and is not deployed. Existing central backups lack `admin-audit.db` and will be rejected by the proposed updated verifier until a new complete backup is produced after rollout.
-
-**Live status unchanged:** no production host/database/credentials/backup were accessed; real off-host restore NOT RUN; RPO/RTO NOT MEASURED; operator inventory and independent sign-off remain outstanding.
-
-
-## Superseding correction: Admin PostgreSQL is the production runtime authority — 2026-12-20
-
-A deeper read of `admin-site/app/main_admin.py`, `admin-site/docker-compose.yml`, and `admin-site/deploy/production-deploy.sh` corrected the earlier interpretation of Admin `audit.db`.
-
-- Production Compose supplies `ADMIN_STATE_POSTGRES_DSN`. The production entrypoint calls the base-app factory, then replaces SQLite audit/control/profile/task/session stores with PostgreSQL-backed implementations. Admin PostgreSQL is the intended production runtime state authority after cutover.
-- `audit.db` is a conditional legacy/fallback SQLite migration source. The deploy procedure snapshots it locally when present, stops the old writer, migrates its rows to Admin PostgreSQL, then captures the post-migration PostgreSQL dump. It is not a tenth independent production database in the intended production configuration.
-- The earlier PR #369 proposal to require `admin-audit.db` in every central daily backup was **superseded before merge**. It was removed because it could require an absent or stale/empty fallback file and misrepresent the production authority.
-- Revised PR #369 head `aede3d73f81cb7c4a002e80530d14c618205b489` strengthens the Admin PostgreSQL recovery contract instead: seven required table-data entries and 18 critical columns covering audit, flags, alerts, analysis overrides, background tasks, security sessions and revoked sessions. Its updated synthetic fixtures seed representative rows through the actual PostgreSQL dump/restore path.
-- The earlier CI PASS for the superseded SQLite-artifact proposal does not validate the revised PR head. Fresh checks for `aede3d73f81cb7c4a002e80530d14c618205b489` are required.
-
-**Still unknown:** whether the production environment actually has the expected DSN, whether the SQLite-to-PostgreSQL migration completed on the live host, whether any legacy rows remain unreconciled, and whether the central Admin PostgreSQL backup is independently copied off-host and recoverable. No production host, database, credentials or backup was accessed; live migration verification and RPO/RTO remain NOT RUN / NOT MEASURED.
+An earlier PR #369 iteration proposed making `admin-audit.db` a mandatory central backup artifact and passed synthetic CI. That implementation was withdrawn before merge after the production entrypoint audit established that PostgreSQL is the intended Admin runtime authority when `ADMIN_STATE_POSTGRES_DSN` is configured. The old CI run and its `admin-audit.db` claims are historical only and are **not** evidence for the current PR implementation. Do not require this conditional legacy/fallback file as a fifth central daily artifact.
 
 
 ## Revised Admin PostgreSQL recovery contract — exact-head CI evidence — 2026-12-20
@@ -195,7 +176,16 @@ A deeper read of `admin-site/app/main_admin.py`, `admin-site/docker-compose.yml`
 - PR #369 revised head: `c6507fe20b0814c6cd728749651dcac5175572ed`.
 - [ARCH-02 SSH pins and restore rehearsal run 50649517773](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/50649517773) completed **SUCCESS** on that exact head. All three jobs passed: port-aware SSH pin negative regressions; synthetic PostgreSQL 16/17 role-isolation and backup restore; synthetic PG16/PG17 + SQLite WAL full backup/restore and corruption rejection. The revised Admin contract checks seven required table-data entries, 18 critical columns and representative restored rows in alerts, analysis overrides and revoked sessions.
 - Also completed SUCCESS at collection time: Repository hygiene, TG Collector security, Intelligence CI, Blockchain Settings V2, TG Collector frontend quality, Social campaigns/blockchain evidence, Mobile Responsive CI and Frontend Quality CI.
-- Security Gates, Full Backtest Audit and POTAPoff predeploy gate were still **IN PROGRESS** at collection time. Security Lock Refresh was **SKIPPED**.
+- Security Gates, Full Backtest Audit and POTAPoff predeploy gate subsequently completed **SUCCESS** on the same exact head. Security Lock Refresh was **SKIPPED** (not applicable to pull_request).
 - This is synthetic CI only. No production database, live host, SSH connection, credential or backup was accessed. It does not prove live migration completion, off-host encryption/replication, independent operator restore, retention or measured RPO/RTO.
 
 The earlier CI record for the superseded unconditional Admin SQLite-artifact proposal must not be used as evidence for this revised contract. PR #369 remains open and not deployed.
+
+
+## Operator runbook PR #370 — 2026-12-20
+
+- PR #370 adds `docs/operations/DATABASE_INVENTORY_AND_BACKUP_RESTORE.md` and `docs/operations/BRANCH_PROTECTION_RUNBOOK.md`.
+- The database runbook now distinguishes the nine core logical data domains, conditional Admin fallback SQLite, and optional/local MiniApp and Telegram bot SQLite candidates; it corrects Python Intelligence to SQLite and Node Intelligence to PostgreSQL.
+- It documents the four-artifact central backup boundary (`postgres.dump`, `admin-postgres.dump`, `trade.db`, `intelligence.sqlite`), the stores not covered by that bundle, SSH pinning, independent off-host digest requirements, local-only Docker restore constraints, and end-to-end RPO/RTO definitions.
+- PR #370 head `c06c199fb44add52f77692f751f12256b1aee2cf`: Repository hygiene, ARCH-02 restore rehearsal, Intelligence CI and Security Gates were queued at last observation; no PASS is claimed yet.
+- This remains an operator procedure, not live deployment evidence. Physical instance count, migration reconciliation, off-host restore and measured RPO/RTO remain UNKNOWN / NOT RUN / NOT MEASURED.
