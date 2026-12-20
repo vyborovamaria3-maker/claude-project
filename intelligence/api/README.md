@@ -66,7 +66,7 @@ npm run api:local
 
 ## Cross-platform analytics routes (migrations 006, 008 and 022)
 
-Migration 003 (Feature Store), 006 (cross-platform analytics), 008 and 009 are required only when INTELLIGENCE_CROSS_PLATFORM_ENABLED=true (default false). Migration 007 is optional for API startup and is required only for pgvector embeddings.
+Migration 003 (Feature Store), 006 (cross-platform analytics), 008, 009 and 022 (typed social metric observations) are required only when INTELLIGENCE_CROSS_PLATFORM_ENABLED=true (default false). Migration 007 is optional for API startup and is required only for pgvector embeddings.
 
 | Method | Endpoint | Required query | Purpose |
 | --- | --- | --- | --- |
