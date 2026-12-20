@@ -217,9 +217,9 @@ const largeObjectGrantSql = read("scripts/grant-postgres-large-object-backup-acc
 const productionBackupScript = read("scripts/backup-production.sh");
 assert(largeObjectGrantSql.includes("caller_is_bootstrap_superuser"),
   "large-object ACL refresh must verify the configured bootstrap identity");
-assert((largeObjectGrantSql.match(/END; \\$lo\\$;/g) || []).length === 3,
+assert((largeObjectGrantSql.match(/END; \$lo\$;/g) || []).length === 3,
   "large-object ACL fail-closed guards must be syntactically complete PL/pgSQL blocks");
-assert(!/\\\\quit/.test(largeObjectGrantSql),
+assert(!/\\quit/.test(largeObjectGrantSql),
   "large-object ACL refresh must fail through ON_ERROR_STOP SQL exceptions, not psql client exit commands");
 assert(largeObjectGrantSql.includes("pg_largeobject_metadata"),
   "large-object ACL refresh must enumerate catalogued large objects");
