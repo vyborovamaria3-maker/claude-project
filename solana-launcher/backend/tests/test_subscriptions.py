@@ -608,6 +608,19 @@ async def test_admin_can_recover_expired_checkout_with_on_time_finalized_evidenc
     )
     assert missing_evidence.status_code == 409
 
+    legacy_evidence = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert legacy_evidence.status_code == 200
+    missing_chain_position = await client.post(
+        recovery_url,
+        headers={"X-API-Key": TEST_SUBSCRIPTION_ADMIN_KEY},
+        json={"payment_signature": signature},
+    )
+    assert missing_chain_position.status_code == 409
+
     evidence = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
         headers=INTERNAL_HEADERS,
