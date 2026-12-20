@@ -58,7 +58,8 @@ export async function getSocialMetricAvailability(
     ),
     aggregates AS (
       SELECT source_system,metric,scope,
-        (window_start AT TIME ZONE 'UTC')::date AS day,
+        CASE WHEN scope='author_lifetime' THEN (observed_at AT TIME ZONE 'UTC')::date
+          ELSE (window_start AT TIME ZONE 'UTC')::date END AS day,
         COUNT(*)::bigint AS observations,
         COUNT(*) FILTER (WHERE coverage_status='complete')::bigint AS complete_observations,
         COUNT(*) FILTER (WHERE coverage_status='partial')::bigint AS partial_observations,
@@ -68,10 +69,12 @@ export async function getSocialMetricAvailability(
         COALESCE(SUM(denominator),0)::bigint AS denominator_count,
         MAX(observed_at) AS latest_observed_at
       FROM social_metric_observations
-      WHERE window_start >= ($1::date::timestamp AT TIME ZONE 'UTC')
-        AND window_start < (($2::date + 1)::timestamp AT TIME ZONE 'UTC')
+      WHERE COALESCE(window_start,observed_at) >= ($1::date::timestamp AT TIME ZONE 'UTC')
+        AND COALESCE(window_start,observed_at) < (($2::date + 1)::timestamp AT TIME ZONE 'UTC')
         AND observed_at <= $3::timestamptz AND created_at <= $3::timestamptz
-      GROUP BY source_system,metric,scope,(window_start AT TIME ZONE 'UTC')::date
+      GROUP BY source_system,metric,scope,
+        CASE WHEN scope='author_lifetime' THEN (observed_at AT TIME ZONE 'UTC')::date
+          ELSE (window_start AT TIME ZONE 'UTC')::date END
     )
     SELECT days.day::text AS day, expected.source_system,expected.metric,expected.scope,
       expected.producer_status,
