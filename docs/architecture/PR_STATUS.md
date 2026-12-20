@@ -1,3 +1,15 @@
+# Current status — 2026-12-20
+
+> This section is the current GitHub snapshot. The historical inventory below remains preserved for audit context. GitHub is authoritative for exact PR state, checks, review, and merge base.
+
+- `main` is at `280f7e88041f02ef09f637453f62006182d3dbbe`.
+- The first current GitHub search page returned **100 open pull requests**, so the repository has a substantial unresolved PR backlog. Many are drafts and several target intermediate branches instead of `main`.
+- The newest governance and runtime PRs are [#306](https://github.com/vyborovamaria3-maker/claude-project/pull/306), [#307](https://github.com/vyborovamaria3-maker/claude-project/pull/307), [#308](https://github.com/vyborovamaria3-maker/claude-project/pull/308), [#309](https://github.com/vyborovamaria3-maker/claude-project/pull/309), and [#310](https://github.com/vyborovamaria3-maker/claude-project/pull/310).
+- The current backlog includes security/auth/payment fixes, performance branches, analytics experiments, Discord work, and multiple stacked Intelligence branches. Do not merge by title or by an old green check. Rebase or retarget each candidate, run exact-head checks, and record dependencies.
+- This document is a point-in-time snapshot and must be refreshed before a release review. Use the live [GitHub pull request list](https://github.com/vyborovamaria3-maker/claude-project/pulls) for current state.
+
+---
+
 # PR_STATUS — GitHub PR inventory
 
 ## Current snapshot — 2026-11-05
