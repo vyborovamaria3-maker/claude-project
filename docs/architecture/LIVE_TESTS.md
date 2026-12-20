@@ -141,3 +141,19 @@ New or integrated offline coverage in PR #215 includes:
 The supervisor health records are local stdout only. They do not prove a Prometheus exporter, Alertmanager, webhook delivery, durable alert history or a Windows/systemd process manager.
 
 **Live verification remains NOT RUN:** no real X account, Telegram MTProto session, Solana RPC, production source database, production server, encrypted off-host archive, live restore, credential cutover or deployment was used. CI fixtures and mocked RPC do not change those statuses. Issues #170–#175 remain open.
+
+
+## P0 #172 database inventory and SSH/backup source audit — 2026-12-20 (not live)
+
+Documentation-only/source-inspection record associated with PR [#368](https://github.com/vyborovamaria3-maker/claude-project/pull/368).
+
+- Baseline `main` SHA inspected: `99e4b85caf899b7dfa8ad432fc2476b7b07b1883`.
+- Inventory document: `docs/architecture/PHYSICAL_DATABASE_INVENTORY.md`.
+- Inventory branch latest documentation SHA at this record: `908c88ba4859dbc7a9250d1f10248f23b6910cac`.
+- Scope: Compose/environment/Prisma configuration, SQLite path/runtime references, Admin startup and deployment backup code, central backup workflow, SSH pin helper and off-host recovery wrapper.
+- Result: ten core logical application stores/domains and two optional/local SQLite store candidates are documented. This is **not** a physical production instance count. Admin `audit.db` is a distinct configured SQLite store instantiated by Admin startup and is absent from the central four-artifact recovery bundle; a separate deployment-local snapshot path exists when the file is present. The scheduled central backup workflow invokes the remote backup script over pinned SSH but does not transfer the resulting artifact to an independent off-host destination.
+- SSH trust source inspection: exact known_hosts host/port key and operator-provided SHA256 fingerprint are checked; `StrictHostKeyChecking yes` is retained. Synthetic positive/negative tests exist. This does not prove the current production host key or a successful live SSH session.
+- CI-only evidence on earlier inventory commit `906189782859a50a7e5e886bd7356a6c555d7014`: [Repository hygiene run 50645106391](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/50645106391), [Security Gates run 50645106390](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/50645106390), and [Intelligence CI run 50645106443](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/50645106443) completed SUCCESS; [Security Lock Refresh run 50645106388](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/50645106388) was SKIPPED. These runs were for the earlier commit, not the final documentation-only branch head.
+- The subsequent commits `42bec61`, `61ce6b7`, `0cedc86`, `48bd321`, and `908c88b` updated only `PHYSICAL_DATABASE_INVENTORY.md` and PR metadata. No current-head CI run is recorded for `908c88ba4859dbc7a9250d1f10248f23b6910cac`.
+
+**Live status unchanged:** physical host/volume inventory NOT RUN; actual `trade.db` authority UNKNOWN; X Collector `x_collector` row-count ambiguity UNRESOLVED; current backup freshness/encryption/off-host durability NOT VERIFIED; real restore from an independently sourced encrypted off-host copy NOT RUN; application/credential recovery NOT RUN; measured RPO/RTO NOT MEASURED. No production host, database, SSH connection, credentials or backup archive was accessed by this source audit. Do not change any LIVE status to PASSED on the basis of this record.
