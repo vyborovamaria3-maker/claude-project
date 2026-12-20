@@ -25,7 +25,7 @@ if [[ -n "$unsupported_entry" ]]; then
   echo "Backup contains a symlink or unsupported non-regular entry; refusing restore verification" >&2
   exit 1
 fi
-for file in SHA256SUMS postgres.dump admin-postgres.dump trade.db intelligence.sqlite admin-audit.db \
+for file in SHA256SUMS postgres.dump admin-postgres.dump trade.db intelligence.sqlite \
   postgres-roles.sql admin-postgres-roles.sql \
   postgres-role-fingerprint.txt admin-postgres-role-fingerprint.txt; do
   [[ -s "$backup/$file" && ! -L "$backup/$file" ]] || {
@@ -144,58 +144,6 @@ with tempfile.TemporaryDirectory(prefix="potapoff-intelligence-source-") as sour
 print(f"DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables={tables}")
 PY
 
-# Independently validate and restore Admin's SQLite audit/control state.
-# This file is separate from Admin PostgreSQL and must survive its own restore.
-python3 - "$backup/admin-audit.db" <<'PY'
-import pathlib
-import shutil
-import sqlite3
-import sys
-import tempfile
-
-source = pathlib.Path(sys.argv[1]).resolve()
-required = {"admin_audit", "revoked_admin_sessions", "feature_flags", "alerts"}
-
-def inspect(path: pathlib.Path, *, readonly: bool) -> tuple[set[str], dict[str, int]]:
-    if readonly:
-        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
-    else:
-        db = sqlite3.connect(str(path))
-    try:
-        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-            raise RuntimeError("Admin audit SQLite integrity check failed")
-        tables = {
-            row[0] for row in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-            )
-        }
-        if not required.issubset(tables):
-            raise RuntimeError("Admin audit SQLite is missing required application tables")
-        counts = {
-            table: int(db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
-            for table in sorted(tables)
-        }
-        return tables, counts
-    finally:
-        db.close()
-
-with tempfile.TemporaryDirectory(prefix="potapoff-admin-audit-source-") as source_dir:
-    source_copy = pathlib.Path(source_dir) / "admin-audit.db"
-    shutil.copy2(source, source_copy)
-    source_tables, source_counts = inspect(source_copy, readonly=True)
-    with tempfile.TemporaryDirectory(prefix="potapoff-admin-audit-restore-") as restore_dir:
-        restored = pathlib.Path(restore_dir) / "admin-audit.db"
-        shutil.copy2(source_copy, restored)
-        restored_tables, restored_counts = inspect(restored, readonly=False)
-        if restored_tables != source_tables or restored_counts != source_counts:
-            raise RuntimeError("Admin audit SQLite restored schema/row counts differ")
-print(
-    "DISPOSABLE_ADMIN_AUDIT_SQLITE_RESTORE_OK "
-    f"tables={len(source_tables)} "
-    f"rows={sum(source_counts.values())}"
-)
-PY
-
 container="potapoff-restore-test-$$-$RANDOM"
 acl_containers=()
 acl_temp_files=()
@@ -244,7 +192,7 @@ for source in postgres admin-postgres; do
   if [[ "$source" == postgres ]]; then
     required_data_tables=(alembic_version users tokens wallets)
   else
-    required_data_tables=(admin_audit feature_flags admin_background_tasks admin_security_sessions)
+    required_data_tables=(admin_audit feature_flags alerts analysis_parameter_overrides revoked_admin_sessions admin_background_tasks admin_security_sessions)
   fi
   for table in "${required_data_tables[@]}"; do
     if ! grep -Fq "TABLE DATA public $table " <<< "$toc"; then
@@ -286,7 +234,7 @@ for source in postgres admin-postgres; do
         (table_name='tokens' AND column_name IN ('id','mint_address','status')) OR
         (table_name='wallets' AND column_name IN ('id','wallet_address'))
        )")"
-    [[ "$schema_contract" == 8 ]] || {
+    [[ "$schema_contract" == 18 ]] || {
       echo "Restored product database lacks critical application schema" >&2
       exit 1
     }
@@ -297,8 +245,11 @@ for source in postgres admin-postgres; do
        WHERE table_schema='public' AND (
         (table_name='admin_audit' AND column_name IN ('id','action')) OR
         (table_name='feature_flags' AND column_name IN ('name','enabled')) OR
+        (table_name='alerts' AND column_name IN ('id','level','status')) OR
+        (table_name='analysis_parameter_overrides' AND column_name IN ('domain','key','enabled','deleted')) OR
         (table_name='admin_background_tasks' AND column_name IN ('id','state')) OR
-        (table_name='admin_security_sessions' AND column_name IN ('nonce','username'))
+        (table_name='admin_security_sessions' AND column_name IN ('nonce','username')) OR
+        (table_name='revoked_admin_sessions' AND column_name IN ('nonce','expires_at','revoked_at'))
        )")"
     [[ "$schema_contract" == 8 ]] || {
       echo "Restored Admin database lacks critical application schema" >&2
