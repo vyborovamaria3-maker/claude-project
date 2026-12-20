@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.db.session import get_db
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_order_audit_event import SubscriptionOrderAuditEvent
 from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
@@ -20,6 +21,7 @@ from app.schemas.subscription import (
     SubscriptionOrderCreate,
     SubscriptionOrderRead,
     SubscriptionOrderRecover,
+    SubscriptionOrderAuditEventRead,
     SubscriptionPaymentEvidenceCreate,
     SubscriptionPaymentEvidenceRead,
     SubscriptionSettingsRead,
@@ -331,6 +333,51 @@ async def recover_expired_order(
         )
     except SubscriptionConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.get(
+    "/orders/{payload}/audit-events",
+    response_model=list[SubscriptionOrderAuditEventRead],
+)
+async def list_order_audit_events(
+    payload: str,
+    request: Request,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    session: AsyncSession = Depends(get_db),
+) -> list[SubscriptionOrderAuditEventRead]:
+    _require_admin_access(request)
+    exists = await session.scalar(
+        select(SubscriptionOrder.payload).where(SubscriptionOrder.payload == payload)
+    )
+    if exists is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Subscription order not found",
+        )
+    result = await session.scalars(
+        select(SubscriptionOrderAuditEvent)
+        .where(SubscriptionOrderAuditEvent.order_payload == payload)
+        .order_by(
+            SubscriptionOrderAuditEvent.created_at.desc(),
+            SubscriptionOrderAuditEvent.id.desc(),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+    return [
+        SubscriptionOrderAuditEventRead(
+            id=event.id,
+            order_payload=event.order_payload,
+            event_type=event.event_type,
+            actor=event.actor,
+            payment_signature=event.payment_signature,
+            block_time=event.block_time,
+            slot=event.slot,
+            created_at=event.created_at,
+        )
+        for event in result.all()
+    ]
 
 
 @router.post("/orders/{payload}/payment-evidence", response_model=SubscriptionPaymentEvidenceRead)
