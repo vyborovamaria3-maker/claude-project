@@ -23,7 +23,8 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
     await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES ($1,0.8,$2),($3,0.2,$4),($5,0.9,$6)",
       ["1",day+3000,"2",day+4000,"3",day+5000]);
     const client = { async query(sql: string, params?: unknown[]) { const result = await db.query(sql, params); return { rows: result.rows, rowCount: result.affectedRows }; } } as unknown as PoolClient;
-    assert.equal(await emitXAuthorScamRatioObservations(client), 1);
+    const legacyTestOptions={windowDays:90,threshold:0.5,minSample:1,asOf:new Date()};
+    assert.equal(await emitXAuthorScamRatioObservations(client,legacyTestOptions), 1);
     let rows = (await db.query<{event_key:string;payload:Record<string,any>}>(
       "SELECT event_key,payload FROM outbox_events")).rows;
     assert.equal(rows.length,1);
@@ -41,10 +42,10 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
     assert.equal(first.modelVersion,"heuristic-v1:scam-score-threshold-0.5");
     assert.equal(first.evidenceCount,3);
     assert.equal(JSON.stringify(rows).includes("handle"),false);
-    assert.equal(await emitXAuthorScamRatioObservations(client),0,"identical observation replay must be idempotent");
+    assert.equal(await emitXAuthorScamRatioObservations(client,legacyTestOptions),0,"identical observation replay must be idempotent");
     await db.query("INSERT INTO twitter_tweets VALUES ($1,$2,$3)",["5","9223372036854775808123",day+3000]);
     await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES ($1,0.7,$2)",["5",day+6000]);
-    assert.equal(await emitXAuthorScamRatioObservations(client),1);
+    assert.equal(await emitXAuthorScamRatioObservations(client,legacyTestOptions),1);
     rows = (await db.query<{event_key:string;payload:Record<string,any>}>(
       "SELECT event_key,payload FROM outbox_events ORDER BY id")).rows;
     assert.equal(rows.length,2);
