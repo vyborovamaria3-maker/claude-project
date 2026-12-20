@@ -334,7 +334,6 @@ async def test_paid_order_requires_verified_signature(client):
     assert complete.status_code == 409
 
 
-
 async def test_payment_evidence_is_idempotent_and_does_not_grant_access(client, test_app):
     payload = order_payload("v")
     login = "evidence_test"
