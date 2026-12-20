@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS social_metric_observations (
   evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 1 AND 512),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CHECK (computed_at <= observed_at),
-  CHECK (window_start IS NULL = (window_end IS NULL)),
+  CHECK ((window_start IS NULL) = (window_end IS NULL)),
   CHECK (window_start IS NULL OR window_start < window_end),
   CHECK (
     (scope = 'message' AND window_start IS NULL AND value_kind = 'probability')
