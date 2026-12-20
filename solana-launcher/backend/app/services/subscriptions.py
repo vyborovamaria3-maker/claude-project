@@ -150,17 +150,15 @@ async def create_subscription_order(
     if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
         raise SubscriptionConflictError("This login is already in use")
 
-    telegram_owner_result = await session.execute(
-        select(User)
-        .where(User.telegram_id == str(payload.telegram_user_id))
+    # Lock checkout rows before the account row. Completion uses the same
+    # order -> user lock order; taking the user lock first here can deadlock
+    # against a concurrent payment completion.
+    existing_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.payload == payload.payload)
         .with_for_update()
-        .execution_options(populate_existing=True)
     )
-    telegram_owner = telegram_owner_result.scalar_one_or_none()
-    if telegram_owner is not None and not telegram_owner.is_active:
-        raise SubscriptionConflictError("This account is disabled")
-
-    existing = await session.get(SubscriptionOrder, payload.payload)
+    existing = existing_result.scalar_one_or_none()
     if existing is not None:
         same_order = (
             existing.telegram_user_id == payload.telegram_user_id
@@ -176,7 +174,50 @@ async def create_subscription_order(
             raise SubscriptionConflictError(
                 "Subscription order is no longer active; create a new checkout"
             )
+        telegram_owner_result = await session.execute(
+            select(User)
+            .where(User.telegram_id == str(payload.telegram_user_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        telegram_owner = telegram_owner_result.scalar_one_or_none()
+        if telegram_owner is not None and not telegram_owner.is_active:
+            raise SubscriptionConflictError("This account is disabled")
         return existing
+
+    # Acquire any existing checkout row lock before locking its owner. This
+    # matches complete_subscription_order's order -> user lock sequence.
+    pending_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.login == payload.login)
+        .where(SubscriptionOrder.status == "pending")
+        .order_by(SubscriptionOrder.payload)
+        .with_for_update()
+        .limit(1)
+    )
+    pending_order = pending_result.scalar_one_or_none()
+
+    telegram_owner_result = await session.execute(
+        select(User)
+        .where(User.telegram_id == str(payload.telegram_user_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    telegram_owner = telegram_owner_result.scalar_one_or_none()
+    if telegram_owner is not None and not telegram_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
+
+    # Re-read after the account lock: a concurrent creator for the same
+    # Telegram user may have committed while this request waited for it.
+    pending_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.login == payload.login)
+        .where(SubscriptionOrder.status == "pending")
+        .order_by(SubscriptionOrder.payload)
+        .with_for_update()
+        .limit(1)
+    )
+    pending_order = pending_result.scalar_one_or_none()
 
     if payload.currency == "DEMO":
         demo_order = await _existing_demo_order(session, payload.telegram_user_id)
@@ -184,14 +225,6 @@ async def create_subscription_order(
             if demo_order.status == "pending" and demo_order.login == payload.login:
                 return demo_order
             raise SubscriptionConflictError("Free demo access has already been used")
-
-    pending_result = await session.execute(
-        select(SubscriptionOrder)
-        .where(SubscriptionOrder.login == payload.login)
-        .where(SubscriptionOrder.status == "pending")
-        .limit(1)
-    )
-    pending_order = pending_result.scalar_one_or_none()
     if pending_order is not None:
         if pending_order.telegram_user_id != payload.telegram_user_id:
             raise SubscriptionConflictError("This login is reserved by another pending order")
