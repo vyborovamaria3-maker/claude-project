@@ -589,9 +589,10 @@ async def test_postgres_evidence_and_settlement_cannot_claim_signature_cross_tab
             asyncio.gather(record_evidence(), settle_other_order()),
             timeout=20,
         )
-        assert sorted(outcomes) == ["rejected", "evidence"] or sorted(outcomes) == [
-            "rejected", "settled"
-        ]
+        assert set(outcomes) in (
+            {"rejected", "evidence"},
+            {"rejected", "settled"},
+        )
 
         async with sessions() as session:
             evidence_rows = (
