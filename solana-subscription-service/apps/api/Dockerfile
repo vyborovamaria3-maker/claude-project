@@ -26,6 +26,8 @@ USER node
 
 FROM node:22-alpine AS runner
 WORKDIR /app
+# Keep Alpine's BusyBox applets patched in the final runtime image.
+RUN apk upgrade --no-cache busybox
 ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/packages/bigint-safe ./packages/bigint-safe
