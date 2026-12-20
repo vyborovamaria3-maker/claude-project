@@ -77,9 +77,9 @@ test("X scam metric producer stays inert unless the source outbox is explicitly 
 test("bounded X author metric refresh enforces as-of, threshold and minimum sample",async()=>{
   const db=new PGlite();
   const previous=process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  const previousMetrics=process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
   process.env.X_INTELLIGENCE_OUTBOX_ENABLED="true";
   process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED="true";
-  const previousMetrics=process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
   try{
     await db.exec(`CREATE TABLE twitter_tweets(tweet_id text PRIMARY KEY,author_id text,posted_at bigint);
       CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,
