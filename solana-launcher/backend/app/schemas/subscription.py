@@ -83,6 +83,17 @@ class SubscriptionOrderRead(BaseModel):
     already_paid: bool = False
 
 
+class SubscriptionOrderAuditEventRead(BaseModel):
+    id: int
+    order_payload: str
+    event_type: str
+    actor: str
+    payment_signature: str | None = None
+    block_time: int | None = None
+    slot: int | None = None
+    created_at: datetime
+
+
 class SubscriptionPaymentEvidenceCreate(BaseModel):
     payment_signature: str = Field(
         min_length=64, max_length=128, pattern=r"^[1-9A-HJ-NP-Za-km-z]+$"
