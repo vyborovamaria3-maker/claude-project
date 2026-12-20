@@ -1,4 +1,5 @@
 FROM node:22-alpine AS deps
+RUN apk upgrade --no-cache
 WORKDIR /app
 COPY package*.json ./
 COPY apps/api/package.json apps/api/package.json
@@ -10,6 +11,7 @@ COPY packages/braces-safe packages/braces-safe
 RUN npm ci
 
 FROM node:22-alpine AS build
+RUN apk upgrade --no-cache
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -25,6 +27,7 @@ RUN apk add --no-cache postgresql-client
 USER node
 
 FROM node:22-alpine AS runner
+RUN apk upgrade --no-cache
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/node_modules ./node_modules
