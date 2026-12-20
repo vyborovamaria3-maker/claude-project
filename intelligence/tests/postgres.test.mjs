@@ -90,16 +90,17 @@ test("cross-platform refresh SQL keeps transaction, swap evidence and settled tr
     // values must not be copied onto this token even when they are high.
     const addSocialMetric=async({
       observationId,sourceSystem,metric,scope,subjectRef,value,numerator,denominator,
+      coverageStatus="unknown",
     })=>client.query(`INSERT INTO social_metric_observations
       (observation_id,schema_version,source_system,metric,scope,subject_ref,
        window_start,window_end,value_kind,numerator,denominator,value,model_id,
        model_version,observed_at,computed_at,coverage_status,evidence_count,
        evidence_ref,observation_sha256)
       VALUES($1,'social-metric-v1',$2,$3,$4,$5,$6,$7,'ratio',$8,$9,$10,NULL,
-       'scope-fixture-v1',$11,$12,'unknown',10,$13,$14)`,[
+       'scope-fixture-v1',$11,$12,$15,10,$13,$14)`,[
       observationId,sourceSystem,metric,scope,subjectRef,windowStart,windowEnd,
       numerator,denominator,value,genericKnownAt,new Date(Date.parse(genericKnownAt)-1000).toISOString(),
-      "fixture:"+observationId,"d".repeat(64),
+      "fixture:"+observationId,"d".repeat(64),coverageStatus,
     ]);
     await addSocialMetric({
       observationId:"fixture:tg-channel-copy",sourceSystem:"tg",metric:"copypasta_ratio",
@@ -112,10 +113,17 @@ test("cross-platform refresh SQL keeps transaction, swap evidence and settled tr
     await addSocialMetric({
       observationId:"fixture:tg-token-copy",sourceSystem:"tg",metric:"copypasta_ratio",
       scope:"token_day",subjectRef:token,value:0.25,numerator:1,denominator:4,
+      coverageStatus:"complete",
+    });
+    await addSocialMetric({
+      observationId:"fixture:tg-token-copy-unknown",sourceSystem:"tg",metric:"copypasta_ratio",
+      scope:"token_day",subjectRef:token,value:0.8,numerator:8,denominator:10,
+      coverageStatus:"unknown",
     });
     await addSocialMetric({
       observationId:"fixture:x-token-bot",sourceSystem:"x",metric:"bot_ratio",
       scope:"token_day",subjectRef:token,value:0.2,numerator:2,denominator:10,
+      coverageStatus:"complete",
     });
     const addRevision=async({eventKey,walletId,signature,rawRevision,rawSha256,state,canonicalTokenId,slot,observedAt,occurredAt})=>{
       await client.query(`INSERT INTO intelligence_inbox
