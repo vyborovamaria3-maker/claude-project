@@ -84,13 +84,17 @@ if [[ "${#POSTGRES_CONTAINERS[@]}" -ne 1 ]]; then
 fi
 POSTGRES_CONTAINER="${POSTGRES_CONTAINERS[0]}"
 
+POSTGRES_BOOTSTRAP_USER="$(sed -n 's/^POSTGRES_USER=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
+POSTGRES_BOOTSTRAP_USER="${POSTGRES_BOOTSTRAP_USER:-potapoff}"
 POSTGRES_BACKUP_USER="$(sed -n 's/^POSTGRES_BACKUP_USER=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
 POSTGRES_BACKUP_PASSWORD="$(sed -n 's/^POSTGRES_BACKUP_PASSWORD=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
 POSTGRES_MIGRATOR_USER="$(sed -n 's/^POSTGRES_MIGRATOR_USER=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
 POSTGRES_READONLY_USER="$(sed -n 's/^POSTGRES_READONLY_USER=//p' "$DEPLOY_DIR/.env.server" | tail -n 1)"
 POSTGRES_MIGRATOR_USER="${POSTGRES_MIGRATOR_USER:-potapoff_migrator}"
 POSTGRES_READONLY_USER="${POSTGRES_READONLY_USER:-potapoff_readonly}"
-if [[ ! "$POSTGRES_BACKUP_USER" =~ ^[a-z_][a-z0-9_]{0,62}$ || ! "$POSTGRES_BACKUP_PASSWORD" =~ ^[A-Fa-f0-9]{64}$ ]]; then
+if [[ ! "$POSTGRES_BOOTSTRAP_USER" =~ ^[a-z_][a-z0-9_]{0,62}$ ||
+      ! "$POSTGRES_BACKUP_USER" =~ ^[a-z_][a-z0-9_]{0,62}$ ||
+      ! "$POSTGRES_BACKUP_PASSWORD" =~ ^[A-Fa-f0-9]{64}$ ]]; then
   echo "Dedicated PostgreSQL backup credentials are missing or invalid" >&2
   exit 1
 fi
@@ -110,8 +114,9 @@ fi
 # Large-object ACLs do not support default privileges. Refresh SELECT for
 # every migration-owned object on EACH backup cycle, before pg_dump runs.
 # Unknown ownership fails closed; the backup role is never given broad grants.
-docker exec -i "$POSTGRES_CONTAINER" psql -X -U potapoff -d potapoff \
+docker exec -i "$POSTGRES_CONTAINER" psql -X -U "$POSTGRES_BOOTSTRAP_USER" -d potapoff \
   -v ON_ERROR_STOP=1 \
+  -v bootstrap_user="$POSTGRES_BOOTSTRAP_USER" \
   -v migrator_user="$POSTGRES_MIGRATOR_USER" \
   -v backup_user="$POSTGRES_BACKUP_USER" \
   -v readonly_user="$POSTGRES_READONLY_USER" \
