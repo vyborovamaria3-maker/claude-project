@@ -41,6 +41,8 @@ jobs:
       # Resolve patched transitive versions into the lockfile before npm ci.
       # This keeps the committed manifest overrides and installed tree aligned.
       - run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Verify committed lockfile matches npm resolution
+        run: git diff --exit-code -- package-lock.json
       - run: npm ci
       - name: Parse Windows backup PowerShell script
         shell: pwsh
