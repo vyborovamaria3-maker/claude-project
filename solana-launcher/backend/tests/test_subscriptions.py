@@ -209,7 +209,7 @@ async def test_payment_signature_cannot_be_reused_for_another_order(client):
 async def test_settled_signature_cannot_be_recorded_as_evidence_for_another_order(client):
     first_payload = order_payload("a")
     second_payload = order_payload("c")
-    signature = "shared-settlement-signature"
+    signature = "2" * 64
 
     for payload, telegram_user_id, login, reference in [
         (first_payload, 2601, "settled_owner", "ref-settled-owner"),
