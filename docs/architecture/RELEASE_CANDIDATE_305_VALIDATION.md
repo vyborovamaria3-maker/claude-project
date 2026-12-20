@@ -42,3 +42,10 @@ Before release, the product owner must approve a policy for payments verified af
 - For maintenance reminders and expiry notifications, migrate the Prisma schema before starting new workers and stop old maintenance workers before cutover. Expiry transition and enqueue share a transaction; period-specific keys deduplicate events, claims use leases, retries are bounded, DEAD rows require review. Delivery is at-least-once on ambiguous provider or commit failure; Telegram does not supply an idempotency key. No old expiry messages are replayed. Other notification paths are not migrated to this outbox.
 - Checkout creation now locks an existing order before its owning user row, matching payment completion's order-to-user lock order. A regression checks the PostgreSQL SQL lock sequence; it is not a substitute for the required concurrent PostgreSQL completion/replacement rehearsal.
 - The PostgreSQL outbox rehearsal uses a dedicated ephemeral CI database and mocked Telegram delivery. It exercises rollback, concurrent enqueue/claim, retry, obsolete event and exhausted lease handling. Passing it is not proof of real Telegram delivery.
+
+
+## Privileged subscription recovery audit
+
+Alembic 0035 adds `subscription_order_audit_events`. A successful admin-only recovery writes its audit fact in the same database transaction as payment settlement and entitlement activation; a failed or repeated recovery does not create another fact. The admin-only `GET /api/v1/subscriptions/orders/{payload}/audit-events` endpoint returns bounded, paginated event metadata and never returns credentials or password hashes.
+
+The event records the privileged API-key class, not a human operator identity: the current shared-key authentication does not identify individual administrators. This history is append-only by application/API contract, not a tamper-proof external ledger. Preserve database backups and restrict direct table mutation privileges operationally. This does not independently verify the chain transaction or approve refunds/credits; the trusted checkout verifier remains the evidence source, and the documented manual reconciliation policy remains a release gate.
