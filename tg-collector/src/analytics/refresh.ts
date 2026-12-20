@@ -14,6 +14,7 @@ async function main(): Promise<void> {
       "SELECT pg_try_advisory_lock(8260226) AS acquired"
     );
     if (!result.rows[0]?.acquired) throw Error("Stop TG Collector worker before rebuilding graph cache");
+    let authorScores = { scored: 0 };
     await guard.query("BEGIN");
     try {
       await guard.query("DELETE FROM tg_graph_daily_edges");
@@ -46,7 +47,7 @@ async function main(): Promise<void> {
       await refreshSignals(guard);
       await refreshNarrativeAggregates(guard);
       await refreshChannelScores(guard);
-      const authorScores = await refreshTelegramAuthorBotScores(guard, { windowDays: 30 });
+      authorScores = await refreshTelegramAuthorBotScores(guard, { windowDays: 30 });
       await guard.query("COMMIT");
     } catch (error) {
       await guard.query("ROLLBACK");
