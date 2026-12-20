@@ -567,8 +567,11 @@ async def test_paid_order_only_accepts_evidence_for_its_settled_signature(client
 async def test_late_payment_evidence_is_retained_for_expired_order_without_reopening(
     client, test_app
 ):
+    from datetime import UTC, datetime, timedelta
+
     payload = order_payload("t")
     signature = "1" * 64
+    block_time = int(datetime.now(UTC).timestamp())
 
     created = await client.post(
         "/api/v1/subscriptions/orders",
@@ -586,31 +589,33 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
         order = await session.get(SubscriptionOrder, payload)
         assert order is not None
         order.status = "expired"
+        order.expires_at = datetime.now(UTC) - timedelta(minutes=5)
         await session.commit()
 
     response = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
         headers=INTERNAL_HEADERS,
-        json={"payment_signature": signature, "block_time": 1_797_000_000, "slot": 321},
+        json={"payment_signature": signature, "block_time": block_time, "slot": 321},
     )
     assert response.status_code == 200
     assert response.json()["order_status"] == "expired"
     assert response.json()["settled"] is False
-    assert response.json()["block_time"] == 1_797_000_000
+    assert response.json()["block_time"] == block_time
     assert response.json()["slot"] == 321
+    assert response.json()["after_checkout_expiry"] is True
 
     retry_evidence = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
         headers=INTERNAL_HEADERS,
-        json={"payment_signature": signature, "block_time": 1_797_000_000, "slot": 321},
+        json={"payment_signature": signature, "block_time": block_time, "slot": 321},
     )
     assert retry_evidence.status_code == 200
-    assert retry_evidence.json()["block_time"] == 1_797_000_000
+    assert retry_evidence.json()["block_time"] == block_time
 
     conflicting_position = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
         headers=INTERNAL_HEADERS,
-        json={"payment_signature": signature, "block_time": 1_797_000_001, "slot": 321},
+        json={"payment_signature": signature, "block_time": block_time + 1, "slot": 321},
     )
     assert conflicting_position.status_code == 409
 
@@ -622,7 +627,7 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
     assert expired_queue.status_code == 200
     assert len(expired_queue.json()) == 1
     assert expired_queue.json()[0]["payment_signature"] == signature
-    assert expired_queue.json()[0]["block_time"] == 1_797_000_000
+    assert expired_queue.json()[0]["block_time"] == block_time
     assert expired_queue.json()[0]["slot"] == 321
 
     pending_queue = await client.get(
