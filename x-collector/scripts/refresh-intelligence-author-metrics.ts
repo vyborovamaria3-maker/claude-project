@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { getPool } from "../lib/trade/pg";
-import { emitXAuthorScamRatioObservations } from "../src/collector/persistence/intelligence-outbox";
+import { emitXAuthorScamRatioObservations } from "../src/collector/persistence/social-metric-outbox";
 
 /**
  * Explicit, bounded offline producer. Requires both X_INTELLIGENCE_OUTBOX_ENABLED
@@ -23,7 +23,9 @@ async function main(): Promise<void> {
     );
     if(readiness.rows[0]?.ready!==true)
       throw new Error("X author metric source migrations required (tweet author IDs, toxicity and outbox)");
-    const emitted=await emitXAuthorScamRatioObservations(client,{windowDays:30,minSample:10,threshold:0.7});
+    const emitted=await emitXAuthorScamRatioObservations(client,{
+      windowDays:30,minSample:10,threshold:0.7,asOf:new Date(),
+    });
     await client.query("COMMIT");
     process.stdout.write("X author/day scam heuristic observations emitted: "+emitted+"\n");
   } catch(error) {
