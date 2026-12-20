@@ -393,9 +393,13 @@ async def test_postgres_concurrent_renewals_for_one_telegram_user_do_not_lose_da
             asyncio.gather(settle(0), settle(1)),
             timeout=20,
         )
-        assert expiries[0] == expiries[1]
-
         from datetime import UTC, datetime, timedelta
+
+        observed_expiries = [datetime.fromisoformat(value) for value in expiries]
+        assert abs(
+            (max(observed_expiries) - min(observed_expiries)).total_seconds()
+            - timedelta(days=30).total_seconds()
+        ) < 5
 
         async with sessions() as session:
             user = await session.scalar(
