@@ -114,3 +114,39 @@ DROP TRIGGER IF EXISTS social_metric_observations_append_only ON social_metric_o
 CREATE TRIGGER social_metric_observations_append_only
   BEFORE UPDATE OR DELETE ON social_metric_observations
   FOR EACH ROW EXECUTE FUNCTION reject_social_metric_observation_mutation();
+
+
+-- A correction may only supersede an earlier observation of the same metric,
+-- source, scope, and subject. It must become known strictly later.
+CREATE OR REPLACE FUNCTION validate_social_metric_supersession()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  prior social_metric_observations%ROWTYPE;
+BEGIN
+  IF NEW.supersedes_observation_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+  SELECT * INTO prior
+  FROM social_metric_observations
+  WHERE observation_id = NEW.supersedes_observation_id
+  FOR KEY SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'superseded social metric observation does not exist';
+  END IF;
+  IF prior.source_system <> NEW.source_system
+     OR prior.metric <> NEW.metric
+     OR prior.scope <> NEW.scope
+     OR prior.subject_ref <> NEW.subject_ref THEN
+    RAISE EXCEPTION 'social metric correction must preserve source, metric, scope, and subject';
+  END IF;
+  IF NEW.observed_at <= prior.observed_at THEN
+    RAISE EXCEPTION 'social metric correction must have a later observed_at';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS social_metric_observations_validate_supersession ON social_metric_observations;
+CREATE TRIGGER social_metric_observations_validate_supersession
+  BEFORE INSERT ON social_metric_observations
+  FOR EACH ROW EXECUTE FUNCTION validate_social_metric_supersession();
