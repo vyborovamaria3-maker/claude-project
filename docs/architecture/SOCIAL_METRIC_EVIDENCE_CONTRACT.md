@@ -29,7 +29,7 @@ Required fields:
 | `observationId` | Stable idempotency key for this immutable observation revision. |
 | `sourceSystem` | `tg` or `x`. |
 | `metric` | Closed enum: `copypasta_ratio`, `scam_ratio`, `bot_ratio`. |
-| `scope` | One of `channel_day`, `author_window`, `token_day`, `message`. |
+| `scope` | One of `channel_day`, `author_window`, `author_lifetime`, `token_day`, `message`. |
 | `subjectRef` | Stable canonical reference for the scope subject; never a mutable handle. |
 | `windowStart`, `windowEnd` | UTC half-open measurement window `[start,end)`; required for aggregate scopes. |
 | `numerator`, `denominator` | Nonnegative integer counts when the metric is a rate. Denominator must be positive. |
@@ -47,7 +47,7 @@ For message-level classifier outputs, numerator/denominator may be omitted only 
 ## Scope rules
 
 1. `channel_day`: may describe a Telegram channel's full-day copy pattern. It may be used in a channel-quality view, but **must not** be attributed to every token mentioned by that channel.
-2. `author_window`: may describe an author/account over a stated period. It is not proof of automation or human identity and must not be treated as token-specific.
+2. `author_window`: describes an author/account over a stated period. `author_lifetime`: describes the cumulative author profile available at `observedAt` (for example X `author_reputation` built by `rebuild_author_reputation()`). Neither is proof of automation or human identity, and neither may be treated as token-specific.
 3. `token_day`: allowed only when the producer computes the numerator and denominator from an explicitly token-attributed eligible population, with the attribution rule and independent-copy handling versioned.
 4. `message`: allowed only when the classifier actually scores that message revision. A message score may be attached to that message's token evidence only when the message-to-token link is independently verified and the metric definition is valid at message scope.
 
