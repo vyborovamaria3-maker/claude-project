@@ -408,6 +408,21 @@ async def test_payment_evidence_api_auth_idempotency_and_no_entitlement(client, 
     )
     assert replay.status_code == 409
 
+    cross_order_settlement = await client.post(
+        f"/api/v1/subscriptions/orders/{second_payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "R" * 32, "payment_signature": signature},
+    )
+    assert cross_order_settlement.status_code == 409
+    assert "evidence for another order" in cross_order_settlement.json()["detail"].lower()
+
+    second_order_state = await client.get(
+        f"/api/v1/subscriptions/orders/{second_payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert second_order_state.status_code == 200
+    assert second_order_state.json()["status"] == "pending"
+
     denied_list = await client.get(
         "/api/v1/subscriptions/payment-evidence",
         headers=INTERNAL_HEADERS,
