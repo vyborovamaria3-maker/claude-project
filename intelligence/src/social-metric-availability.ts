@@ -4,7 +4,7 @@ export type SocialMetricAvailabilityRow = Readonly<{
   day: string;
   sourceSystem: "tg" | "x";
   metric: "copypasta_ratio" | "scam_ratio" | "bot_ratio";
-  scope: "channel_day" | "author_window";
+  scope: "channel_day" | "author_window" | "author_lifetime";
   availability: "available" | "partial" | "unknown" | "no_observation";
   nullReason: "no_observation" | "producer_not_verified" | "partial_coverage" |
     "unknown_coverage" | "zero_eligible_evidence" | null;
@@ -49,6 +49,7 @@ export async function getSocialMetricAvailability(
     WITH expected(source_system,metric,scope,producer_status) AS (
       VALUES
         ('tg','copypasta_ratio','channel_day','verified'),
+        ('tg','bot_ratio','author_lifetime','unverified'),
         ('x','scam_ratio','author_window','unverified'),
         ('x','bot_ratio','author_window','unverified')
     ),
@@ -119,7 +120,7 @@ export async function getSocialMetricAvailability(
       day:String(row.day).slice(0,10),
       sourceSystem:row.source_system as "tg"|"x",
       metric:row.metric as "copypasta_ratio"|"scam_ratio"|"bot_ratio",
-      scope:row.scope as "channel_day"|"author_window",
+      scope:row.scope as "channel_day"|"author_window"|"author_lifetime",
       availability,nullReason,observations,completeObservations:complete,
       partialObservations:partial,unknownObservations:unknown,
       zeroDenominatorObservations:zero,evidenceCount:n(row.evidence_count),
