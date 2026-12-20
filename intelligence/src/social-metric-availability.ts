@@ -71,8 +71,6 @@ export async function getSocialMetricAvailability(
       WHERE window_start >= ($1::date::timestamp AT TIME ZONE 'UTC')
         AND window_start < (($2::date + 1)::timestamp AT TIME ZONE 'UTC')
         AND observed_at <= $3::timestamptz AND created_at <= $3::timestamptz
-        AND (window_start AT TIME ZONE 'UTC')::date=(
-          window_start AT TIME ZONE 'UTC')::date
       GROUP BY source_system,metric,scope,(window_start AT TIME ZONE 'UTC')::date
     )
     SELECT days.day::text AS day, expected.source_system,expected.metric,expected.scope,
