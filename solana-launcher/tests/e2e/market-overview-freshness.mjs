@@ -74,7 +74,7 @@ try {
   const secondResponseGate = new Promise(resolve => { releaseSecondResponse = resolve; });
   const secondRequestSeen = new Promise(resolve => { notifySecondRequest = resolve; });
 
-  await page.route("**/api/market-overview?*", async route => {
+  await page.route(url => url.pathname === "/api/market-overview", async route => {
     marketRequests += 1;
     const timestamp = marketRequests === 1 ? initialTime : initialTime + 31_000;
     if (marketRequests === 2) {
@@ -88,7 +88,7 @@ try {
       body: JSON.stringify(marketFixture(timestamp)),
     });
   });
-  await page.route("**/api/x-analysis/trends?*", route => route.fulfill({
+  await page.route(url => url.pathname === "/api/x-analysis/trends", route => route.fulfill({
     status: 200,
     contentType: "application/json",
     body: JSON.stringify(trendsFixture),
