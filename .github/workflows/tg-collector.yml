@@ -83,6 +83,7 @@ jobs:
 
           # A modified archive with a matching sidecar filename must fail the
           # checksum gate before the disposable restore target is inspected.
+          corrupt="${archive}.corrupt"
           cp "$archive" "$corrupt"
           sed "s|$(basename "$archive")|$(basename "$corrupt")|" "$archive.sha256" > "$corrupt.sha256"
           printf '\0' >> "$corrupt"
