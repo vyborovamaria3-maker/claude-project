@@ -173,7 +173,7 @@ def inspect(path: pathlib.Path, *, readonly: bool) -> tuple[set[str], dict[str, 
             raise RuntimeError("Admin audit SQLite is missing required application tables")
         counts = {
             table: int(db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
-            for table in sorted(required)
+            for table in sorted(tables)
         }
         return tables, counts
     finally:
