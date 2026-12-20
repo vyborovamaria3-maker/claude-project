@@ -842,3 +842,71 @@ async def test_failed_replacement_preserves_previous_pending_checkout(client, te
     async with test_app.state.sessionmaker() as session:
         assert (await session.get(SubscriptionOrder, old)).status == "pending"
         assert await session.get(SubscriptionOrder, replacement) is None
+
+
+async def test_checkout_creation_locks_order_before_user_to_match_completion(monkeypatch):
+    """Keep checkout creation on the same order -> user lock order as payment completion."""
+    from sqlalchemy.dialects import postgresql
+
+    from app.schemas.subscription import SubscriptionOrderCreate
+    from app.services import subscriptions
+
+    statements = []
+
+    class Result:
+        def scalar_one_or_none(self):
+            return None
+
+    class RecordingSession:
+        def __init__(self):
+            self.added = None
+
+        async def execute(self, statement):
+            statements.append(str(statement.compile(dialect=postgresql.dialect())))
+            return Result()
+
+        def add(self, value):
+            self.added = value
+
+        async def commit(self):
+            return None
+
+        async def refresh(self, value):
+            return None
+
+    async def no_expiry(session):
+        return 0
+
+    async def no_login_owner(session, login):
+        return None
+
+    monkeypatch.setattr(subscriptions, "_expire_pending_orders", no_expiry)
+    monkeypatch.setattr(subscriptions, "_login_owner", no_login_owner)
+
+    payload = SubscriptionOrderCreate(
+        payload=order_payload("L"),
+        telegram_user_id=99112,
+        username="lock-order",
+        login="lock_order",
+        currency="SOL",
+        total_amount=250_000_000,
+        access_days=30,
+        recipient_wallet=RECIPIENT,
+        payment_reference="lock-order-ref",
+        payment_url=f"solana:{RECIPIENT}?reference=lock-order-ref",
+    )
+    session = RecordingSession()
+    await subscriptions.create_subscription_order(session, payload)
+
+    order_locks = [
+        index for index, sql in enumerate(statements)
+        if "FROM subscription_orders" in sql and "FOR UPDATE" in sql
+    ]
+    user_locks = [
+        index for index, sql in enumerate(statements)
+        if "FROM users" in sql and "FOR UPDATE" in sql
+    ]
+    assert order_locks and user_locks
+    assert order_locks[0] < user_locks[0]
+    assert order_locks[-1] > user_locks[0]
+    assert session.added is not None
