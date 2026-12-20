@@ -906,7 +906,11 @@ async def test_checkout_creation_locks_order_before_user_to_match_completion(mon
         index for index, sql in enumerate(statements)
         if "FROM users" in sql and "FOR UPDATE" in sql
     ]
+    pending_login_locks = [
+        index for index, sql in enumerate(statements)
+        if "FROM subscription_orders" in sql and "login =" in sql and "FOR UPDATE" in sql
+    ]
     assert order_locks and user_locks
-    assert order_locks[0] < user_locks[0]
-    assert order_locks[-1] > user_locks[0]
+    assert len(pending_login_locks) == 2
+    assert pending_login_locks[0] < user_locks[0] < pending_login_locks[1]
     assert session.added is not None
