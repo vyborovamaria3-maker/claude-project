@@ -452,7 +452,7 @@ try:
 finally:
     db.close()
 ' | grep -Fq "ADMIN_AUDIT_SQLITE_MARKERS_RESTORED_OK"
-echo "SYNTHETIC_RESTORE_TEST_OK product_pg admin_pg blockchain_sqlite_wal intelligence_sqlite_wal"
+echo "SYNTHETIC_RESTORE_TEST_OK product_pg admin_pg blockchain_sqlite_wal intelligence_sqlite_wal admin_audit_sqlite"
 
 # A valid SHA256 manifest is NOT proof of owner/ACL fidelity. Corrupt the
 # reference catalog and re-sign every file locally; only the role-aware
