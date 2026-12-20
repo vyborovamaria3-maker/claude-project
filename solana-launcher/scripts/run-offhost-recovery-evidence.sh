@@ -161,7 +161,8 @@ observed_sha="$(sha256sum -- "$backup/SHA256SUMS" | cut -d ' ' -f1)"
   echo "Independent backup manifest SHA256 mismatch; refusing restore" >&2; exit 1;
 }
 [[ -f "$backup/postgres.dump" && -f "$backup/admin-postgres.dump" &&
-   -f "$backup/trade.db" && -f "$backup/intelligence.sqlite" ]] || {
+   -f "$backup/trade.db" && -f "$backup/intelligence.sqlite" &&
+   -f "$backup/admin-audit.db" ]] || {
   echo "Incomplete backed-up database set" >&2; exit 1;
 }
 # Data volume is intentionally reported in only aggregate bytes.
