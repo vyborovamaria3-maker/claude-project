@@ -320,6 +320,17 @@ async def record_subscription_payment_evidence(
         )
 
     await _lock_payment_signature(session, payment_signature)
+    conflicting_order = await session.scalar(
+        select(SubscriptionOrder.payload)
+        .where(SubscriptionOrder.payment_signature == payment_signature)
+        .where(SubscriptionOrder.payload != payload)
+        .limit(1)
+    )
+    if conflicting_order is not None:
+        raise SubscriptionConflictError(
+            "Solana payment signature is already settled for another order"
+        )
+
     conflicting_evidence = await session.scalar(
         select(SubscriptionPaymentEvidence.order_payload)
         .where(SubscriptionPaymentEvidence.payment_signature == payment_signature)
