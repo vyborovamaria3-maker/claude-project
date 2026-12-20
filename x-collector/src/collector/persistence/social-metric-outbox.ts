@@ -55,7 +55,7 @@ export async function emitXAuthorScamRatioObservations(client: PoolClient): Prom
       AND e.payload #>> '{observation,subjectRef}'='x:author:' || o.author_id
       AND e.payload #>> '{observation,metric}'='scam_ratio'
       AND e.payload #>> '{observation,scope}'='author_window'
-      AND e.payload #>> '{observation,windowStart}'=o.window_start::text
+      AND (e.payload #>> '{observation,windowStart}')::timestamptz=o.window_start
     ORDER BY e.created_at DESC,e.id DESC LIMIT 1
   ) prior ON TRUE
   ON CONFLICT(source_system,event_kind,event_key) DO NOTHING`);
