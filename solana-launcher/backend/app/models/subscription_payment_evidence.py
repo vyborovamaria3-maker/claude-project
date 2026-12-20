@@ -11,7 +11,7 @@ class SubscriptionPaymentEvidence(Base):
 
     __tablename__ = "subscription_payment_evidence"
     __table_args__ = (
-        Index("ix_subscription_payment_evidence_signature", "payment_signature"),
+        Index("uq_subscription_payment_evidence_signature", "payment_signature", unique=True),
         Index("ix_subscription_payment_evidence_observed_at", "observed_at"),
     )
 
