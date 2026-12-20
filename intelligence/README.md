@@ -3,7 +3,7 @@
 The Intelligence modules are built independently of collector databases.
 Only the test workflow opens a disposable PostgreSQL 16 instance.
 
-Migration order: 001_entity_registry.sql, 002_timeline.sql, 003_feature_store.sql, 004_token_link_observations.sql, 005_blockchain_swap_evidence_revisions.sql, 006_cross_platform_analytics.sql, 008_alert_status_history.sql, 009_ai_analysis.sql, 010_intelligence_governance.sql, 011_validation_preregistration.sql, 012_ai_shared_budget.sql, 013_invalidation_retry_schedule.sql, 014_privacy_evidence_indexes.sql, 015_ai_watch_cursor.sql, 016_token_ai_requests.sql, 017_inbox_payload_fingerprint.sql, 018_event_revision_invalidation.sql, and 019_inbox_envelope_fingerprint.sql. Migration 007_feature_embeddings_pgvector.sql is optional and requires pgvector on the PostgreSQL server. The analytics API requires 003, 004, 005, 006 and 008. The V1 X/TG ETL consumer requires 001, 002, 004 and 017; include 005 when Blockchain swap-revision events are selected. V2 envelope delivery additionally requires 019; do not start a V2 consumer before applying it in the destination database. The current `scripts/run.mjs` and `scripts/supervise.mjs` are V1/V2 dual-read consumers and explicitly preflight 019 before claiming any source event; the bounded legacy fingerprint-backfill utility remains compatible with a 017-only destination. If the optional AI runtime is enabled, it additionally requires 009 and 010, and 012 when shared AI budgeting is enabled. Never start a consumer against a destination missing its required migrations. Do not edit already-applied migration files: add new numbered migrations instead. Migration 017 is required before ETL claims, and legacy inbox rows must be fingerprinted from their source outbox first. The explicit `x-unattributed-snapshot-v1` destination-only timeline snapshots have no source outbox row and are excluded from that source fingerprint backfill.
+Migration order: 001_entity_registry.sql, 002_timeline.sql, 003_feature_store.sql, 004_token_link_observations.sql, 005_blockchain_swap_evidence_revisions.sql, 006_cross_platform_analytics.sql, 008_alert_status_history.sql, 009_ai_analysis.sql, 010_intelligence_governance.sql, 011_validation_preregistration.sql, 012_ai_shared_budget.sql, 013_invalidation_retry_schedule.sql, 014_privacy_evidence_indexes.sql, 015_ai_watch_cursor.sql, 016_token_ai_requests.sql, 017_inbox_payload_fingerprint.sql, 018_event_revision_invalidation.sql, and 019_inbox_envelope_fingerprint.sql, 022_social_metric_observations.sql, and 023_tg_author_bot_score_model.sql. Migration 007_feature_embeddings_pgvector.sql is optional and requires pgvector on the PostgreSQL server. The analytics API requires 003, 004, 005, 006 and 008. The V1 X/TG ETL consumer requires 001, 002, 004 and 017; include 005 when Blockchain swap-revision events are selected. V2 envelope delivery additionally requires 019; do not start a V2 consumer before applying it in the destination database. The current `scripts/run.mjs` and `scripts/supervise.mjs` are V1/V2 dual-read consumers and explicitly preflight 019 before claiming any source event; they also preflight 022 for X/TG and 023 for Telegram bot-score delivery; the bounded legacy fingerprint-backfill utility remains compatible with a 017-only destination. If the optional AI runtime is enabled, it additionally requires 009 and 010, and 012 when shared AI budgeting is enabled. Never start a consumer against a destination missing its required migrations. Do not edit already-applied migration files: add new numbered migrations instead. Migration 017 is required before ETL claims, and legacy inbox rows must be fingerprinted from their source outbox first. The explicit `x-unattributed-snapshot-v1` destination-only timeline snapshots have no source outbox row and are excluded from that source fingerprint backfill.
 
 - Ingest RegistryEvent after claiming a source outbox event; source ACK only after
   destination transaction commits. Consumer runDeliveryBatch remains a bounded,
@@ -213,3 +213,23 @@ INTELLIGENCE_FINGERPRINT_BACKFILL_ENABLED=true npm --prefix intelligence run etl
 ```
 
 The backfill opens the selected source store read-only and writes only the destination fingerprint using a compare-and-set predicate. It does not claim, ACK, NACK, migrate or mutate source outbox rows. Missing or ambiguous source events fail closed; never reconstruct a fingerprint from aggregate entity tables. Repeat separately for `tg` and `blockchain` only after each source and destination backup is verified.
+
+
+## Telegram author bot-score evidence (shadow transport)
+
+The TG outbox exports an existing, already-computed `tg_author_bot_scores`
+row only when its caller invokes `emitTgAuthorBotScoreOutbox()` inside the
+same source transaction. This is a transport adapter, not a score calculator.
+It requires a stable numeric Telegram author ID, carries only a probability,
+source model version, compute time and evidence count, and never exports
+handles, feature JSON, messages or credentials. The destination model
+`tg-author-bot-score` is registered as `shadow`; scores are stored as
+`author_lifetime` observations with `coverageStatus: unknown`. No calibrated
+accuracy, complete author history, bot identity, or token-level attribution
+is claimed. The existing TG score table currently has no verified writer, so
+the new outbox adapter is not yet a live producer until a separately reviewed
+score-generation path calls it.
+
+X bot scoring remains unavailable: the existing graph export's zero is a
+placeholder and handle-based behavior heuristics are not a stable author
+classifier. The X bot metric remains `producer_not_verified`.
