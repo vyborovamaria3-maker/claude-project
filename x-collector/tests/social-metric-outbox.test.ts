@@ -18,7 +18,7 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
     const day = Date.parse("2026-10-22T12:00:00Z");
     await db.query("INSERT INTO twitter_tweets VALUES ($1,$2,$3),($4,$2,$5),($6,$2,$7),($8,NULL,$3)",
       ["1","9223372036854775808123",day,"2",day+1000,"3",day+2000,"4"]);
-    await db.query("INSERT INTO tweet_toxicity VALUES ($1,0.8,$2),($3,0.2,$4),($5,0.9,$6)",
+    await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES ($1,0.8,$2),($3,0.2,$4),($5,0.9,$6)",
       ["1",day+3000,"2",day+4000,"3",day+5000]);
     const client = { async query(sql: string, params?: unknown[]) { const result = await db.query(sql, params); return { rows: result.rows, rowCount: result.affectedRows }; } } as unknown as PoolClient;
     assert.equal(await emitXAuthorScamRatioObservations(client), 1);
@@ -41,7 +41,7 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
     assert.equal(JSON.stringify(rows).includes("handle"),false);
     assert.equal(await emitXAuthorScamRatioObservations(client),0,"identical observation replay must be idempotent");
     await db.query("INSERT INTO twitter_tweets VALUES ($1,$2,$3)",["5","9223372036854775808123",day+3000]);
-    await db.query("INSERT INTO tweet_toxicity VALUES ($1,0.7,$2)",["5",day+6000]);
+    await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES ($1,0.7,$2)",["5",day+6000]);
     assert.equal(await emitXAuthorScamRatioObservations(client),1);
     rows = (await db.query<{event_key:string;payload:Record<string,any>}>(
       "SELECT event_key,payload FROM outbox_events ORDER BY id")).rows;
