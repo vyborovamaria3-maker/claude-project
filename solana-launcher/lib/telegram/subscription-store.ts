@@ -159,10 +159,16 @@ export async function markSubscriptionPaid(input: {
 export async function recordSubscriptionPaymentEvidence(input: {
   payload: string;
   paymentSignature: string;
+  blockTime: number;
+  slot: number;
 }): Promise<void> {
   await requestBackend<unknown>(`/orders/${encodeURIComponent(input.payload)}/payment-evidence`, {
     method: "POST",
-    body: JSON.stringify({ payment_signature: input.paymentSignature }),
+    body: JSON.stringify({
+      payment_signature: input.paymentSignature,
+      block_time: input.blockTime,
+      slot: input.slot,
+    }),
     signal: AbortSignal.timeout(10_000),
   });
 }
