@@ -277,6 +277,22 @@ for source in postgres admin-postgres; do
       exit 1
     }
     echo "DISPOSABLE_PG_FIXTURE_ROW_OK source=$source"
+    if [[ "$source" == admin-postgres ]]; then
+      admin_state_rows="$(docker exec "$container" psql -h 127.0.0.1 -U postgres \
+        -d "$db" -X -Atq -v ON_ERROR_STOP=1 -c "
+        SELECT
+          (SELECT count(*) FROM public.alerts
+            WHERE level='info' AND status='open') +
+          (SELECT count(*) FROM public.analysis_parameter_overrides
+            WHERE domain='ci' AND key='fixture' AND enabled AND NOT deleted) +
+          (SELECT count(*) FROM public.revoked_admin_sessions
+            WHERE nonce='ci-revoked')")"
+      [[ "$admin_state_rows" == 3 ]] || {
+        echo "Representative Admin PostgreSQL state rows were not restored" >&2
+        exit 1
+      }
+      echo "DISPOSABLE_ADMIN_STATE_ROWS_RESTORED_OK"
+    fi
   fi
 
   # Verify that every owned ascending ID sequence will generate a value above
