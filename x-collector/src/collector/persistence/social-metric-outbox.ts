@@ -24,8 +24,8 @@ export async function emitXAuthorScamRatioObservations(client: PoolClient): Prom
     GROUP BY t.author_id,(to_timestamp(t.posted_at / 1000.0) AT TIME ZONE 'UTC')::date
   ), observations AS (
     SELECT g.*,
-      date_trunc('day',g.metric_day::timestamp AT TIME ZONE 'UTC') AS window_start,
-      date_trunc('day',g.metric_day::timestamp AT TIME ZONE 'UTC') + INTERVAL '1 day' AS window_end,
+      (g.metric_day::timestamp AT TIME ZONE 'UTC') AS window_start,
+      ((g.metric_day + 1)::timestamp AT TIME ZONE 'UTC') AS window_end,
       'x:author:' || g.author_id || ':scam:' || to_char(g.metric_day,'YYYY-MM-DD') ||
         ':r' || md5(g.author_id || '|' || g.metric_day::text || '|' || g.numerator::text || '|' ||
                    g.denominator::text || '|' || g.max_scored_at::text) AS observation_id,
