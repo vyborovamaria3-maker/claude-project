@@ -730,3 +730,105 @@ async def test_postgres_concurrent_orders_cannot_claim_the_same_payment_signatur
             await session.execute(delete(User).where(User.email.in_(logins)))
             await session.commit()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_admin_recovery_is_idempotent():
+    """Two admins recovering one timely payment must issue only one credential."""
+    from datetime import UTC, datetime, timedelta
+
+    database_url = _disposable_ci_database_url()
+    engine = create_async_engine(database_url, pool_size=5, max_overflow=0)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid4().hex
+    login = f"pgr{suffix[:19]}"
+    telegram_user_id = int(suffix[:12], 16) + 1
+    payload = f"sub:{uuid4().hex}"
+    signature = f"pg-recovery-{suffix}"
+
+    checkout = SubscriptionOrderCreate(
+        payload=payload,
+        telegram_user_id=telegram_user_id,
+        username="postgres-recovery",
+        login=login,
+        currency="SOL",
+        total_amount=250_000_000,
+        access_days=30,
+        recipient_wallet=RECIPIENT,
+        payment_reference=f"pgrec-{suffix[:24]}",
+        payment_url=f"solana:{RECIPIENT}?reference=pgrec-{suffix[:24]}",
+    )
+    encryption_key = f"pg-recovery-key-{suffix}"
+
+    try:
+        async with sessions() as session:
+            session.add(User(
+                email=login,
+                telegram_id=str(telegram_user_id),
+                is_active=True,
+            ))
+            await session.commit()
+
+        async with sessions() as session:
+            order = await create_subscription_order(session, checkout)
+            order.status = "expired"
+            order.expires_at = datetime.now(UTC) - timedelta(minutes=5)
+            await session.commit()
+            timely_block_time = int(order.expires_at.timestamp()) - 60
+
+        async with sessions() as session:
+            evidence, _ = await record_subscription_payment_evidence(
+                session,
+                payload,
+                signature,
+                block_time=timely_block_time,
+                slot=987654321,
+            )
+            assert evidence.block_time == timely_block_time
+
+        async def recover(password: str) -> tuple[str, bool]:
+            async with sessions() as session:
+                order, recovered_password, _, already_paid = (
+                    await complete_subscription_order(
+                        session,
+                        payload,
+                        SubscriptionOrderComplete(
+                            password=password,
+                            payment_signature=signature,
+                        ),
+                        encryption_key=encryption_key,
+                        allow_expired_verified_evidence=True,
+                    )
+                )
+                return recovered_password, already_paid
+
+        outcomes = await asyncio.wait_for(
+            asyncio.gather(recover("A" * 32), recover("B" * 32)),
+            timeout=20,
+        )
+        passwords = {password for password, _ in outcomes}
+        assert len(passwords) == 1
+        assert sorted(already_paid for _, already_paid in outcomes) == [False, True]
+
+        async with sessions() as session:
+            persisted_order = await session.get(SubscriptionOrder, payload)
+            persisted_user = await session.scalar(
+                select(User).where(User.telegram_id == str(telegram_user_id))
+            )
+            assert persisted_order is not None
+            assert persisted_order.status == "paid"
+            assert persisted_order.payment_signature == signature
+            assert persisted_user is not None and persisted_user.is_active
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(SubscriptionPaymentEvidence).where(
+                    SubscriptionPaymentEvidence.order_payload == payload
+                )
+            )
+            await session.execute(
+                delete(SubscriptionOrder).where(SubscriptionOrder.payload == payload)
+            )
+            await session.execute(delete(User).where(User.email == login))
+            await session.commit()
+        await engine.dispose()
