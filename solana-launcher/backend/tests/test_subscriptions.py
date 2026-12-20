@@ -591,11 +591,13 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
     response = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
         headers=INTERNAL_HEADERS,
-        json={"payment_signature": signature},
+        json={"payment_signature": signature, "block_time": 1_797_000_000, "slot": 321},
     )
     assert response.status_code == 200
     assert response.json()["order_status"] == "expired"
     assert response.json()["settled"] is False
+    assert response.json()["block_time"] == 1_797_000_000
+    assert response.json()["slot"] == 321
 
     expired_queue = await client.get(
         "/api/v1/subscriptions/payment-evidence",
@@ -605,6 +607,8 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
     assert expired_queue.status_code == 200
     assert len(expired_queue.json()) == 1
     assert expired_queue.json()[0]["payment_signature"] == signature
+    assert expired_queue.json()[0]["block_time"] == 1_797_000_000
+    assert expired_queue.json()[0]["slot"] == 321
 
     pending_queue = await client.get(
         "/api/v1/subscriptions/payment-evidence",
@@ -656,6 +660,13 @@ async def test_payment_evidence_requires_a_valid_base58_signature(client):
         json={"payment_signature": "0" * 64},
     )
     assert response.status_code == 422
+
+    incomplete_position = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": "1" * 64, "block_time": 1_797_000_000},
+    )
+    assert incomplete_position.status_code == 422
 
 
 async def test_same_user_reuses_matching_pending_order(client):
