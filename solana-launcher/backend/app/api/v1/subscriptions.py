@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC
 import hmac
 from typing import Literal
 
@@ -276,7 +277,7 @@ def _payment_evidence_response(
         after_checkout_expiry=(
             evidence.block_time is not None
             and order.expires_at is not None
-            and evidence.block_time > int(order.expires_at.timestamp())
+            and evidence.block_time > int((order.expires_at.replace(tzinfo=UTC) if order.expires_at.tzinfo is None else order.expires_at).timestamp())
         ),
     )
 
