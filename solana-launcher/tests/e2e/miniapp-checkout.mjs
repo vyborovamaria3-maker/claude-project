@@ -147,6 +147,111 @@ async function testClosedCheckout(browser) {
   }
 }
 
+
+async function testLatePaymentRequiresReconciliation(browser) {
+  const { context, page } = await openMiniApp(browser);
+  try {
+    await page.route("**/api/miniapp/create-invoice", route => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        payload: "ci-payload-late-payment",
+        mode: "PAYMENT",
+        currency: "SOL",
+        displayAmount: "0.1",
+        paymentUrl: "solana:11111111111111111111111111111111?amount=0.1",
+      }),
+    }));
+    await page.route("**/api/miniapp/verify-payment", route => route.fulfill({
+      status: 409,
+      contentType: "application/json",
+      body: JSON.stringify({
+        status: "reconciliation_required",
+        error: "Payment found for a closed checkout. Do not pay again.",
+        paymentSignature: "ci-late-payment-signature",
+      }),
+    }));
+
+    await page.goto(BASE_URL + "/miniapp", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Оплатить 0.1 SOL" }).waitFor({ state: "visible" });
+    await createPendingCheckout(page);
+    await page.getByRole("button", { name: "Я оплатил — проверить" }).click();
+
+    await page.getByText("Платёжный заказ закрыт. Требуется проверка.")
+      .waitFor({ state: "visible" });
+    await page.getByText(/ci-late-payment-signature/).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Открыть в кошельке" }).waitFor({ state: "hidden" });
+    assert.equal(await page.locator('input[aria-label="Password"]').inputValue(), "",
+      "A late payment requiring reconciliation must never disclose credentials");
+  } finally {
+    await context.close();
+  }
+}
+
+async function testDelayedVerificationIsSerialized(browser) {
+  const { context, page } = await openMiniApp(browser);
+  let verifyCalls = 0;
+  let releaseFirstResponse;
+  let notifyFirstRequest;
+  let notifyFirstResponse;
+  const firstResponseGate = new Promise(resolve => { releaseFirstResponse = resolve; });
+  const firstRequestSeen = new Promise(resolve => { notifyFirstRequest = resolve; });
+  const firstResponseSent = new Promise(resolve => { notifyFirstResponse = resolve; });
+  try {
+    await page.clock.install({ time: Date.now() });
+    await page.route("**/api/miniapp/create-invoice", route => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        payload: "ci-payload-slow-verify",
+        mode: "PAYMENT",
+        currency: "SOL",
+        displayAmount: "0.1",
+        paymentUrl: "solana:11111111111111111111111111111111?amount=0.1",
+      }),
+    }));
+    await page.route("**/api/miniapp/verify-payment", async route => {
+      verifyCalls += 1;
+      if (verifyCalls === 1) {
+        notifyFirstRequest();
+        await firstResponseGate;
+      }
+      await route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({ status: "pending" }),
+      });
+      if (verifyCalls === 1) notifyFirstResponse();
+    });
+
+    await page.goto(BASE_URL + "/miniapp", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "Оплатить 0.1 SOL" }).waitFor({ state: "visible" });
+    await createPendingCheckout(page);
+
+    await page.clock.fastForward(4_000);
+    await Promise.race([
+      firstRequestSeen,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Automatic payment verification did not start")), 10_000)),
+    ]);
+
+    // Keep the first RPC verification pending while two more polling intervals elapse.
+    await page.clock.fastForward(8_000);
+    assert.equal(verifyCalls, 1,
+      "Automatic polling must not overlap a delayed verification request");
+
+    releaseFirstResponse();
+    await Promise.race([
+      firstResponseSent,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("Delayed verification did not finish")), 10_000)),
+    ]);
+    assert.equal(await page.locator('input[aria-label="Password"]').inputValue(), "",
+      "A delayed pending verification must not disclose credentials");
+  } finally {
+    releaseFirstResponse?.();
+    await context.close();
+  }
+}
+
 const browser = await chromium.launch({ headless: true });
 try {
   await testPendingThenPaid(browser);
