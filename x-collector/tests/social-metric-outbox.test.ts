@@ -69,3 +69,51 @@ test("X scam metric producer stays inert unless the source outbox is explicitly 
     if (previous !== undefined) process.env.X_INTELLIGENCE_OUTBOX_ENABLED = previous;
   }
 });
+
+test("bounded X author metric refresh enforces as-of, threshold and minimum sample",async()=>{
+  const db=new PGlite();
+  const previous=process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+  process.env.X_INTELLIGENCE_OUTBOX_ENABLED="true";
+  try{
+    await db.exec(`CREATE TABLE twitter_tweets(tweet_id text PRIMARY KEY,author_id text,posted_at bigint);
+      CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,
+        score_model text NOT NULL DEFAULT 'heuristic-v1',scored_at bigint NOT NULL);
+      CREATE TABLE outbox_events(id bigserial PRIMARY KEY,source_system text NOT NULL,event_kind text NOT NULL,
+        event_key text NOT NULL,schema_version text NOT NULL,payload jsonb NOT NULL,created_at timestamptz NOT NULL,
+        UNIQUE(source_system,event_kind,event_key));`);
+    const asOf=Date.now(),postedAt=asOf-3_600_000;
+    for(let i=0;i<10;i++){
+      await db.query("INSERT INTO twitter_tweets VALUES($1,$2,$3)",[
+        "stable-"+i,"123456789",postedAt+i,
+      ]);
+      await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES($1,$2,$3)",[
+        "stable-"+i,i<4?0.8:0.2,asOf-2000+i,
+      ]);
+    }
+    for(let i=0;i<9;i++){
+      await db.query("INSERT INTO twitter_tweets VALUES($1,$2,$3)",[
+        "small-"+i,"987654321",postedAt+i,
+      ]);
+      await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES($1,0.9,$2)",[
+        "small-"+i,asOf-2000+i,
+      ]);
+    }
+    const client={async query(sql:string,params?:unknown[]){
+      const result=await db.query(sql,params);return {rows:result.rows,rowCount:result.affectedRows};
+    }} as unknown as PoolClient;
+    assert.equal(await emitXAuthorScamRatioObservations(client,{
+      windowDays:30,threshold:0.7,minSample:10,asOf:new Date(asOf),
+    }),1);
+    const rows=(await db.query<{payload:any}>("SELECT payload FROM outbox_events")).rows;
+    const observation=rows[0]!.payload.observation;
+    assert.equal(observation.subjectRef,"x:author:123456789");
+    assert.equal(observation.numerator,4);
+    assert.equal(observation.denominator,10);
+    assert.equal(observation.value,0.4);
+    assert.equal(observation.modelVersion,"heuristic-v1:scam-score-threshold-0.7");
+  }finally{
+    if(previous===undefined)delete process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
+    else process.env.X_INTELLIGENCE_OUTBOX_ENABLED=previous;
+    await db.close();
+  }
+});
