@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createRequire} from 'node:module';
@@ -6,7 +7,7 @@ import {PGlite} from '@electric-sql/pglite';
 test('history producer queues two distinct windows when collector policy permits two accounts',async()=>{
  const db=new PGlite();
  try{
-  for(const file of REQUIRED)await db.exec(await fs.readFile('migrations/'+file,'utf8'));
+  for(const file of REQUIRED)await execFixtureMigration(db, await fs.readFile('migrations/'+file, 'utf8'));
   const c={query:async(sql:string,args:unknown[]=[])=>{const r=await db.query(sql,args);return {rows:r.rows,rowCount:r.rows.length||r.affectedRows};}};
   await db.exec(`INSERT INTO xc_history_runs(id,since_date,until_date,topics_json,created_at,updated_at) VALUES('parallel-run','2026-01-01','2026-02-01','[]',0,0);
    UPDATE xc_discovery_plan SET enabled=true,history_run_id='parallel-run',max_browser_accounts=2;
@@ -28,7 +29,7 @@ const {queueWindows}=load('../scripts/history-core.cjs');
 test('discovery waits for all three list archives, pages durably, blocks on failed archive and preserves failed cursors',async()=>{
  const db=new PGlite();
  try{
-  for(const file of REQUIRED)await db.exec(await fs.readFile('migrations/'+file,'utf8'));
+  for(const file of REQUIRED)await execFixtureMigration(db, await fs.readFile('migrations/'+file, 'utf8'));
   await db.exec('CREATE TABLE xc_auto_sources(list_id text PRIMARY KEY,enabled boolean DEFAULT true,interval_minutes integer DEFAULT 15,next_run bigint DEFAULT 0,last_task_id bigint)');
   const c={query:async(sql:string,args:unknown[]=[])=>{const r=await db.query(sql,args);return {rows:r.rows,rowCount:r.rows.length||r.affectedRows};}};
   await db.exec(`INSERT INTO xc_history_runs(id,since_date,until_date,topics_json,created_at,updated_at) VALUES('run','2026-01-01','2026-02-01','[]',0,0);
@@ -76,7 +77,7 @@ test('discovery waits for all three list archives, pages durably, blocks on fail
 test('short completed browser list page permits the next scheduled collection',async()=>{
  const db=new PGlite();
  try {
-  for(const file of REQUIRED)await db.exec(await fs.readFile('migrations/'+file,'utf8'));
+  for(const file of REQUIRED)await execFixtureMigration(db, await fs.readFile('migrations/'+file, 'utf8'));
   await db.exec('CREATE TABLE xc_auto_sources(list_id text PRIMARY KEY,enabled boolean DEFAULT true,interval_minutes integer DEFAULT 15,next_run bigint DEFAULT 0,last_task_id bigint)');
   const c={query:async(sql:string,args:unknown[]=[])=>{const r=await db.query(sql,args);return {rows:r.rows,rowCount:r.rows.length||r.affectedRows};}};
   await db.query("INSERT INTO xc_auto_sources(list_id) VALUES('98765')");

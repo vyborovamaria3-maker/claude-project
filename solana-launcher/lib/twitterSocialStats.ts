@@ -1,4 +1,4 @@
-import { getDb } from "./trade/db";
+import { getReadOnlyDb } from "./trade/db";
 
 export type TwitterSocialSeriesPoint = {
   timestamp: number;
@@ -37,36 +37,44 @@ export type TwitterSocialStats = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function countWhere(where: string, params: unknown[] = []) {
-  const row = getDb().prepare(`SELECT COUNT(*) AS count FROM twitter_social_discoveries ${where}`).get(...params) as { count: number };
-  return row.count ?? 0;
-}
-
 export function getTwitterSocialStats(sinceMs: number, intervalMs: number): TwitterSocialStats {
-  const db = getDb();
+  const db = getReadOnlyDb();
   const now = Date.now();
   const startOfToday = new Date(new Date(now).toDateString()).getTime();
   const sevenDaysAgo = now - 7 * DAY_MS;
   const thirtyDaysAgo = now - 30 * DAY_MS;
   const yearAgo = now - 365 * DAY_MS;
 
-  const totalAccounts = countWhere("WHERE subject_type = 'account'");
-  const totalCommunities = countWhere("WHERE subject_type = 'community'");
-  const accountsWithContracts = countWhere("WHERE subject_type = 'account' AND contract_address IS NOT NULL AND contract_address != ''");
-  const memecoinAccounts = countWhere("WHERE subject_type = 'account' AND is_memecoin = 1");
-  const pumpfunMentions = countWhere("WHERE mentions_pumpfun = 1");
-  const contractsFound = (db.prepare(
-    `SELECT COUNT(DISTINCT contract_address) AS count
-     FROM twitter_social_discoveries
-     WHERE contract_address IS NOT NULL AND contract_address != ''`
-  ).get() as { count: number }).count ?? 0;
-
-  const createdToday = countWhere("WHERE account_created_at >= ?", [startOfToday]);
-  const created7d = countWhere("WHERE account_created_at >= ?", [sevenDaysAgo]);
-  const created30d = countWhere("WHERE account_created_at >= ?", [thirtyDaysAgo]);
-  const created365d = countWhere("WHERE account_created_at >= ?", [yearAgo]);
-  const discoveredToday = countWhere("WHERE discovered_at >= ?", [startOfToday]);
-  const discovered7d = countWhere("WHERE discovered_at >= ?", [sevenDaysAgo]);
+  // One conditional aggregate replaces eleven separate COUNT(*) table scans.
+  const totals = db.prepare(
+    `SELECT
+       COUNT(CASE WHEN subject_type = 'account' THEN 1 END) AS totalAccounts,
+       COUNT(CASE WHEN subject_type = 'community' THEN 1 END) AS totalCommunities,
+       COUNT(CASE WHEN subject_type = 'account' AND contract_address IS NOT NULL AND contract_address != '' THEN 1 END) AS accountsWithContracts,
+       COUNT(CASE WHEN subject_type = 'account' AND is_memecoin = 1 THEN 1 END) AS memecoinAccounts,
+       COUNT(CASE WHEN mentions_pumpfun = 1 THEN 1 END) AS pumpfunMentions,
+       COUNT(DISTINCT CASE WHEN contract_address IS NOT NULL AND contract_address != '' THEN contract_address END) AS contractsFound,
+       COUNT(CASE WHEN account_created_at >= ? THEN 1 END) AS createdToday,
+       COUNT(CASE WHEN account_created_at >= ? THEN 1 END) AS created7d,
+       COUNT(CASE WHEN account_created_at >= ? THEN 1 END) AS created30d,
+       COUNT(CASE WHEN account_created_at >= ? THEN 1 END) AS created365d,
+       COUNT(CASE WHEN discovered_at >= ? THEN 1 END) AS discoveredToday,
+       COUNT(CASE WHEN discovered_at >= ? THEN 1 END) AS discovered7d
+     FROM twitter_social_discoveries`
+  ).get(startOfToday, sevenDaysAgo, thirtyDaysAgo, yearAgo, startOfToday, sevenDaysAgo) as {
+    totalAccounts: number;
+    totalCommunities: number;
+    accountsWithContracts: number;
+    memecoinAccounts: number;
+    pumpfunMentions: number;
+    contractsFound: number;
+    createdToday: number;
+    created7d: number;
+    created30d: number;
+    created365d: number;
+    discoveredToday: number;
+    discovered7d: number;
+  };
 
   const topContracts = db.prepare(
     `SELECT
@@ -97,31 +105,20 @@ export function getTwitterSocialStats(sinceMs: number, intervalMs: number): Twit
 
   const rows = db.prepare(
     `SELECT
-       CAST((COALESCE(account_created_at, discovered_at) / ?) AS INTEGER) * ? AS bucket,
+       CAST((COALESCE(account_created_at, discovered_at) / ?) AS INTEGER) * ? AS timestamp,
        SUM(CASE WHEN subject_type = 'account' THEN 1 ELSE 0 END) AS accounts,
        SUM(CASE WHEN subject_type = 'community' THEN 1 ELSE 0 END) AS communities,
        COUNT(DISTINCT contract_address) AS contracts,
        SUM(CASE WHEN subject_type = 'account' AND is_memecoin = 1 THEN 1 ELSE 0 END) AS memecoinAccounts
      FROM twitter_social_discoveries
      WHERE COALESCE(account_created_at, discovered_at) >= ?
-     GROUP BY bucket
-     ORDER BY bucket ASC`
+     GROUP BY timestamp
+     ORDER BY timestamp ASC`
   ).all(intervalMs, intervalMs, sinceMs) as TwitterSocialSeriesPoint[];
 
   return {
-    totalAccounts,
-    totalCommunities,
-    accountsWithContracts,
-    memecoinAccounts,
-    pumpfunMentions,
-    contractsFound,
-    createdToday,
-    created7d,
-    created30d,
-    created365d,
-    discoveredToday,
-    discovered7d,
-    discoveryVelocity7d: discovered7d / 7,
+    ...totals,
+    discoveryVelocity7d: totals.discovered7d / 7,
     topContracts,
     recentDiscoveries,
     series: rows,
@@ -129,7 +126,7 @@ export function getTwitterSocialStats(sinceMs: number, intervalMs: number): Twit
 }
 
 export function getTokenTwitterSocialStats(mint: string) {
-  const db = getDb();
+  const db = getReadOnlyDb();
   const row = db.prepare(
     `SELECT
        COUNT(*) AS mentions,

@@ -6,11 +6,17 @@ import { useI18n } from "@/components/providers/I18nProvider";
 
 const MASTER_WALLET_KEY = "solana-launcher.master-wallet";
 const REFRESH_INTERVAL = 30_000;
+let masterWalletConnection: Connection | null = null;
 
 function getRpc() {
   return process.env.NEXT_PUBLIC_HELIUS_RPC_URL
     || process.env.NEXT_PUBLIC_RPC_URL
     || "https://api.mainnet-beta.solana.com";
+}
+
+function getMasterWalletConnection() {
+  if (!masterWalletConnection) masterWalletConnection = new Connection(getRpc(), "confirmed");
+  return masterWalletConnection;
 }
 
 // data-tag: wallet.master (grid row 2 col 1)
@@ -21,8 +27,7 @@ export default function MasterWalletBar() {
 
   const fetchBalance = useCallback(async (pk: string) => {
     try {
-      const conn = new Connection(getRpc(), "confirmed");
-      const lamports = await conn.getBalance(new PublicKey(pk));
+      const lamports = await getMasterWalletConnection().getBalance(new PublicKey(pk));
       setBalance(lamports / LAMPORTS_PER_SOL);
     } catch {
       // keep previous value on error
@@ -33,9 +38,17 @@ export default function MasterWalletBar() {
     const pk = localStorage.getItem(MASTER_WALLET_KEY);
     if (!pk) return;
     setPubkey(pk);
-    fetchBalance(pk);
-    const id = setInterval(() => fetchBalance(pk), REFRESH_INTERVAL);
-    return () => clearInterval(id);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") void fetchBalance(pk);
+    };
+    const initialTimer = window.setTimeout(refreshWhenVisible, 900);
+    const id = window.setInterval(refreshWhenVisible, REFRESH_INTERVAL);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
   }, [fetchBalance]);
 
   return (

@@ -1,4 +1,5 @@
 import { REQUIRED } from "../../lib/trade/migrations";
+import { runMigrations } from "../../lib/trade/migration-integrity";
 import { checkCollectorNative } from "../collector/native-check";
 import "dotenv/config";
 import assert from "node:assert/strict";
@@ -29,8 +30,10 @@ async function main() {
     process.env.DATABASE_URL = url.toString();
     const client = await getPool().connect();
     try {
-      for (const file of REQUIRED)
-        await client.query(await fs.readFile("migrations/" + file, "utf8"));
+      const files = await Promise.all(REQUIRED.map(async filename => ({
+        filename, sql: await fs.readFile("migrations/" + filename, "utf8"),
+      })));
+      await runMigrations(client, files);
     } finally {
       client.release();
     }

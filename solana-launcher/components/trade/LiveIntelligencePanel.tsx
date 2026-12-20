@@ -264,7 +264,7 @@ export default function LiveIntelligencePanel() {
     });
 
     const results = await Promise.allSettled([
-      fetchJson<TwitterStats>(`/api/trade/dev-twitter?${xParams}`, controller.signal, { method: "POST" }),
+      fetchJson<TwitterStats>(`/api/trade/dev-twitter?${xParams}&force=1`, controller.signal, { method: "POST" }),
       fetchJson<SocialTimeline>(`${BACKEND}/api/v1/social/token/${encodeURIComponent(contract)}?${tgParams}`, controller.signal),
       fetchJson<Market>(`/api/token-ohlcv?mint=${encodeURIComponent(contract)}`, controller.signal),
       fetchJson<{ items: Channel[] }>(`${BACKEND}/api/v1/telegram/channels?limit=100`, controller.signal),

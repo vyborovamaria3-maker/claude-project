@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -10,6 +11,19 @@ test('intelligence preserves evidence, observations and temporal history without
  try{
   await db.exec(await fs.readFile('migrations/023_intelligence_platform.sql','utf8'));
   await db.exec(await fs.readFile('migrations/024_intelligence_temporal.sql','utf8'));
+  await execFixtureMigration(db, await fs.readFile('migrations/051_intelligence_query_indexes.sql','utf8'));
+  for(const name of [
+   'idx_ip_relation_evidence_relation_created',
+   'idx_ip_relation_active_source_weight',
+   'idx_ip_relation_active_target_weight',
+   'idx_ip_relation_active_target_source',
+   'idx_ip_entity_profiles_influence',
+   'idx_ip_embeddings_model_dimensions',
+   'idx_ip_entities_type_id',
+  ]){
+   const found=await db.query<{name:string|null}>('SELECT to_regclass($1) name',[name]);
+   assert.ok(found.rows[0]?.name, 'missing index '+name);
+  }
   const c={query:async(sql:string,params:unknown[])=>db.query(sql,params)} as unknown as Pick<PoolClient,'query'>;
   const at=new Date('2026-10-10T00:00:00Z');
   const t={id:'1000000000000000',text:'Solana memecoin @bob #crypto 0x123',authorHandle:'Alice',authorDisplayName:null,url:null,views:null,likes:5,retweets:0,replies:0,isVerified:false,postedAt:null,mentions:['bob'],hashtags:['crypto']};
