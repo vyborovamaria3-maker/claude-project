@@ -93,6 +93,19 @@ export function validateSocialMetricObservation(
   if (/\s/.test(subjectRef) || /https?:\/\//i.test(subjectRef)) {
     throw new TypeError("subjectRef must be a stable opaque reference");
   }
+  if (scope === "channel_day" && (sourceSystem !== "tg" || !/^tg:source:-?[1-9][0-9]{0,19}$/.test(subjectRef))) {
+    throw new TypeError("channel_day requires a stable Telegram source peer reference");
+  }
+  if ((scope === "author_window" || scope === "author_lifetime") &&
+      !new RegExp("^" + sourceSystem + ":author:[1-9][0-9]{0,24}$").test(subjectRef)) {
+    throw new TypeError("author scope requires a stable numeric author reference");
+  }
+  if (scope === "message") {
+    const messagePattern = sourceSystem === "x"
+      ? /^x:tweet:[1-9][0-9]{0,24}$/
+      : /^tg:message:-?[1-9][0-9]{0,19}:[1-9][0-9]*$/;
+    if (!messagePattern.test(subjectRef)) throw new TypeError("message scope requires a stable source message reference");
+  }
   if (scope === "token_day" && !/^solana:[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(subjectRef)) {
     throw new TypeError("token_day subjectRef must be a canonical Solana token ID");
   }
