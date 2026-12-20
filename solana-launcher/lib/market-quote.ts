@@ -15,3 +15,19 @@ export function solQuoteCacheControl(
   const seconds = Math.floor((SOL_QUOTE_TTL_MS - (now - timestamp)) / 1000);
   return seconds > 0 ? `public, max-age=${seconds}` : "no-store";
 }
+
+export function shouldRefreshMarketOverview(
+  data: {
+    meta: {
+      updatedAt: number;
+      solPriceUpdatedAt: number | null;
+    };
+  } | null | undefined,
+  isFetching: boolean,
+  now = Date.now(),
+): boolean {
+  if (isFetching) return false;
+  if (!data) return true;
+  return solQuoteStatus(data.meta.solPriceUpdatedAt, now) !== "live"
+    || now - data.meta.updatedAt >= SOL_QUOTE_TTL_MS;
+}
