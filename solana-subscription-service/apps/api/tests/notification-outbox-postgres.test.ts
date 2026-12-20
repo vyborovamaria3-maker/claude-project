@@ -88,5 +88,49 @@ describe.skipIf(!enabled)("disposable PostgreSQL notification outbox", () => {
     expect(await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: deadKey } }))
       .toMatchObject({ state: "DEAD", attempts: 8, leaseToken: null });
     expect(deliverTelegramMessage).toHaveBeenCalledTimes(2);
+
+    // A worker whose lease expires while Telegram is in flight must not
+    // overwrite the newer worker's terminal result or duplicate its audit row.
+    const slowEndsAt = new Date(Date.now() - 180_000);
+    const slowSubscription = await prisma.subscription.create({
+      data: { userId: user.id, planId: plan.id, status: "ACTIVE", endsAt: slowEndsAt },
+    });
+    const slowInput = {
+      subscriptionId: slowSubscription.id,
+      endsAt: slowEndsAt,
+      message: "Lease race fixture",
+    };
+    expect(await expireSubscriptionAndEnqueue(slowInput)).toBe(true);
+    const slowKey = notificationKey(slowSubscription.id, slowEndsAt, "SUBSCRIPTION_EXPIRED");
+    let releaseFirstDelivery!: (delivered: boolean) => void;
+    let markFirstDeliveryStarted!: () => void;
+    const firstDelivery = new Promise<boolean>(resolve => { releaseFirstDelivery = resolve; });
+    const firstDeliveryStarted = new Promise<void>(resolve => { markFirstDeliveryStarted = resolve; });
+    vi.mocked(deliverTelegramMessage)
+      .mockImplementationOnce(async () => {
+        markFirstDeliveryStarted();
+        return firstDelivery;
+      })
+      .mockResolvedValueOnce(true);
+
+    const staleWorker = drainSubscriptionNotifications();
+    await firstDeliveryStarted;
+    await prisma.notificationOutbox.update({
+      where: { id: slowKey },
+      data: { leaseUntil: new Date(Date.now() - 1_000) },
+    });
+
+    await drainSubscriptionNotifications();
+    expect(await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: slowKey } }))
+      .toMatchObject({ state: "SENT", attempts: 2, leaseToken: null });
+    releaseFirstDelivery(false);
+    await staleWorker;
+
+    expect(await prisma.notificationOutbox.findUniqueOrThrow({ where: { id: slowKey } }))
+      .toMatchObject({ state: "SENT", attempts: 2, leaseToken: null });
+    expect(await prisma.notificationLog.count({
+      where: { userId: user.id, message: "Lease race fixture", status: "SENT" },
+    })).toBe(1);
+    expect(deliverTelegramMessage).toHaveBeenCalledTimes(4);
   });
 });
