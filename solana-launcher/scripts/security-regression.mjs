@@ -221,9 +221,9 @@ assert(largeObjectGrantSql.includes("pg_largeobject_metadata"),
   "large-object ACL refresh must enumerate catalogued large objects");
 assert(largeObjectGrantSql.includes("GRANT SELECT ON LARGE OBJECT"),
   "large-object ACL refresh must grant read-only large-object access");
-assert(!/GRANT\\s+(?:ALL|UPDATE)\\s+ON\\s+LARGE\\s+OBJECT/i.test(largeObjectGrantSql),
+assert(!/GRANT\s+(?:ALL|UPDATE)\s+ON\s+LARGE\s+OBJECT/i.test(largeObjectGrantSql),
   "large-object ACL refresh must never grant write or all privileges");
-assert(!/ALTER\\s+LARGE\\s+OBJECT|REASSIGN\\s+OWNED/i.test(largeObjectGrantSql),
+assert(!/ALTER\s+LARGE\s+OBJECT|REASSIGN\s+OWNED/i.test(largeObjectGrantSql),
   "large-object ACL refresh must never change ownership");
 const loRefreshIndex = productionBackupScript.indexOf('< "$LARGE_OBJECT_GRANT_SQL"');
 const productDumpIndex = productionBackupScript.indexOf('> "$DEST/postgres.dump"');
