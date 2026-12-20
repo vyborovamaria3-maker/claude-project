@@ -700,6 +700,14 @@ async def test_late_payment_evidence_is_retained_for_expired_order_without_reope
     assert response.json()["slot"] == 321
     assert response.json()["after_checkout_expiry"] is True
 
+    ordinary_completion = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "L" * 32, "payment_signature": signature},
+    )
+    assert ordinary_completion.status_code == 409
+    assert "not payable" in ordinary_completion.json()["detail"].lower()
+
     from tests.conftest import TEST_SUBSCRIPTION_ADMIN_KEY
     late_recovery = await client.post(
         f"/api/v1/subscriptions/orders/{payload}/recover",
