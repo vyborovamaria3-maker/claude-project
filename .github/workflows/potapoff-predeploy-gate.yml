@@ -94,6 +94,13 @@ jobs:
       - name: Rehearse subscription checkout and payment races on PostgreSQL
         working-directory: solana-launcher/backend
         run: pytest -q tests/test_subscription_postgres_concurrency.py
+      - name: Run subscription API lifecycle and payment-evidence regressions
+        working-directory: solana-launcher/backend
+        run: >-
+          pytest -q
+          tests/test_subscriptions.py
+          tests/test_subscription_settings_api.py
+          tests/test_subscription_settings_update_schema.py
 
   frontend:
     name: Frontend typecheck, regressions and build
