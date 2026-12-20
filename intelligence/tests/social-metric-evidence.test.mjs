@@ -5,6 +5,7 @@ import {
   socialMetricObservationFingerprint,
   recordSocialMetricObservation,
   ingestDestinationEvent,
+  getSocialMetricObservationAsOf,
 } from "../dist/index.js";
 
 const base = {
@@ -270,4 +271,68 @@ test("delivery accepts X author-window scam ratios through the typed evidence st
   assert.equal(await ingestDestinationEvent(tx, event), true);
   assert.equal(calls.length, 1);
   assert.match(calls[0].sql, /INSERT INTO social_metric_observations/);
+});
+
+
+test("as-of reads require exact scope, subject, window and durable knowledge cutoff", async () => {
+  const row = {
+    observation_id: "x:author:123:scam:2026-10-22:r0123456789abcdef",
+    schema_version: "social-metric-v1",
+    source_system: "x",
+    metric: "scam_ratio",
+    scope: "author_window",
+    subject_ref: "x:author:123",
+    window_start: "2026-10-22T00:00:00Z",
+    window_end: "2026-10-23T00:00:00Z",
+    value_kind: "ratio",
+    numerator: "1",
+    denominator: "2",
+    value: "0.5",
+    model_id: null,
+    model_version: "heuristic-v1:scam-score-threshold-0.5",
+    observed_at: "2026-10-23T00:05:00Z",
+    computed_at: "2026-10-23T00:04:00Z",
+    coverage_status: "unknown",
+    evidence_count: "2",
+    supersedes_observation_id: null,
+    evidence_ref: "x:author-scam:123:2026-10-22:heuristic-v1",
+  };
+  const queries = [];
+  const tx = {
+    async query(sql, values = []) {
+      queries.push({ sql, values });
+      return Date.parse(values[6]) >= Date.parse(row.observed_at) ? { rows: [row] } : { rows: [] };
+    },
+  };
+  const request = {
+    sourceSystem: "x", metric: "scam_ratio", scope: "author_window",
+    subjectRef: "x:author:123",
+    windowStart: "2026-10-22T00:00:00Z",
+    windowEnd: "2026-10-23T00:00:00Z",
+    asOf: "2026-10-23T00:04:59Z",
+  };
+  assert.equal(await getSocialMetricObservationAsOf(tx, request), null);
+  const result = await getSocialMetricObservationAsOf(tx, { ...request, asOf: "2026-10-23T00:05:01Z" });
+  assert.equal(result.value, 0.5);
+  assert.equal(result.subjectRef, "x:author:123");
+  assert.equal(result.scope, "author_window");
+  assert.match(queries[1].sql, /observed_at <= \$7::timestamptz AND created_at <= \$7::timestamptz/);
+  assert.deepEqual(queries[1].values.slice(0, 6), [
+    "x", "scam_ratio", "author_window", "x:author:123",
+    "2026-10-22T00:00:00.000Z", "2026-10-23T00:00:00.000Z",
+  ]);
+});
+
+test("as-of reads reject cross-scope attribution and malformed author identities", async () => {
+  const tx = { async query() { throw new Error("must not query"); } };
+  await assert.rejects(() => getSocialMetricObservationAsOf(tx, {
+    sourceSystem: "x", metric: "scam_ratio", scope: "author_window",
+    subjectRef: "@mutable_handle", windowStart: "2026-10-22T00:00:00Z",
+    windowEnd: "2026-10-23T00:00:00Z", asOf: "2026-10-24T00:00:00Z",
+  }), /stable numeric author reference/);
+  await assert.rejects(() => getSocialMetricObservationAsOf(tx, {
+    sourceSystem: "tg", metric: "copypasta_ratio", scope: "token_day",
+    subjectRef: "tg:source:123", windowStart: "2026-10-22T00:00:00Z",
+    windowEnd: "2026-10-23T00:00:00Z", asOf: "2026-10-24T00:00:00Z",
+  }), /canonical Solana token ID/);
 });
