@@ -120,7 +120,7 @@ docker exec -i "$POSTGRES_CONTAINER" psql -X -U "$POSTGRES_BOOTSTRAP_USER" -d po
   -v migrator_user="$POSTGRES_MIGRATOR_USER" \
   -v backup_user="$POSTGRES_BACKUP_USER" \
   -v readonly_user="$POSTGRES_READONLY_USER" \
-  < "$LARGE_OBJECT_GRANT_SQL"
+  < "$LARGE_OBJECT_GRANT_SQL" >/dev/null
 
 docker_exec_with_pgpassword "$POSTGRES_CONTAINER" "$POSTGRES_BACKUP_PASSWORD" \
   pg_dump -h 127.0.0.1 -U "$POSTGRES_BACKUP_USER" -d potapoff -Fc \
