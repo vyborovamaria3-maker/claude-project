@@ -389,6 +389,25 @@ async def test_payment_evidence_api_auth_idempotency_and_no_entitlement(client, 
     assert retry.status_code == 200
     assert retry.json()["observed_at"] == first_data["observed_at"]
 
+    second_payload = order_payload("w")
+    second_order = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=second_payload,
+            telegram_user_id=254,
+            login="evidence_replay",
+            ref="ref-evidence-replay",
+        ),
+    )
+    assert second_order.status_code == 201
+    replay = await client.post(
+        f"/api/v1/subscriptions/orders/{second_payload}/payment-evidence",
+        headers=INTERNAL_HEADERS,
+        json={"payment_signature": signature},
+    )
+    assert replay.status_code == 409
+
     denied_list = await client.get(
         "/api/v1/subscriptions/payment-evidence",
         headers=INTERNAL_HEADERS,
