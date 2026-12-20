@@ -157,8 +157,10 @@ source = pathlib.Path(sys.argv[1]).resolve()
 required = {"admin_audit", "revoked_admin_sessions", "feature_flags", "alerts"}
 
 def inspect(path: pathlib.Path, *, readonly: bool) -> tuple[set[str], dict[str, int]]:
-    uri = path.resolve().as_uri() + ("?mode=ro" if readonly else "")
-    db = sqlite3.connect(uri, uri=readonly)
+    if readonly:
+        db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    else:
+        db = sqlite3.connect(str(path))
     try:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise RuntimeError("Admin audit SQLite integrity check failed")
