@@ -6,6 +6,11 @@ const PASSWORD = "P".repeat(32);
 
 async function openMiniApp(browser) {
   const context = await browser.newContext({ serviceWorkers: "block" });
+  await context.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({
+    status: 200,
+    contentType: "application/javascript",
+    body: "",
+  }));
   await context.addInitScript(() => {
     window.Telegram = {
       WebApp: {
