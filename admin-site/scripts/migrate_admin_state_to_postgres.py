@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Iterable
 import hashlib
 import json
 import os
@@ -143,29 +144,64 @@ def _assert_no_target_key_conflicts(
             )
 
 
+def _source_keys(
+    source: sqlite3.Connection,
+    table: str,
+    key_column: str,
+    order_by: str,
+) -> Iterable[object]:
+    """Stream source keys without materializing a full table-sized list."""
+    for row in source.execute(
+        f"SELECT {key_column} FROM {table} ORDER BY {order_by}"
+    ):
+        yield row[key_column]
+
+
 def _assert_keys_migrated(
     cur: psycopg.Cursor,
     table: str,
     key_column: str,
-    keys: list[object],
+    keys: Iterable[object],
+    *,
+    chunk_size: int = 10_000,
 ) -> None:
-    """Fail closed when any source row did not reach PostgreSQL."""
-    if not keys:
-        return
-    cur.execute(
-        sql.SQL("SELECT count(*) FROM {} WHERE {} = ANY(%s)").format(
-            sql.Identifier(table), sql.Identifier(key_column)
-        ),
-        (keys,),
-    )
-    row = cur.fetchone()
-    migrated = int(row["count"])
-    if migrated != len(keys):
-        raise SystemExit(
-            f"Incomplete PostgreSQL transfer for {table}: "
-            f"{migrated} of {len(keys)} source keys present; "
-            "migration marker will not be written"
+    """Fail closed while checking source keys in bounded PostgreSQL batches."""
+    chunk: list[object] = []
+    source_count = 0
+    for key in keys:
+        chunk.append(key)
+        source_count += 1
+        if len(chunk) < chunk_size:
+            continue
+        cur.execute(
+            sql.SQL("SELECT count(*) FROM {} WHERE {} = ANY(%s)").format(
+                sql.Identifier(table), sql.Identifier(key_column)
+            ),
+            (chunk,),
         )
+        migrated = int(cur.fetchone()["count"])
+        if migrated != len(chunk):
+            raise SystemExit(
+                f"Incomplete PostgreSQL transfer for {table}: "
+                f"{migrated} of {source_count} source keys present; "
+                "migration marker will not be written"
+            )
+        chunk.clear()
+
+    if chunk:
+        cur.execute(
+            sql.SQL("SELECT count(*) FROM {} WHERE {} = ANY(%s)").format(
+                sql.Identifier(table), sql.Identifier(key_column)
+            ),
+            (chunk,),
+        )
+        migrated = int(cur.fetchone()["count"])
+        if migrated != len(chunk):
+            raise SystemExit(
+                f"Incomplete PostgreSQL transfer for {table}: "
+                f"{migrated} of {source_count} source keys present; "
+                "migration marker will not be written"
+            )
 
 
 def main() -> None:
@@ -273,7 +309,7 @@ def main() -> None:
                         (row["name"], bool(row["enabled"]), row["description"], row["updated_by"], row["updated_at"]),
                     )
                 counts["feature_flags"] = len(rows)
-                _assert_keys_migrated(cur, "feature_flags", "name", [row["name"] for row in rows])
+                _assert_keys_migrated(cur, "feature_flags", "name", _source_keys(source, "feature_flags", "name", "name"))
 
             if _table_exists(source, "alerts"):
                 rows = source.execute("SELECT * FROM alerts ORDER BY id").fetchall()
@@ -286,7 +322,7 @@ def main() -> None:
                     )
                 cur.execute("SELECT setval(pg_get_serial_sequence('alerts','id'), COALESCE(MAX(id),1), COUNT(*)>0) FROM alerts")
                 counts["alerts"] = len(rows)
-                _assert_keys_migrated(cur, "alerts", "id", [row["id"] for row in rows])
+                _assert_keys_migrated(cur, "alerts", "id", _source_keys(source, "alerts", "id", "id"))
 
             if _table_exists(source, "analysis_parameter_overrides"):
                 rows = source.execute("SELECT * FROM analysis_parameter_overrides").fetchall()
@@ -305,13 +341,12 @@ def main() -> None:
                 counts["analysis_parameter_overrides"] = len(rows)
                 _assert_keys_migrated(
                     cur, "analysis_parameter_overrides", "key",
-                    [row["key"] for row in rows],
+                    _source_keys(source, "analysis_parameter_overrides", "key", "domain,key"),
                 )
 
             if _table_exists(source, "admin_audit"):
                 last_id = 0
                 migrated = 0
-                audit_ids: list[int] = []
                 while True:
                     rows = source.execute(
                         """SELECT id,created_at,username,ip_address,action,resource,success,details_json
@@ -329,10 +364,9 @@ def main() -> None:
                         )
                     last_id = int(rows[-1]["id"])
                     migrated += len(rows)
-                    audit_ids.extend(int(row["id"]) for row in rows)
                 cur.execute("SELECT setval(pg_get_serial_sequence('admin_audit','id'), COALESCE(MAX(id),1), COUNT(*)>0) FROM admin_audit")
                 counts["admin_audit"] = migrated
-                _assert_keys_migrated(cur, "admin_audit", "id", audit_ids)
+                _assert_keys_migrated(cur, "admin_audit", "id", _source_keys(source, "admin_audit", "id", "id"))
 
             # Preserve revocation replay protection across the backend cutover.
             if _table_exists(source, "revoked_admin_sessions"):
@@ -346,7 +380,7 @@ def main() -> None:
                         (row["nonce"], int(row["expires_at"]), row["revoked_at"]),
                     )
                 counts["revoked_admin_sessions"] = len(rows)
-                _assert_keys_migrated(cur, "revoked_admin_sessions", "nonce", [row["nonce"] for row in rows])
+                _assert_keys_migrated(cur, "revoked_admin_sessions", "nonce", _source_keys(source, "revoked_admin_sessions", "nonce", "nonce"))
 
             cur.execute(
                 "INSERT INTO admin_state_migrations(migration_key,source_fingerprint) "
