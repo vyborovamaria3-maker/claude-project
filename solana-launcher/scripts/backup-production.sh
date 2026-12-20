@@ -148,11 +148,11 @@ test -s "$DEST/admin-postgres-role-fingerprint.txt"
 mapfile -t ADMIN_CONTAINERS < <(
   docker ps --filter 'name=^/potapoff-admin$' --format '{{.Names}}'
 )
-if [[ "\${#ADMIN_CONTAINERS[@]}" -ne 1 ]]; then
+if [[ "${#ADMIN_CONTAINERS[@]}" -ne 1 ]]; then
   echo "Expected exactly one running Admin application container for its SQLite state" >&2
   exit 1
 fi
-ADMIN_CONTAINER="\${ADMIN_CONTAINERS[0]}"
+ADMIN_CONTAINER="${ADMIN_CONTAINERS[0]}"
 docker exec "$ADMIN_CONTAINER" python scripts/backup_admin_state_sqlite.py > "$DEST/admin-audit.db"
 test -s "$DEST/admin-audit.db"
 chmod 0600 "$DEST/admin-audit.db"
