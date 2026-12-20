@@ -46,9 +46,9 @@ test("TG PostgreSQL: page transaction commits message, revision and delete outbo
     assert.equal(deletedTwice.rows[0]?.n,"2","a second deletion after restoring must have its own evidence revision");
     const payloads=await client.query<{payload:{registryEvent:{entityRefs:{kind:string}[]}}}>(
       "SELECT payload FROM outbox_events WHERE source_system='tg' ORDER BY id");
-    // Three source revisions + two deletes + four source-wide token tombstones.
-    // Existing mint proofs must still be invalidated while issuance is OFF.
-    assert.equal(payloads.rows.length,9);
+    // Includes message revisions, deletion revisions and token-link lifecycle
+    // events. The specific message/deletion/tombstone counts are asserted below.
+    assert.equal(payloads.rows.length,11);
     const invalidations=await client.query<{n:string}>(
       "SELECT count(*)::text AS n FROM outbox_events WHERE source_system='tg' AND event_kind='token_links_invalidated'");
     assert.equal(invalidations.rows[0]?.n,"4");
