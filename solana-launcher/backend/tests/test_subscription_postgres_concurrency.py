@@ -211,3 +211,102 @@ async def test_postgres_payment_completion_races_checkout_replacement_without_de
             await session.execute(delete(User).where(User.email == login))
             await session.commit()
         await engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_orders_cannot_claim_the_same_payment_signature():
+    """The unique payment-signature constraint must arbitrate simultaneous settlements."""
+    database_url = _disposable_ci_database_url()
+
+    engine = create_async_engine(database_url, pool_size=6, max_overflow=0)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    suffix = uuid4().hex
+    logins = [f"pg{suffix[:18]}a", f"pg{suffix[:18]}b"]
+    telegram_ids = [int(suffix[:12], 16) + 1, int(suffix[12:24], 16) + 1]
+    payloads = [f"sub:{uuid4().hex}", f"sub:{uuid4().hex}"]
+    shared_signature = f"pg-shared-signature-{suffix}"
+
+    orders = [
+        SubscriptionOrderCreate(
+            payload=payloads[index],
+            telegram_user_id=telegram_ids[index],
+            username=f"postgres-shared-signature-{index}",
+            login=logins[index],
+            currency="SOL",
+            total_amount=250_000_000,
+            access_days=30,
+            recipient_wallet=RECIPIENT,
+            payment_reference=f"pgshared-{suffix[:20]}-{index}",
+            payment_url=(
+                f"solana:{RECIPIENT}?reference=pgshared-{suffix[:20]}-{index}"
+            ),
+        )
+        for index in range(2)
+    ]
+
+    try:
+        async with sessions() as session:
+            session.add_all(
+                [
+                    User(
+                        email=logins[index],
+                        telegram_id=str(telegram_ids[index]),
+                        is_active=True,
+                    )
+                    for index in range(2)
+                ]
+            )
+            await session.commit()
+
+        for order_payload in orders:
+            async with sessions() as session:
+                created = await create_subscription_order(session, order_payload)
+                assert created.status == "pending"
+
+        async def settle(order_payload: str) -> str:
+            async with sessions() as session:
+                try:
+                    order, _, _, _ = await complete_subscription_order(
+                        session,
+                        order_payload,
+                        SubscriptionOrderComplete(
+                            password="S" * 32,
+                            payment_signature=shared_signature,
+                        ),
+                        encryption_key=f"pg-test-key-{suffix}",
+                    )
+                    return order.status
+                except SubscriptionConflictError:
+                    return "rejected"
+
+        outcomes = await asyncio.wait_for(
+            asyncio.gather(*(settle(payload) for payload in payloads)),
+            timeout=20,
+        )
+        assert sorted(outcomes) == ["paid", "rejected"]
+
+        async with sessions() as session:
+            persisted = (
+                await session.scalars(
+                    select(SubscriptionOrder).where(
+                        SubscriptionOrder.payload.in_(payloads)
+                    )
+                )
+            ).all()
+            paid_orders = [order for order in persisted if order.status == "paid"]
+            pending_orders = [order for order in persisted if order.status == "pending"]
+            assert len(paid_orders) == 1
+            assert len(pending_orders) == 1
+            assert paid_orders[0].payment_signature == shared_signature
+            assert pending_orders[0].payment_signature is None
+    finally:
+        async with sessions() as session:
+            await session.execute(
+                delete(SubscriptionOrder).where(
+                    SubscriptionOrder.login.in_(logins)
+                )
+            )
+            await session.execute(delete(User).where(User.email.in_(logins)))
+            await session.commit()
+        await engine.dispose()
