@@ -1,3 +1,5 @@
+\set ON_ERROR_STOP on
+
 -- Refresh SELECT ACLs for every migrator-owned large object immediately
 -- before the scheduled backup. PostgreSQL has no default-privilege mechanism
 -- for large objects, so grants made only during provisioning become stale.
@@ -13,7 +15,9 @@ WHERE rolname = current_user
 \if :caller_is_bootstrap_superuser
 \else
   \echo 'Large-object ACL refresh requires the configured bootstrap superuser'
-  \quit 3
+  DO $ BEGIN
+    RAISE EXCEPTION 'Large-object ACL refresh bootstrap identity check failed';
+  END $;
 \endif
 
 SELECT (
@@ -31,7 +35,9 @@ SELECT (
 \if :role_configuration_valid
 \else
   \echo 'Large-object ACL refresh received missing or overlapping role identities'
-  \quit 4
+  DO $ BEGIN
+    RAISE EXCEPTION 'Large-object ACL refresh role configuration check failed';
+  END $;
 \endif
 
 SELECT EXISTS (
@@ -42,7 +48,9 @@ SELECT EXISTS (
 \gset
 \if :has_unexpected_large_object_owner
   \echo 'Large-object ACL refresh refused: an object is not owned by the migration role'
-  \quit 5
+  DO $ BEGIN
+    RAISE EXCEPTION 'Large-object ACL refresh ownership check failed';
+  END $;
 \endif
 
 BEGIN;
