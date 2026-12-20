@@ -25,7 +25,7 @@ if [[ -n "$unsupported_entry" ]]; then
   echo "Backup contains a symlink or unsupported non-regular entry; refusing restore verification" >&2
   exit 1
 fi
-for file in SHA256SUMS postgres.dump admin-postgres.dump trade.db intelligence.sqlite \
+for file in SHA256SUMS postgres.dump admin-postgres.dump trade.db intelligence.sqlite admin-audit.db \
   postgres-roles.sql admin-postgres-roles.sql \
   postgres-role-fingerprint.txt admin-postgres-role-fingerprint.txt; do
   [[ -s "$backup/$file" && ! -L "$backup/$file" ]] || {
@@ -144,7 +144,57 @@ with tempfile.TemporaryDirectory(prefix="potapoff-intelligence-source-") as sour
 print(f"DISPOSABLE_INTELLIGENCE_SQLITE_RESTORE_OK tables={tables}")
 PY
 
-container="potapoff-restore-test-$$-$RANDOM"
+# Independently validate and restore Admin's SQLite audit/control state.
+# This file is separate from Admin PostgreSQL and must survive its own restore.
+python3 - "$backup/admin-audit.db" <<'PY'
+import pathlib
+import shutil
+import sqlite3
+import sys
+import tempfile
+
+source = pathlib.Path(sys.argv[1]).resolve()
+required = {"admin_audit", "revoked_admin_sessions", "feature_flags", "alerts"}
+
+def inspect(path: pathlib.Path, *, readonly: bool) -> tuple[set[str], dict[str, int]]:
+    uri = path.resolve().as_uri() + ("?mode=ro" if readonly else "")
+    db = sqlite3.connect(uri, uri=readonly)
+    try:
+        if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise RuntimeError("Admin audit SQLite integrity check failed")
+        tables = {
+            row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
+        if not required.issubset(tables):
+            raise RuntimeError("Admin audit SQLite is missing required application tables")
+        counts = {
+            table: int(db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0])
+            for table in sorted(required)
+        }
+        return tables, counts
+    finally:
+        db.close()
+
+with tempfile.TemporaryDirectory(prefix="potapoff-admin-audit-source-") as source_dir:
+    source_copy = pathlib.Path(source_dir) / "admin-audit.db"
+    shutil.copy2(source, source_copy)
+    source_tables, source_counts = inspect(source_copy, readonly=True)
+    with tempfile.TemporaryDirectory(prefix="potapoff-admin-audit-restore-") as restore_dir:
+        restored = pathlib.Path(restore_dir) / "admin-audit.db"
+        shutil.copy2(source_copy, restored)
+        restored_tables, restored_counts = inspect(restored, readonly=False)
+        if restored_tables != source_tables or restored_counts != source_counts:
+            raise RuntimeError("Admin audit SQLite restored schema/row counts differ")
+print(
+    "DISPOSABLE_ADMIN_AUDIT_SQLITE_RESTORE_OK "
+    f"tables={len(source_tables)} "
+    f"rows={sum(source_counts.values())}"
+)
+PY
+
+container="potapoff-restore-test-$-$RANDOM"
 acl_containers=()
 acl_temp_files=()
 cleanup(){
