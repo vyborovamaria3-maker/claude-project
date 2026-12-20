@@ -66,6 +66,8 @@ async function main(){
     destination=destinationConnection();
     await checkDestination(destination,{
       requireBlockchainRevisions:args.source==='blockchain',
+      requireSocialMetricEvidence:args.source==='x'||args.source==='tg',
+      requireTgBotScoreModel:args.source==='tg',
       requireEnvelopeFingerprint:true,
     });
     const ai=await createAiRuntime(destination,source.kind==='pg'?{[args.source]:source.connection}:{});
