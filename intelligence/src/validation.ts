@@ -59,21 +59,31 @@ export function evaluateTemporalHoldout(rows:readonly HoldoutRow[],testFraction=
      !Number.isFinite(testFraction)||testFraction<0.2||testFraction>0.5)
     throw new TypeError("holdout_insufficient_samples");
   const sorted=[...rows].sort((a,b)=>a.signalAt.localeCompare(b.signalAt)||a.canonicalTokenId.localeCompare(b.canonicalTokenId));
-  const distinctTokens=new Set<string>();
   for(const r of sorted){
-    if(typeof r.canonicalTokenId!=="string"||distinctTokens.has(r.canonicalTokenId)||
+    if(typeof r.canonicalTokenId!=="string"||!r.canonicalTokenId||
        typeof r.score!=="number"||!Number.isFinite(r.score)||
        typeof r.selected!=="boolean"||typeof r.outcome!=="boolean"||
        toUtcIso(r.outcomeAt)<=toUtcIso(r.signalAt)||
        toUtcIso(r.outcomeObservedAt)<toUtcIso(r.outcomeAt))
-      throw new TypeError("holdout_invalid_or_dependent_observations");
-    distinctTokens.add(r.canonicalTokenId);
+      throw new TypeError("holdout_invalid_observations");
   }
+  // Repeated token-day rows are dependent. Construct one deterministic,
+  // chronological episode per token before splitting, so no token cluster
+  // contributes to both train and test.
+  const episodeRows: HoldoutRow[]=[];
+  const seenTokens=new Set<string>();
+  for(const row of sorted){
+    if(seenTokens.has(row.canonicalTokenId))continue;
+    seenTokens.add(row.canonicalTokenId);
+    episodeRows.push(row);
+  }
+  if(episodeRows.length<40)
+    throw new TypeError("holdout_insufficient_effective_samples");
   // Never split observations sharing the same calendar day across train/test.
-  const boundary=Math.floor(sorted.length*(1-testFraction));
-  const splitDay=sorted[boundary]!.signalAt.slice(0,10);
-  const train=sorted.filter(r=>r.signalAt.slice(0,10)<splitDay);
-  const test=sorted.filter(r=>r.signalAt.slice(0,10)>=splitDay);
+  const boundary=Math.floor(episodeRows.length*(1-testFraction));
+  const splitDay=episodeRows[boundary]!.signalAt.slice(0,10);
+  const train=episodeRows.filter(r=>r.signalAt.slice(0,10)<splitDay);
+  const test=episodeRows.filter(r=>r.signalAt.slice(0,10)>=splitDay);
   const splitAt=splitDay+"T00:00:00.000Z";
   // A training label available only after the split is not independent
   // evidence for a policy chosen before the holdout.
@@ -93,7 +103,8 @@ export function evaluateTemporalHoldout(rows:readonly HoldoutRow[],testFraction=
   const passed=pValue<=0.05&&selectedRate>controlRate&&lift!==null&&lift>=2;
   return {passed,pValue,lift,selectedRate,controlRate,trainCount:train.length,
     testCount:test.length,selectedCount:selected.length,controlCount:control.length,
-    splitAt,rows:sorted};
+    inputRowCount:sorted.length,uniqueTokenCount:seenTokens.size,clusterCount:seenTokens.size,
+    effectiveSampleSize:episodeRows.length,splitAt,rows:episodeRows};
 }
 
 export async function certifyTemporalHoldout(tx:PgTransaction,input:Readonly<{
@@ -195,7 +206,9 @@ export async function certifyTemporalHoldout(tx:PgTransaction,input:Readonly<{
   const policyId=String(policy.rows[0]!.policy_id);
   const params={producer:"temporal_holdout_v1",splitAt:result.splitAt,
     trainCount:result.trainCount,testCount:result.testCount,
-    selectedCount:result.selectedCount,controlCount:result.controlCount};
+    selectedCount:result.selectedCount,controlCount:result.controlCount,
+    inputRowCount:result.inputRowCount,uniqueTokenCount:result.uniqueTokenCount,
+    clusterCount:result.clusterCount,effectiveSampleSize:result.effectiveSampleSize};
   const reproducibilityHash=createHash("sha256").update(JSON.stringify({
     codeRevision:input.codeRevision,policyId,runId:input.runId,signalVersion:input.signalVersion,
     modelId:row.model_id,signal:row.signal_name,
@@ -205,7 +218,9 @@ export async function certifyTemporalHoldout(tx:PgTransaction,input:Readonly<{
   const report={pValue:result.pValue,lift:result.lift,
     selectedRate:result.selectedRate,controlRate:result.controlRate,
     selectedCount:result.selectedCount,controlCount:result.controlCount,
-    trainCount:result.trainCount,testCount:result.testCount};
+    trainCount:result.trainCount,testCount:result.testCount,
+    inputRowCount:result.inputRowCount,uniqueTokenCount:result.uniqueTokenCount,
+    clusterCount:result.clusterCount,effectiveSampleSize:result.effectiveSampleSize};
   await tx.query(`INSERT INTO signal_validation_registry
       (signal_version,backtest_run_id,method,method_params,reproducibility_hash,
        dataset_cutoff,validation_status,deployment_valid_until,validation_report,policy_id)
