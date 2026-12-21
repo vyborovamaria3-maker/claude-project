@@ -28,10 +28,14 @@ test("training outcomes observed after holdout starts are rejected",()=>{
   rows[70]={...rows[70],outcomeObservedAt:"2026-10-10T06:00:00.000Z"};
   assert.throws(()=>evaluateTemporalHoldout(rows),/holdout_train_outcomes_cross_split_boundary/);
 });
-test("repeated tokens are rejected as dependent samples",()=>{
+test("repeated tokens collapse into one dependence-aware episode per token",()=>{
   const rows=cohort();
   rows[100]={...rows[100],canonicalTokenId:rows[0].canonicalTokenId};
-  assert.throws(()=>evaluateTemporalHoldout(rows),/dependent_observations/);
+  const result=evaluateTemporalHoldout(rows);
+  assert.equal(result.inputRowCount,120);
+  assert.equal(result.uniqueTokenCount,119);
+  assert.equal(result.clusterCount,119);
+  assert.equal(result.effectiveSampleSize,119);
 });
 test("insufficient controls cannot validate",()=>{
   const rows=cohort().map(row=>row.signalAt.startsWith("2026-10-1")?
