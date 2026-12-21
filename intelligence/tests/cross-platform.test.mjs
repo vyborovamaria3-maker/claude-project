@@ -71,9 +71,9 @@ test("refresh query separates transactions, supported swap evidence, and settled
         aggregateSql = sql;
         return { rows: [{
           max_input_observed_at: "2026-10-23T00:10:00Z",
-          tg_mentions: "5", tg_unique_authors: "3", tg_copypasta_ratio: "0.1",
-          tg_sentiment_score: "0.4", tg_scam_ratio: "0.02",
-          x_mentions: "7", x_unique_authors: "4", x_bot_ratio: "0.2", x_sentiment_score: "0.3",
+          tg_mentions: "5", tg_unique_authors: "3", tg_copypasta_ratio: null,
+          tg_sentiment_score: "0.4", tg_scam_ratio: null,
+          x_mentions: "7", x_unique_authors: "4", x_bot_ratio: null, x_sentiment_score: "0.3",
           chain_trades: null, chain_transactions: "4", chain_swap_evidence_count: "2",
           chain_unique_wallets: "2", chain_volume_usd: null, chain_liquidity_usd: null,
           chain_smart_money_bought: null, chain_rug_risk: null,
@@ -97,6 +97,16 @@ test("refresh query separates transactions, supported swap evidence, and settled
   assert.match(aggregateSql, /timeline_kind='trade_executed'/);
   assert.match(aggregateSql, /blockchain_swap_evidence_revisions/);
   assert.match(aggregateSql, /scope='token_swap_evidence_revisions'/);
+  assert.match(aggregateSql,/metric.scope='token_day'/);
+  assert.match(aggregateSql,/metric.subject_ref=\$1/);
+  assert.match(aggregateSql,/metric.window_start=/);
+  assert.match(aggregateSql,/metric.window_end=/);
+  assert.match(aggregateSql,/metric.created_at<=\$3::timestamptz/);
+  assert.match(aggregateSql,/metric.coverage_status='complete'/);
+  assert.match(aggregateSql,/correction.supersedes_observation_id=metric.observation_id/);
+  assert.doesNotMatch(aggregateSql,/payload->'copypasta_ratio'/);
+  assert.doesNotMatch(aggregateSql,/payload->'scam_ratio'/);
+  assert.doesNotMatch(aggregateSql,/payload->'bot_ratio'/);
   assert.match(aggregateSql, /fe\.max_historical_event_observed_at/);
   assert.match(aggregateSql, /inbox\.ingested_at <= \$3::timestamptz/);
   assert.match(aggregateSql, /MAX\(GREATEST\(observed_at,ingested_at\)\)/);
@@ -112,6 +122,10 @@ test("refresh query separates transactions, supported swap evidence, and settled
     "daily and first-mention filters plus tombstone provenance must all track deletions");
   assert.equal(aggregateSql.split("deleted.ingested_at<=$3::timestamptz").length-1,3,
     "both as-of filters and provenance must exclude future deletions");
+  assert.equal(snapshot.tgCopypastaRatio,null,
+    "channel/day and author-level metrics must not leak into token snapshots");
+  assert.equal(snapshot.tgScamRatio,null);
+  assert.equal(snapshot.xBotRatio,null);
   assert.equal(snapshot.chainTransactions, 4);
   assert.equal(snapshot.chainSwapEvidenceCount, 2);
   assert.equal(snapshot.chainTrades, null);

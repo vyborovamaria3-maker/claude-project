@@ -60,7 +60,7 @@ test("cross-platform refresh SQL keeps transaction, swap evidence and settled tr
     for(const file of [
       "001_entity_registry.sql","017_inbox_payload_fingerprint.sql","002_timeline.sql","003_feature_store.sql",
       "004_token_link_observations.sql","005_blockchain_swap_evidence_revisions.sql",
-      "006_cross_platform_analytics.sql",
+      "006_cross_platform_analytics.sql","022_social_metric_observations.sql",
       "009_ai_analysis.sql",
     ]){
       const ddl=await readFile(new URL("../migrations/"+file,import.meta.url),"utf8");
@@ -85,6 +85,45 @@ test("cross-platform refresh SQL keeps transaction, swap evidence and settled tr
     await recordSourceCoverageWindow(client,{
       sourceSystem:"blockchain",windowStart,windowEnd,knownAt:swapKnownAt,status:"complete",
       evidenceCount:null,details:{scope:"token_swap_evidence_revisions"},
+    });
+    // Scope safety: token_day values are eligible; channel/day and author
+    // values must not be copied onto this token even when they are high.
+    const addSocialMetric=async({
+      observationId,sourceSystem,metric,scope,subjectRef,value,numerator,denominator,
+      coverageStatus="unknown",
+    })=>client.query(`INSERT INTO social_metric_observations
+      (observation_id,schema_version,source_system,metric,scope,subject_ref,
+       window_start,window_end,value_kind,numerator,denominator,value,model_id,
+       model_version,observed_at,computed_at,coverage_status,evidence_count,
+       evidence_ref,observation_sha256)
+      VALUES($1,'social-metric-v1',$2,$3,$4,$5,$6,$7,'ratio',$8,$9,$10,NULL,
+       'scope-fixture-v1',$11,$12,$15,10,$13,$14)`,[
+      observationId,sourceSystem,metric,scope,subjectRef,windowStart,windowEnd,
+      numerator,denominator,value,genericKnownAt,new Date(Date.parse(genericKnownAt)-1000).toISOString(),
+      "fixture:"+observationId,"d".repeat(64),coverageStatus,
+    ]);
+    await addSocialMetric({
+      observationId:"fixture:tg-channel-copy",sourceSystem:"tg",metric:"copypasta_ratio",
+      scope:"channel_day",subjectRef:"tg:source:-100123",value:0.99,numerator:99,denominator:100,
+    });
+    await addSocialMetric({
+      observationId:"fixture:tg-author-bot",sourceSystem:"tg",metric:"bot_ratio",
+      scope:"author_window",subjectRef:"tg:author:123456",value:0.9,numerator:9,denominator:10,
+    });
+    await addSocialMetric({
+      observationId:"fixture:tg-token-copy",sourceSystem:"tg",metric:"copypasta_ratio",
+      scope:"token_day",subjectRef:token,value:0.25,numerator:1,denominator:4,
+      coverageStatus:"complete",
+    });
+    await addSocialMetric({
+      observationId:"fixture:tg-token-copy-unknown",sourceSystem:"tg",metric:"copypasta_ratio",
+      scope:"token_day",subjectRef:token,value:0.8,numerator:8,denominator:10,
+      coverageStatus:"unknown",
+    });
+    await addSocialMetric({
+      observationId:"fixture:x-token-bot",sourceSystem:"x",metric:"bot_ratio",
+      scope:"token_day",subjectRef:token,value:0.2,numerator:2,denominator:10,
+      coverageStatus:"complete",
     });
     const addRevision=async({eventKey,walletId,signature,rawRevision,rawSha256,state,canonicalTokenId,slot,observedAt,occurredAt})=>{
       await client.query(`INSERT INTO intelligence_inbox
@@ -121,6 +160,12 @@ test("cross-platform refresh SQL keeps transaction, swap evidence and settled tr
     assert.equal(snapshot.tgMentions,0);
     assert.equal(snapshot.xMentions,0);
     assert.equal(snapshot.chainTransactions,0);
+    assert.equal(snapshot.tgCopypastaRatio,0.25,
+      "token/day evidence is aggregated by its own numerator and denominator");
+    assert.equal(snapshot.xBotRatio,0.2,
+      "only X token/day bot evidence may enter the token snapshot");
+    assert.equal(snapshot.tgScamRatio,null,
+      "author/channel observations are not promoted to token-level scam evidence");
     assert.equal(snapshot.chainTrades,null);
     assert.equal(snapshot.chainVolumeUsd,null);
     assert.equal(snapshot.chainSwapEvidenceCount,1);

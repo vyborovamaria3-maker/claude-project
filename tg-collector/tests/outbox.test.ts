@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildTgOutboxEvent,buildTgDeletionOutboxEvent,telegramOutboxEnabled,
-  emitTgMessageOutbox,
+  emitTgMessageOutbox,buildTgAuthorBotScoreOutboxEvent,emitTgAuthorBotScoreOutbox,
 } from "../src/persistence/outbox.js";
 
 const now = new Date("2026-10-18T01:30:00Z");
@@ -85,6 +85,65 @@ test("Telegram outbox writer stamps created_at with the actual insert clock",asy
     assert.match(insert!.sql,/created_at/);
     assert.match(insert!.sql,/clock_timestamp\(\)/,
       "TG created_at must be the source outbox insertion time, not transaction-start NOW()");
+  }finally{
+    if(old===undefined)delete process.env.TG_INTELLIGENCE_OUTBOX_ENABLED;
+    else process.env.TG_INTELLIGENCE_OUTBOX_ENABLED=old;
+  }
+});
+
+
+test("Telegram bot-score evidence requires stable author IDs and exports no profile data",()=>{
+  const input={authorId:"123456789",botScore:0.73,modelVersion:"heuristic-v1",
+    computedAt:now,evidenceCount:24};
+  const event=buildTgAuthorBotScoreOutboxEvent(input);
+  assert.equal(event.eventKind,"social_metric_observed");
+  assert.equal(event.schemaVersion,"social-metric-v1");
+  assert.equal(event.eventKey,(event.payload.observation as {observationId:string}).observationId);
+  const observation=event.payload.observation as Record<string,unknown>;
+  assert.equal(observation.sourceSystem,"tg");
+  assert.equal(observation.metric,"bot_ratio");
+  assert.equal(observation.scope,"author_lifetime");
+  assert.equal(observation.subjectRef,"tg:author:123456789");
+  assert.equal(observation.valueKind,"probability");
+  assert.equal(observation.value,0.73);
+  assert.equal(observation.modelId,"tg-author-bot-score");
+  assert.equal(observation.coverageStatus,"unknown");
+  assert.equal(observation.evidenceCount,24);
+  assert.equal(observation.windowStart,null);
+  assert.equal(observation.windowEnd,null);
+  assert.doesNotMatch(JSON.stringify(event),/handle|username|features|text|password/i);
+  assert.throws(()=>buildTgAuthorBotScoreOutboxEvent({...input,authorId:"@alice"}),/Invalid Telegram author bot score/);
+  assert.throws(()=>buildTgAuthorBotScoreOutboxEvent({...input,botScore:1.2}),/Invalid Telegram author bot score/);
+  assert.throws(()=>buildTgAuthorBotScoreOutboxEvent({...input,evidenceCount:-1}),/Invalid Telegram author bot score/);
+  assert.notEqual(
+    buildTgAuthorBotScoreOutboxEvent({...input,botScore:0.74}).eventKey,
+    event.eventKey,
+  );
+});
+
+test("Telegram bot-score outbox emission is opt-in and uses source insert clock",async()=>{
+  const old=process.env.TG_INTELLIGENCE_OUTBOX_ENABLED;
+  const calls:{sql:string;params:unknown[]}[]=[];
+  const tx={query:async(sql:string,params:unknown[]=[]):Promise<{rows:unknown[]}>=>{
+    calls.push({sql,params});return {rows:[]};
+  }} as any;
+  try{
+    delete process.env.TG_INTELLIGENCE_OUTBOX_ENABLED;
+    assert.equal(await emitTgAuthorBotScoreOutbox(tx,{
+      authorId:"123456789",botScore:0.5,modelVersion:"heuristic-v1",
+      computedAt:now,evidenceCount:10,
+    }),false);
+    assert.equal(calls.length,0);
+    process.env.TG_INTELLIGENCE_OUTBOX_ENABLED="true";
+    assert.equal(await emitTgAuthorBotScoreOutbox(tx,{
+      authorId:"123456789",botScore:0.5,modelVersion:"heuristic-v1",
+      computedAt:now,evidenceCount:10,
+    }),true);
+    const insert=calls.find(call=>call.sql.includes("INSERT INTO outbox_events"));
+    assert.ok(insert);
+    assert.match(insert!.sql,/clock_timestamp\(\)/);
+    assert.equal(insert!.params[1],"social_metric_observed");
+    assert.equal(insert!.params[3],"social-metric-v1");
   }finally{
     if(old===undefined)delete process.env.TG_INTELLIGENCE_OUTBOX_ENABLED;
     else process.env.TG_INTELLIGENCE_OUTBOX_ENABLED=old;

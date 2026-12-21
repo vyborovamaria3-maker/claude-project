@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { ANALYSIS_VERSION, type MessageLink, type RawTelegramMessage } from "./extract.js";
 import { syncTokenNarratives } from "./narratives.js";
+import { emitTgChannelCopyRatioObservations } from "./social-metric-outbox.js";
 
 export const SOLANA_CHAIN_ID = "solana-mainnet";
 export const CHANNEL_SCORE_VERSION = "channel-score-v1";
@@ -314,6 +315,8 @@ export async function refreshTokenChannelMetrics(tx: PoolClient, sourceId: strin
     "CASE WHEN clustered_messages>0 THEN greatest(0,1-(unique_copy_clusters::numeric/clustered_messages)) ELSE NULL END,now() FROM metrics",
     [sourceId, unique, ANALYSIS_VERSION],
   );
+  // Keep the scoped social observation atomic with the source aggregate refresh.
+  await emitTgChannelCopyRatioObservations(tx, sourceId, unique);
 }
 
 /** Snapshot mention velocity from resolved tokens only; ticker-only guesses never become tokens. */

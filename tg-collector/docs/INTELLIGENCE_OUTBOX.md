@@ -32,3 +32,8 @@ This is **source-side** transactional emission, NOT a running ETL consumer.
 
 Production gate: do not turn this on until a disposable-PG integration test,
 source migration backup, recovery check and destination ETL are verified.
+
+
+## Telegram author behavioral-anomaly shadow score
+
+The explicit `npm run analyze:refresh` rebuild now also calculates a bounded 30-day author behavior anomaly index from stable numeric `sender_id` values, deleted-message-aware observations, normalized exact-copy fingerprints, short inter-message gaps and inter-message regularity. At least 30 messages across 3 UTC days and 20 intervals are required. The index is intentionally **uncalibrated**: it is not a probability that an author is a bot, is stored only in the existing `tg_author_bot_scores` table with feature provenance, and is not emitted to cross-source Intelligence. It must not be used for automatic enforcement or identity claims. The existing typed bot-score Outbox adapter remains a separate transport-only hook for a future independently validated score producer.

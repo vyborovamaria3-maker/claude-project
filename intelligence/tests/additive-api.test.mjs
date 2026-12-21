@@ -12,7 +12,16 @@ async function withApi(config,fn){
 }
 test("new routes default off while original migrations stay sufficient",async()=>{
  await assert.doesNotReject(checkApiReadiness({query:async()=>({rows:[{inbox:true,timeline:true,entities:true,links:true,swap_revisions:true}]})}));
- await assert.rejects(checkCrossPlatformReadiness({query:async()=>({rows:[{ready:false}]})}),/cross_platform_migrations_required/);
+ await assert.rejects(checkCrossPlatformReadiness({query:async(_sql,params)=>({
+  rows:[{ready:params?.[0]!=="social_metric_observations"}],
+})}),/cross_platform_migrations_required/);
+ const readinessQueries=[];
+ await assert.rejects(checkCrossPlatformReadiness({query:async(sql,params)=>{
+  readinessQueries.push(params?.[0]);
+  return {rows:[{ready:params?.[0]!=="social_metric_observations"}]};
+ }}),/cross_platform_migrations_required/);
+ assert.ok(readinessQueries.includes("social_metric_observations"),
+  "cross-platform startup must preflight migration 022");
  await withApi({},async origin=>{
   const response=await fetch(origin+"/api/intelligence/v1/tokens/"+mint+"/summary?asOf=2026-01-01T00:00:00.000Z",{headers:{Authorization:"Bearer "+token}});
   assert.equal(response.status,404);

@@ -121,7 +121,7 @@ export async function checkDestination(pool,options={}){
     to_regclass('entity_evidence') IS NOT NULL AS evidence,
     to_regclass('timeline_events') IS NOT NULL AS timeline,
     to_regclass('token_link_observations') IS NOT NULL AS token_links,
-    to_regclass('blockchain_swap_evidence_revisions') IS NOT NULL AS blockchain_revisions,
+    to_regclass('blockchain_swap_evidence_revisions') IS NOT NULL AS blockchain_revisions,\n    to_regclass('social_metric_observations') IS NOT NULL AS social_metric_observations,\n    to_regclass('model_registry') IS NOT NULL AS model_registry,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
       AND attname='payload_sha256' AND NOT attisdropped) AS inbox_fingerprint,
     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('intelligence_inbox')
@@ -155,6 +155,25 @@ export async function checkDestination(pool,options={}){
   }
   if(options.requireBlockchainRevisions===true && !row.blockchain_revisions){
     throw new Error("destination Intelligence migration 005 required before Blockchain claim");
+  }
+  if(options.requireSocialMetricEvidence===true && !row.social_metric_observations){
+    throw new Error("destination Intelligence migration 022 required before social metric source claims");
+  }
+  if(options.requireTgBotScoreModel===true){
+    if(!row.model_registry){
+      throw new Error("destination Intelligence migration 006 required before Telegram bot score claims");
+    }
+    const model=await pool.query(`SELECT EXISTS (
+      SELECT 1 FROM model_registry
+      WHERE model_id='tg-author-bot-score'
+        AND provider='tg'
+        AND name='Telegram author bot score transport'
+        AND version='source-versioned'
+        AND task='bot_score'
+    ) AS present`);
+    if(model.rows[0]?.present!==true){
+      throw new Error("destination Intelligence migration 023 required before Telegram bot score claims");
+    }
   }
   // A legacy inbox identity with no payload fingerprint is not a safe
   // idempotent duplicate. Consumers must not claim source events until every

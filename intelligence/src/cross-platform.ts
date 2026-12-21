@@ -305,9 +305,6 @@ export async function refreshTokenDailyCrossPlatform(
   const normalizedAsOf = toUtcIso(asOf);
   if (normalizedAsOf < day + "T00:00:00.000Z") throw new TypeError("as_of cannot precede the requested UTC day");
   const sentiment = SAFE_NUMERIC("sentiment_score");
-  const copypasta = SAFE_NUMERIC("copypasta_ratio");
-  const scam = SAFE_NUMERIC("scam_ratio");
-  const bot = SAFE_NUMERIC("bot_ratio");
   const rug = SAFE_NUMERIC("rug_risk");
   const volume = SAFE_NUMERIC("volume_usd");
   const membership=`JOIN LATERAL (
@@ -503,10 +500,7 @@ export async function refreshTokenDailyCrossPlatform(
           COUNT(*) FILTER (WHERE source_system='blockchain' AND timeline_kind='trade_executed')
         THEN SUM(${volume}) FILTER (WHERE source_system='blockchain' AND timeline_kind='trade_executed')
         ELSE NULL END AS chain_volume_usd,
-      AVG(${copypasta}) FILTER (WHERE source_system='tg' AND timeline_kind='tg_message_published') AS tg_copypasta_ratio,
       AVG(${sentiment}) FILTER (WHERE source_system='tg' AND timeline_kind='tg_message_published') AS tg_sentiment_score,
-      AVG(${scam}) FILTER (WHERE source_system='tg' AND timeline_kind='tg_message_published') AS tg_scam_ratio,
-      AVG(${bot}) FILTER (WHERE source_system='x' AND timeline_kind='tweet_published') AS x_bot_ratio,
       AVG(${sentiment}) FILTER (WHERE source_system='x' AND timeline_kind='tweet_published') AS x_sentiment_score,
       AVG(${rug}) FILTER (WHERE source_system='blockchain') AS chain_rug_risk,
       CASE WHEN COUNT(*) FILTER (WHERE source_system='blockchain' AND timeline_kind='trade_executed') > 0
@@ -554,15 +548,51 @@ export async function refreshTokenDailyCrossPlatform(
     FROM day_events
     WHERE source_system='blockchain' AND jsonb_typeof(payload->'liquidity_usd')='number'
     ORDER BY occurred_at DESC LIMIT 1
+  ), token_social_metrics AS (
+    -- Only explicit token_day observations can influence token-level ratios.
+    -- Channel/day and author-window/lifetime observations remain available to
+    -- their own diagnostics and are never copied onto each token mentioned.
+    SELECT
+      COALESCE(
+        SUM(numerator) FILTER (WHERE source_system='tg' AND metric='copypasta_ratio' AND value_kind='ratio')
+          / NULLIF(SUM(denominator) FILTER (WHERE source_system='tg' AND metric='copypasta_ratio' AND value_kind='ratio'),0),
+        AVG(value) FILTER (WHERE source_system='tg' AND metric='copypasta_ratio' AND value_kind='probability')
+      ) AS tg_copypasta_ratio,
+      COALESCE(
+        SUM(numerator) FILTER (WHERE source_system='tg' AND metric='scam_ratio' AND value_kind='ratio')
+          / NULLIF(SUM(denominator) FILTER (WHERE source_system='tg' AND metric='scam_ratio' AND value_kind='ratio'),0),
+        AVG(value) FILTER (WHERE source_system='tg' AND metric='scam_ratio' AND value_kind='probability')
+      ) AS tg_scam_ratio,
+      COALESCE(
+        SUM(numerator) FILTER (WHERE source_system='x' AND metric='bot_ratio' AND value_kind='ratio')
+          / NULLIF(SUM(denominator) FILTER (WHERE source_system='x' AND metric='bot_ratio' AND value_kind='ratio'),0),
+        AVG(value) FILTER (WHERE source_system='x' AND metric='bot_ratio' AND value_kind='probability')
+      ) AS x_bot_ratio,
+      MAX(GREATEST(observed_at,created_at)) AS max_observed_at
+    FROM social_metric_observations metric
+    WHERE metric.scope='token_day'
+      AND metric.subject_ref=$1
+      AND metric.window_start=($2::date::timestamp AT TIME ZONE 'UTC')
+      AND metric.window_end=(($2::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'UTC')
+      AND metric.observed_at<=$3::timestamptz
+      AND metric.created_at<=$3::timestamptz
+      AND metric.coverage_status='complete'
+      AND NOT EXISTS (
+        SELECT 1 FROM social_metric_observations correction
+        WHERE correction.supersedes_observation_id=metric.observation_id
+          AND correction.observed_at<=$3::timestamptz
+          AND correction.created_at<=$3::timestamptz
+      )
   )
-  SELECT em.*,am.tg_unique_authors,am.x_unique_authors,wm.chain_unique_wallets,
+  SELECT em.*,tsm.tg_copypasta_ratio,tsm.tg_scam_ratio,tsm.x_bot_ratio,
+    am.tg_unique_authors,am.x_unique_authors,wm.chain_unique_wallets,
     sm.chain_swap_evidence_count,sm.first_swap_evidence_at,
     (SELECT value FROM liquidity) AS chain_liquidity_usd,
     cp.tg_coverage,cp.x_coverage,cp.blockchain_coverage,
     fe.first_mention_tg_at,fe.first_mention_x_at,fe.first_trade_at,
-    GREATEST(em.max_event_observed_at,cp.max_coverage_known_at,fe.max_historical_event_observed_at,
+    GREATEST(em.max_event_observed_at,tsm.max_observed_at,cp.max_coverage_known_at,fe.max_historical_event_observed_at,
       swap_meta.max_swap_state_observed_at,tc.known_at,sc.known_at,tombstone_meta.known_at) AS max_input_observed_at
-  FROM event_metrics em CROSS JOIN author_metrics am CROSS JOIN wallet_metrics wm
+  FROM event_metrics em CROSS JOIN token_social_metrics tsm CROSS JOIN author_metrics am CROSS JOIN wallet_metrics wm
   CROSS JOIN swap_metrics sm CROSS JOIN coverage_pivot cp CROSS JOIN first_events fe
   CROSS JOIN swap_state_meta swap_meta CROSS JOIN trade_coverage tc CROSS JOIN swap_coverage sc CROSS JOIN tombstone_meta`;
   const result = await tx.query(sql, [canonicalTokenId,day,normalizedAsOf]);
