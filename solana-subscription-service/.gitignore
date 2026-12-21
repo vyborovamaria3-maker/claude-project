@@ -7,3 +7,6 @@ dist
 coverage
 *.log
 !apps/api/prisma/migrations/.gitkeep
+
+# Local database backups must never be committed.
+backups/
