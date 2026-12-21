@@ -313,9 +313,9 @@ Run:
 npm run backup
 ```
 
-The script creates a PostgreSQL custom-format archive under `TG_BACKUP_DIR` (default `./backups`), verifies it with `pg_restore --list`, writes a SHA-256 checksum when the platform provides `sha256sum` or `shasum`, and removes local archives older than `TG_BACKUP_RETENTION_DAYS` (default 7).
+The script creates a PostgreSQL custom-format archive under `TG_BACKUP_DIR` (default `./backups`) with a restrictive umask and directory mode 0700. It writes to a temporary file, validates the archive with `pg_restore --list`, requires SHA-256 support, then atomically publishes the dump and its checksum sidecar. The restore checker refuses a missing or mismatched checksum before touching the target database. Local retention defaults to 7 days.
 
-Optional off-host replication can be enabled with `TG_BACKUP_RCLONE_REMOTE`. The script uses `rclone copy`; the remote itself must be configured outside Git.
+Optional off-host replication can be enabled with `TG_BACKUP_RCLONE_REMOTE`. The script copies both archive and checksum, then runs `rclone check --download` against both remote objects before pruning old local backups. **Encryption is not inferred or enforced by the script**: when encryption at rest is required, configure and independently verify that this setting points to an rclone `crypt` remote. This helper does not install a schedule or prove that a remote copy exists; operators must verify scheduler history, remote object identity, retention and restore access separately.
 
 Non-destructive archive validation:
 
