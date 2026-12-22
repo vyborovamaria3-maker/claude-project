@@ -362,7 +362,7 @@ async def record_subscription_payment_evidence(
         session.add(evidence)
         try:
             await session.commit()
-        except IntegrityError:
+        except IntegrityError as exc:
             # A concurrent verifier may have inserted the same evidence after
             # our initial read. Re-read only after rolling back the failed
             # transaction so the idempotent request returns the canonical row.
@@ -378,7 +378,7 @@ async def record_subscription_payment_evidence(
                 if conflicting_evidence is not None:
                     raise SubscriptionConflictError(
                         "Solana payment signature is already recorded for another order"
-                    )
+                    ) from exc
                 raise
         await session.refresh(evidence)
 
@@ -453,6 +453,7 @@ async def complete_subscription_order(
 
     now = datetime.now(UTC)
     order_expires_at = _as_utc(order.expires_at)
+    evidence: SubscriptionPaymentEvidence | None = None
     if recovering_expired_order:
         if order.currency not in {"SOL", "USDT"} or not completion.payment_signature:
             raise SubscriptionConflictError(
@@ -559,6 +560,7 @@ async def complete_subscription_order(
     order.paid_at = now
 
     if recovering_expired_order:
+        assert evidence is not None  # Verified above with a finalized chain position.
         session.add(
             SubscriptionOrderAuditEvent(
                 order_payload=order.payload,
