@@ -127,6 +127,15 @@ async def test_solana_subscription_order_lifecycle_is_persistent_and_idempotent(
     duplicate = duplicate_response.json()
     assert duplicate["already_paid"] is True
     assert duplicate["password"] == password
+    assert duplicate["subscription_expires_at"] == completed["subscription_expires_at"]
+
+    conflicting_retry = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "Z" * 32, "payment_signature": "different-signature"},
+    )
+    assert conflicting_retry.status_code == 409
+    assert "different payment signature" in conflicting_retry.json()["detail"].lower()
 
     async with test_app.state.sessionmaker() as session:
         order_result = await session.execute(
@@ -142,6 +151,164 @@ async def test_solana_subscription_order_lifecycle_is_persistent_and_idempotent(
         assert user.email == "bob_pro"
         assert user.hashed_password
         assert verify_password(password, user.hashed_password)
+
+
+async def test_payment_signature_cannot_be_reused_for_another_order(client):
+    first_payload = order_payload("m")
+    second_payload = order_payload("n")
+    first = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=first_payload,
+            telegram_user_id=601,
+            login="signature_owner",
+            ref="ref-m",
+        ),
+    )
+    second = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=second_payload,
+            telegram_user_id=602,
+            login="signature_other",
+            ref="ref-n",
+        ),
+    )
+    assert first.status_code == 201
+    assert second.status_code == 201
+
+    first_paid = await client.post(
+        f"/api/v1/subscriptions/orders/{first_payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "M" * 32, "payment_signature": "one-chain-signature"},
+    )
+    assert first_paid.status_code == 200
+
+    replay = await client.post(
+        f"/api/v1/subscriptions/orders/{second_payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "N" * 32, "payment_signature": "one-chain-signature"},
+    )
+    assert replay.status_code == 409
+    assert "already linked" in replay.json()["detail"].lower()
+
+    still_pending = await client.get(
+        f"/api/v1/subscriptions/orders/{second_payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert still_pending.status_code == 200
+    assert still_pending.json()["status"] == "pending"
+
+
+async def test_pending_order_expires_and_cannot_be_completed(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    payload = order_payload("x")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=880,
+            login="expiry_login",
+            ref="ref-expiry",
+        ),
+    )
+    assert created.status_code == 201
+    assert created.json()["expires_at"]
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    read = await client.get(
+        f"/api/v1/subscriptions/orders/{payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert read.status_code == 200
+    assert read.json()["status"] == "expired"
+
+    complete = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "C" * 32, "payment_signature": "late-signature"},
+    )
+    assert complete.status_code == 409
+    assert "not payable" in complete.json()["detail"].lower()
+
+
+async def test_expired_order_payload_cannot_be_reopened(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    payload = order_payload("w")
+    body = paid_order_body(
+        payload=payload,
+        telegram_user_id=879,
+        login="expired_payload_login",
+        ref="ref-expired-payload",
+    )
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=body,
+    )
+    assert created.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    retry = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=body,
+    )
+    assert retry.status_code == 409
+    assert "create a new checkout" in retry.json()["detail"].lower()
+
+
+async def test_expired_pending_order_releases_login_reservation(client, test_app):
+    from datetime import UTC, datetime, timedelta
+
+    old_payload = order_payload("y")
+    created = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=old_payload,
+            telegram_user_id=881,
+            login="reusable_login",
+            ref="ref-old",
+        ),
+    )
+    assert created.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, old_payload)
+        order.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+
+    replacement = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=order_payload("z"),
+            telegram_user_id=882,
+            login="reusable_login",
+            ref="ref-new",
+        ),
+    )
+    assert replacement.status_code == 201
+    assert replacement.json()["status"] == "pending"
+    assert replacement.json()["payload"] != old_payload
+
+    async with test_app.state.sessionmaker() as session:
+        old_order = await session.get(SubscriptionOrder, old_payload)
+        assert old_order.status == "expired"
 
 
 async def test_paid_order_requires_verified_signature(client):
@@ -300,3 +467,201 @@ async def test_free_demo_is_one_time_and_needs_no_payment_signature(client):
         ),
     )
     assert duplicate_demo.status_code == 409
+
+
+async def test_disabled_telegram_account_cannot_start_subscription_checkout(client, test_app):
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                telegram_id="8801",
+                email="disabled_checkout",
+                is_active=False,
+            )
+        )
+        await session.commit()
+
+    response = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=order_payload("l"),
+            telegram_user_id=8801,
+            login="disabled_checkout",
+            ref="ref-disabled-checkout",
+        ),
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == "This account is disabled"
+
+
+async def test_pending_order_cannot_reactivate_account_disabled_before_payment_completion(
+    client, test_app
+):
+    payload = order_payload("m")
+    create = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=8802,
+            login="disabled_after_checkout",
+            ref="ref-disabled-after-checkout",
+        ),
+    )
+    assert create.status_code == 201
+
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                telegram_id="8802",
+                email="disabled_after_checkout",
+                is_active=False,
+            )
+        )
+        await session.commit()
+
+    complete = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "C" * 32, "payment_signature": "signature-disabled"},
+    )
+    assert complete.status_code == 409
+    assert complete.json()["detail"] == "This account is disabled"
+
+    async with test_app.state.sessionmaker() as session:
+        order = await session.get(SubscriptionOrder, payload)
+        user = (
+            await session.execute(
+                select(User).where(User.telegram_id == "8802")
+            )
+        ).scalar_one()
+        assert order.status == "pending"
+        assert user.is_active is False
+        assert user.hashed_password is None
+        assert user.subscription_expires_at is None
+
+
+async def test_paid_order_replay_does_not_disclose_password_for_disabled_account(
+    client, test_app
+):
+    payload = order_payload("n")
+    password = "D" * 32
+    create = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=8803,
+            login="disable_after_paid",
+            ref="ref-disable-after-paid",
+        ),
+    )
+    assert create.status_code == 201
+
+    complete = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": password, "payment_signature": "signature-disable-after-paid"},
+    )
+    assert complete.status_code == 200
+
+    async with test_app.state.sessionmaker() as session:
+        user = (
+            await session.execute(
+                select(User).where(User.telegram_id == "8803")
+            )
+        ).scalar_one()
+        user.is_active = False
+        await session.commit()
+
+    replay = await client.post(
+        f"/api/v1/subscriptions/orders/{payload}/complete",
+        headers=INTERNAL_HEADERS,
+        json={"password": "E" * 32, "payment_signature": "signature-disable-after-paid"},
+    )
+    assert replay.status_code == 409
+    assert replay.json()["detail"] == "Paid subscription belongs to a disabled or missing account"
+
+    read = await client.get(
+        f"/api/v1/subscriptions/orders/{payload}",
+        headers=INTERNAL_HEADERS,
+    )
+    assert read.status_code == 409
+
+    retry_create = await client.post(
+        "/api/v1/subscriptions/orders",
+        headers=INTERNAL_HEADERS,
+        json=paid_order_body(
+            payload=payload,
+            telegram_user_id=8803,
+            login="disable_after_paid",
+            ref="ref-disable-after-paid",
+        ),
+    )
+    assert retry_create.status_code == 409
+
+
+def test_subscription_expiry_migration_preserves_legacy_writes():
+    from datetime import UTC, datetime, timedelta
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy import create_engine, inspect, text
+
+    def load_revision(name: str):
+        path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / f"{name}.py"
+        spec = spec_from_file_location(name, path)
+        assert spec is not None and spec.loader is not None
+        module = module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    initial = load_revision("0008_subscription_orders")
+    expiry = load_revision("0030_subscription_order_expiry")
+    engine = create_engine("sqlite://")
+    try:
+        with engine.begin() as connection:
+            # Import migrations from the repository rather than the Alembic package.
+            with Operations.context(MigrationContext.configure(connection)):
+                initial.upgrade()
+                connection.execute(text(
+                    "INSERT INTO subscription_orders "
+                    "(payload, telegram_user_id, login, currency, total_amount, "
+                    "status, created_at) "
+                    "VALUES ('old', 1, 'old_login', 'SOL', 1, 'paid', '2026-01-01 10:00:00')"
+                ))
+                expiry.upgrade()
+                old = connection.execute(text(
+                    "SELECT status, expires_at FROM subscription_orders WHERE payload='old'"
+                )).one()
+                assert old.status == "paid"
+                assert datetime.fromisoformat(old.expires_at) == datetime(2026, 1, 1, 10, 30)
+                # Simulate an old binary inserting without the expires_at column.
+                before = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=1)
+                connection.execute(text(
+                    "INSERT INTO subscription_orders "
+                    "(payload, telegram_user_id, login, currency, total_amount) "
+                    "VALUES ('legacy', 2, 'legacy_login', 'SOL', 1)"
+                ))
+                actual = connection.execute(text(
+                    "SELECT expires_at FROM subscription_orders WHERE payload='legacy'"
+                )).scalar_one()
+                after = datetime.now(UTC).replace(tzinfo=None)
+                assert before + timedelta(minutes=30) <= datetime.fromisoformat(actual)
+                assert datetime.fromisoformat(actual) <= after + timedelta(minutes=30)
+                names = {index["name"] for index in inspect(connection).get_indexes(
+                    "subscription_orders"
+                )}
+                assert "ix_subscription_orders_status_expires_at" in names
+                assert "uq_subscription_orders_pending_login" in names
+                expiry.downgrade()
+                columns = {column["name"] for column in inspect(connection).get_columns(
+                    "subscription_orders"
+                )}
+                assert "expires_at" not in columns
+                count = connection.execute(text("SELECT COUNT(*) FROM subscription_orders"))
+                assert count.scalar() == 2
+    finally:
+        engine.dispose()
