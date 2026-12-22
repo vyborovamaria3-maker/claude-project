@@ -5,8 +5,6 @@ import os
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.subscription_order import SubscriptionOrder
 from app.models.subscription_order_audit_event import SubscriptionOrderAuditEvent
@@ -19,6 +17,9 @@ from app.services.subscriptions import (
     create_subscription_order,
     record_subscription_payment_evidence,
 )
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 RECIPIENT = "11111111111111111111111111111111"
 CI_POSTGRES_URL = (
