@@ -57,6 +57,8 @@ jobs:
         run: npm ci --legacy-peer-deps
       - name: Security source regression
         run: node scripts/security-regression.mjs
+      - name: Telegram HTML parser compatibility
+        run: node --test ../security/audit/telegram-html.test.cjs
       - name: TypeScript
         run: npx tsc --noEmit
       - name: Production dependency audit

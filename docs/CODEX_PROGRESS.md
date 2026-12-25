@@ -290,3 +290,13 @@ Validation: 22 analysis unit tests plus admin proof tests, isolated transactiona
 
 ## 2026-11-04 — Verified social campaigns in blockchain analysis
 Integrated mint-scoped recurring Twitter groups, verified pre/post-publication candle evidence and bounded counts into the blockchain UI and common AI. Preserved full-chain aggregation, redacted evidence routes, freshness checks and no-provider read paths. Added cross-runtime proof checksums, isolated PostgreSQL lifecycle coverage and main CI. Admin inventory prunes dependency/junction trees. No runtime credentials or databases are committed. See TWITTER_BLOCKCHAIN_CAMPAIGNS.md for configuration and evidence limitations.
+
+
+## 2026-12-26 — Launcher ETL audit continuation
+
+Based on main `3a77eebf`: replaced invalid slotted-dataclass `__dict__` access in token caching and metric insertion; restored datetime types after JSON cache reads; made shared-wallet token counts stable across repeated full scans. Ten new offline regressions cover cache miss/hit, real JSON serialization and SQLite persistence, collection rollback, distinct-token counts, retries and repair of inflated supported links while retaining annotations. Full backend suite: 364 passed. Ruff, Mypy (150 app files), strict ETL Mypy, compileall and single Alembic-head checks passed. No migrations or live provider/production operations. PR #305 remains Draft at `0658fae8`, 10 behind main, with no exact-head checks/reviews returned by GitHub at this snapshot. Details and remaining work: [audit continuation](architecture/AUDIT_CONTINUATION_20261226.md).
+
+
+## 2026-12-26 — Security dependency follow-up
+
+Scoped GramJS HTML-parser overrides remove the failing domutils advisories in Launcher/TG without replacing Telegram. Node 22.12+ contract, offline UTF-16/formatting regressions and CI coverage added. Launcher and SolSub web move to patched Next 16.5.3. TG: strict typecheck, 83 tests pass / 40 PG-dependent skipped locally; parser regressions pass in both workspaces. Launcher security/strict TypeScript and full production build pass; production audits have zero high/critical findings. Details: [security CI remediation](operations/SECURITY_CI_20261226.md). GitHub exact-head CI still required; no production/live provider operations.
