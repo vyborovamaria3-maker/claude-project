@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
-import { PaymentStatus } from "@prisma/client";
+import { PaymentStatus, SubscriptionStatus } from "@prisma/client";
 import { env } from "../config/env";
 import { prisma } from "../lib/prisma";
 import { asyncHandler } from "../utils/async-handler";
@@ -104,8 +104,11 @@ async function telegramCommandReply(text: string, userId?: string) {
     return `Choose a new plan here: ${appLink("/dashboard")}`;
   }
   if (text.startsWith("/cancel")) {
-    await prisma.subscription.updateMany({ where: { userId }, data: { status: "CANCELED" } });
-    return "Subscription auto-access has been canceled. Current paid period remains visible in the web app.";
+    await prisma.subscription.updateMany({
+      where: { userId, status: SubscriptionStatus.ACTIVE, endsAt: { gt: new Date() } },
+      data: { status: SubscriptionStatus.CANCELED }
+    });
+    return "Subscription canceled. Any current paid access remains available until the end of its paid period.";
   }
   return "Commands: /status, /upgrade, /cancel.";
 }

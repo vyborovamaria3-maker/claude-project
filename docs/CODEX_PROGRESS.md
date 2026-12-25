@@ -300,3 +300,8 @@ Based on main `3a77eebf`: replaced invalid slotted-dataclass `__dict__` access i
 ## 2026-12-26 — Security dependency follow-up
 
 Scoped GramJS HTML-parser overrides remove the failing domutils advisories in Launcher/TG without replacing Telegram. Node 22.12+ contract, offline UTF-16/formatting regressions and CI coverage added. Launcher and SolSub web move to patched Next 16.5.3. TG: strict typecheck, 83 tests pass / 40 PG-dependent skipped locally; parser regressions pass in both workspaces. Launcher security/strict TypeScript and full production build pass; production audits have zero high/critical findings. Details: [security CI remediation](operations/SECURITY_CI_20261226.md). GitHub exact-head CI still required; no production/live provider operations.
+
+
+## 2026-12-26 — Paid-through access and browser sessions
+
+Cancellation preserves paid-through access, explicit renewal includes remaining canceled time, and expiry maintenance rechecks state before a conditional write. Premium now reports unavailable/null analytics instead of fabricated balances, operations or safety flags. Launcher browser login uses only an HttpOnly cookie and sanitized success JSON; legacy token storage is removed and social requests use a same-origin, scoped server proxy. SolSub: 30 API regressions, all workspace typechecks/builds pass. Launcher: 11 session regressions, strict TypeScript, full analysis/production build and isolated real HTTP session rehearsal pass; lint has zero errors. Local Chromium download was blocked (403), so browser rendering/performance is left to final-head CI. See [behavior and verification](operations/PAID_ACCESS_AND_BROWSER_SESSIONS_20261226.md). No migration, live account/provider or production operation.

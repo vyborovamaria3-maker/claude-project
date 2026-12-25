@@ -12,6 +12,7 @@ import { env } from "../config/env";
 import { prisma } from "../lib/prisma";
 import { buildSolanaPayUrl, verifySolanaPayment } from "./solana.service";
 import { sendTelegramMessage } from "./telegram.service";
+import { paidAccessWhere, paidSubscriptionStatuses } from "./entitlement";
 import { AppError, assertFound } from "../utils/errors";
 
 export async function initiatePayment(input: {
@@ -132,28 +133,34 @@ export async function confirmPayment(userId: string, paymentId: string, signatur
       throw new AppError(409, "Payment was already processed", "PAYMENT_ALREADY_PROCESSED");
     }
 
-    // Expired ACTIVE rows are not live entitlements. Retire them before
+    // Expired paid rows are not live entitlements. Retire them before
     // applying the partial unique index on one ACTIVE row per user.
     await tx.subscription.updateMany({
       where: {
         userId,
-        status: SubscriptionStatus.ACTIVE,
+        status: { in: paidSubscriptionStatuses },
         OR: [{ endsAt: null }, { endsAt: { lte: now } }]
       },
       data: { status: SubscriptionStatus.EXPIRED }
     });
 
-    const activeSubscription = await tx.subscription.findFirst({
-      where: {
-        userId,
-        status: SubscriptionStatus.ACTIVE,
-        endsAt: { gt: now }
-      },
+    const entitlement = await tx.subscription.findFirst({
+      where: paidAccessWhere(userId, now),
       orderBy: { endsAt: "desc" }
     });
 
-    const baseDate = activeSubscription?.endsAt && activeSubscription.endsAt > now
-      ? activeSubscription.endsAt
+    // A legacy canceled row can coexist with an ACTIVE row. Extend the
+    // furthest paid-through date while reusing the ACTIVE row when present,
+    // preserving the one-ACTIVE-row constraint.
+    const activeSubscription = entitlement?.status === SubscriptionStatus.CANCELED
+      ? await tx.subscription.findFirst({
+          where: { userId, status: SubscriptionStatus.ACTIVE, endsAt: { gt: now } },
+          orderBy: { endsAt: "desc" }
+        }) ?? entitlement
+      : entitlement;
+
+    const baseDate = entitlement?.endsAt && entitlement.endsAt > now
+      ? entitlement.endsAt
       : now;
     const endsAt = addBillingPeriod(baseDate, currentPayment.period);
 

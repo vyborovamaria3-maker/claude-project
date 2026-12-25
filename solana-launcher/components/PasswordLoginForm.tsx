@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { KeyRound, Loader2, Lock, UserRound } from "lucide-react";
+import { clearLegacyAuthStorage } from "@/lib/clientAuth";
 
 const LOGIN_RE = /^[A-Za-z0-9_]{4,32}$/;
 
@@ -10,6 +11,7 @@ export default function PasswordLoginForm() {
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+  useEffect(() => clearLegacyAuthStorage(), []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,6 +32,7 @@ export default function PasswordLoginForm() {
     try {
       const response = await fetch("/api/v1/auth/login-password", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ login, password: password.toUpperCase() }),
       });
@@ -40,7 +43,8 @@ export default function PasswordLoginForm() {
         throw new Error(data.detail || "Ошибка входа");
       }
 
-      localStorage.setItem("potapoff.access_token", data.access_token);
+      if (data.authenticated !== true) throw new Error("Не удалось подтвердить сессию");
+      clearLegacyAuthStorage();
       window.location.href = "/dashboard";
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ошибка входа");

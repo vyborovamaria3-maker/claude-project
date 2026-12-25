@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Activity, Crosshair, Loader2, Network, Play, Radio, RefreshCw, Search, Square, Users } from "lucide-react";
 
-const BACKEND = (process.env.NEXT_PUBLIC_BACKEND_URL || "/fastapi").replace(/\/$/, "");
-
 type ChannelRow = {
   id: number;
   username: string | null;
@@ -59,15 +57,13 @@ type Timeline = {
 function authHeaders(json = false): HeadersInit {
   const headers: Record<string, string> = {};
   if (json) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("potapoff.access_token");
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
   return headers;
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${BACKEND}${path}`, { cache: "no-store", ...init });
+  const response = await fetch(`/api/social-intelligence${path.replace(/^\/api\/v1/, "")}`, {
+    ...init, credentials: "same-origin", cache: "no-store",
+  });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.detail || payload.error || `HTTP ${response.status}`);
   return payload as T;
