@@ -3,6 +3,7 @@ import { NotificationOutboxState, NotificationStatus, NotificationType, Subscrip
   type Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { deliverTelegramMessage } from "./telegram.service";
+import { paidSubscriptionStatuses } from "./entitlement";
 
 const MAX_ATTEMPTS = 8;
 const LEASE_MS = 60_000;
@@ -38,9 +39,10 @@ export async function enqueueSubscriptionNotification(tx: Prisma.TransactionClie
 export async function expireSubscriptionAndEnqueue(input: {
   subscriptionId: string; endsAt: Date; message: string;
 }) {
+  if (input.endsAt > new Date()) return false;
   return prisma.$transaction(async tx => {
     const claimed = await tx.subscription.updateMany({
-      where: { id: input.subscriptionId, status: "ACTIVE", endsAt: input.endsAt },
+      where: { id: input.subscriptionId, status: { in: paidSubscriptionStatuses }, endsAt: input.endsAt },
       data: { status: "EXPIRED" },
     });
     if (claimed.count !== 1) return false;

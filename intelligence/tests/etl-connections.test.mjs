@@ -60,3 +60,37 @@ test("fingerprint gate does not mask missing required migrations",async()=>{
   }]})};
   await assert.rejects(checkDestination(pool,{allowLegacyFingerprints:true}),/migration 017 required/);
 });
+
+
+test("X/TG consumers require social metric migration 022 before source claims",async()=>{
+  const ready={
+    inbox:true,registry:true,evidence:true,timeline:true,token_links:true,
+    blockchain_revisions:true,social_metric_observations:false,
+    model_registry:true,inbox_fingerprint:true,
+  };
+  const pool={query:async sql=>{
+    if(sql.includes("payload_sha256 IS NULL"))return {rows:[{pending:false}]};
+    return {rows:[ready]};
+  }};
+  await assert.rejects(
+    checkDestination(pool,{allowLegacyFingerprints:true,requireSocialMetricEvidence:true}),
+    /migration 022 required/,
+  );
+});
+
+test("Telegram consumer requires registered bot-score model migration 023",async()=>{
+  const ready={
+    inbox:true,registry:true,evidence:true,timeline:true,token_links:true,
+    blockchain_revisions:true,social_metric_observations:true,
+    model_registry:true,inbox_fingerprint:true,
+  };
+  const pool={query:async sql=>{
+    if(sql.includes("SELECT EXISTS (SELECT 1 FROM model_registry"))return {rows:[{present:false}]};
+    if(sql.includes("payload_sha256 IS NULL"))return {rows:[{pending:false}]};
+    return {rows:[ready]};
+  }};
+  await assert.rejects(
+    checkDestination(pool,{allowLegacyFingerprints:true,requireSocialMetricEvidence:true,requireTgBotScoreModel:true}),
+    /migration 023 required/,
+  );
+});

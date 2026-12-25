@@ -45,6 +45,11 @@ async function main() {
     options:"-c statement_timeout=12000",
   });
   try {
+    const metricSchema=await pool.query(
+      "SELECT to_regclass('social_metric_observations') IS NOT NULL AS ready",
+    );
+    if(metricSchema.rows[0]?.ready!==true)
+      throw new Error("destination Intelligence migration 022 required for token-scoped social metrics");
     let tokens;
     if(args.token) {
       tokens=[args.token];

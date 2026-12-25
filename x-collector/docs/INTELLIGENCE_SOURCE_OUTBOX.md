@@ -36,3 +36,18 @@ Pre-rollout checks:
 - Deploy consumer, then explicitly enable opt-in; test a tiny bounded
   sample with no real user session/credentials printed.
 - Backfill historical observations without overwriting archive history.
+
+
+## Explicit X author/day scam-rate observations
+
+A separate offline producer derives a **heuristic scam-content rate**, not a bot score, from existing `tweet_toxicity.scam_score` rows joined to `twitter_tweets.author_id`. It groups only stable numeric author IDs by UTC publication day, requires at least 10 scored tweets, and emits `scam_ratio` at `author_window` scope with unknown coverage. Missing author IDs are skipped; mutable handles are never used. The observation records the lexical score model version and is append-only through the Outbox.
+
+This producer is not called by the live collector. Run only after applying migration 050 and verifying the separate Intelligence destination migration 022:
+
+```powershell
+$env:X_INTELLIGENCE_OUTBOX_ENABLED='true'
+$env:X_INTELLIGENCE_AUTHOR_METRICS_ENABLED='true'
+npm run intelligence:author-metrics
+```
+
+Both flags are required. The CLI uses a bounded 30-day window, a 0.7 scam-score threshold, at least 10 scored tweets per author/day, and a 15-second statement timeout. It does not label authors as bots, and author-window evidence is never promoted into token/day features. Coverage remains unknown because collected/scored tweets are not proof of complete author history.

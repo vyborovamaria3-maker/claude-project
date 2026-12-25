@@ -45,7 +45,14 @@ function createHarness() {
       plan: { name: "Basic" }, user: { telegramId: "123456" }
     });
   }
-  const state: { payments: Map<string, any>; subscription: any | null } = { payments, subscription: null };
+  const state: { payments: Map<string, any>; subscription: any | null; legacy: any[] } = {
+    payments, subscription: null, legacy: []
+  };
+  function matches(row: any, where: any) {
+    return row && row.userId === where.userId &&
+      (typeof where.status === "string" ? row.status === where.status : where.status.in.includes(row.status)) &&
+      (!where.endsAt?.gt || row.endsAt > where.endsAt.gt);
+  }
   let lockTail = Promise.resolve();
   async function acquireUserLock() {
     const previous = lockTail;
@@ -87,15 +94,18 @@ function createHarness() {
       subscription: {
         updateMany: async ({ where, data }: any) => {
           const row = state.subscription;
-          if (row && row.userId === where.userId && row.status === where.status &&
+          if (matches(row, where) &&
               (!row.endsAt || row.endsAt <= where.OR[1].endsAt.lte)) {
             Object.assign(row, data);
             return { count: 1 };
           }
           return { count: 0 };
         },
-        findFirst: async () => state.subscription && state.subscription.endsAt > new Date()
-          ? { ...state.subscription } : null,
+        findFirst: async ({ where }: any) => {
+          const row = [state.subscription, ...state.legacy].filter((row) => matches(row, where))
+            .sort((a, b) => b.endsAt.getTime() - a.endsAt.getTime())[0];
+          return row ? { ...row } : null;
+        },
         create: async ({ data }: any) => {
           state.subscription = { id: "subscription-1", ...data };
           return { ...state.subscription };
@@ -140,5 +150,31 @@ describe("subscription payment concurrency", () => {
     expect(result.status).toBe(PaymentStatus.CONFIRMED);
     expect(mocks.sendTelegramMessage).toHaveBeenCalledTimes(notifications);
     expect(state.payments.get("payment-1").subscriptionId).toBe("subscription-1");
+  });
+
+  it("extends a canceled paid period instead of discarding its remaining days", async () => {
+    const state = createHarness();
+    const { confirmPayment } = await import("../src/services/subscription.service");
+    await confirmPayment("user-1", "payment-1", "signature-1");
+    const paidThrough = state.subscription.endsAt.getTime();
+    state.subscription.status = SubscriptionStatus.CANCELED;
+    await confirmPayment("user-1", "payment-2", "signature-2");
+    expect(state.subscription.status).toBe(SubscriptionStatus.ACTIVE);
+    expect(state.subscription.endsAt.getTime()).toBeGreaterThan(paidThrough + 27 * 24 * 60 * 60 * 1000);
+  });
+
+  it("reuses an ACTIVE row when a longer canceled legacy entitlement coexists", async () => {
+    const state = createHarness();
+    const { confirmPayment } = await import("../src/services/subscription.service");
+    await confirmPayment("user-1", "payment-1", "signature-1");
+    const paidThrough = new Date(Date.now() + 50 * 24 * 60 * 60 * 1000);
+    state.legacy.push({
+      id: "legacy-canceled", userId: "user-1", status: SubscriptionStatus.CANCELED,
+      endsAt: paidThrough
+    });
+    await confirmPayment("user-1", "payment-2", "signature-2");
+    expect(state.subscription.id).toBe("subscription-1");
+    expect(state.subscription.endsAt.getTime()).toBeGreaterThan(paidThrough.getTime() + 27 * 24 * 60 * 60 * 1000);
+    expect(state.legacy[0].status).toBe(SubscriptionStatus.CANCELED);
   });
 });

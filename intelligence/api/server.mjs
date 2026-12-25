@@ -170,7 +170,8 @@ export async function checkAiReadiness(pool){
 
 export async function checkCrossPlatformReadiness(pool){
   const names=["chain_token_features","model_registry","token_daily_cross_platform",
-    "token_correlations","token_alerts","backtest_runs","token_alert_status_history","ai_message_analyses"];
+    "token_correlations","token_alerts","backtest_runs","token_alert_status_history","ai_message_analyses",
+    "social_metric_observations"];
   for(const name of names){
     const result=await pool.query("SELECT to_regclass($1) IS NOT NULL AS ready",[name]);
     if(!result.rows[0]?.ready)throw new Error("cross_platform_migrations_required");

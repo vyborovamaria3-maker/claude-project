@@ -132,5 +132,22 @@ describe.skipIf(!enabled)("disposable PostgreSQL notification outbox", () => {
       where: { userId: user.id, message: "Lease race fixture", status: "SENT" },
     })).toBe(1);
     expect(deliverTelegramMessage).toHaveBeenCalledTimes(4);
+
+    // Canceled paid periods expire through the same atomic outbox path.
+    const canceledEnd = new Date(Date.now() - 240_000);
+    const canceled = await prisma.subscription.create({
+      data: { userId: user.id, planId: plan.id, status: "CANCELED", endsAt: canceledEnd },
+    });
+    const canceledInput = { subscriptionId: canceled.id, endsAt: canceledEnd, message: "Canceled expiry fixture" };
+    expect(await expireSubscriptionAndEnqueue(canceledInput)).toBe(true);
+    expect(await expireSubscriptionAndEnqueue(canceledInput)).toBe(false);
+    expect(await prisma.notificationOutbox.count({ where: { subscriptionId: canceled.id } })).toBe(1);
+
+    // A renewal after the scan fences the old expiry snapshot.
+    const futureEnd = new Date(Date.now() + 86_400_000);
+    await prisma.subscription.update({ where: { id: canceled.id }, data: { status: "ACTIVE", endsAt: futureEnd } });
+    expect(await expireSubscriptionAndEnqueue(canceledInput)).toBe(false);
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: canceled.id } })).status).toBe("ACTIVE");
+
   });
 });

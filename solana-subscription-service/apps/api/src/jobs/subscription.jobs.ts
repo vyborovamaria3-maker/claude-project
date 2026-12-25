@@ -3,6 +3,7 @@ import { NotificationType, PaymentStatus, SubscriptionStatus } from "@prisma/cli
 import { redis } from "../lib/redis";
 import { prisma } from "../lib/prisma";
 import { drainSubscriptionNotifications, enqueueSubscriptionNotification, expireSubscriptionAndEnqueue } from "../services/notification-outbox";
+import { paidSubscriptionStatuses } from "../services/entitlement";
 import { processKeysetBatches } from "./batch";
 
 const bullConnection = redis as unknown as ConnectionOptions;
@@ -64,8 +65,8 @@ async function expireSubscriptions() {
   await processKeysetBatches(
     (afterId, take) => prisma.subscription.findMany({
       where: {
-        status: SubscriptionStatus.ACTIVE,
-        endsAt: { lt: now },
+        status: { in: paidSubscriptionStatuses },
+        endsAt: { lte: now },
         ...(afterId ? { id: { gt: afterId } } : {})
       },
       orderBy: { id: "asc" }, take,

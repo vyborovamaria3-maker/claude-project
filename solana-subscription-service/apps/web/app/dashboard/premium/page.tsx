@@ -7,9 +7,11 @@ import { apiFetch } from "../../../lib/api";
 
 interface AnalyticsResponse {
   wallet: string | null;
-  balanceSol: number;
-  transactions: { signature: string; type: string; amountSol: number; timestamp: string }[];
-  riskFlags: string[];
+  availability: "unavailable";
+  message: string;
+  balanceSol: number | null;
+  transactions: { signature: string; type: string; amountSol: number; timestamp: string }[] | null;
+  riskFlags: string[] | null;
 }
 
 export default function PremiumPage() {
@@ -44,17 +46,22 @@ export default function PremiumPage() {
         )}
 
         {data && (
+          <p role="status" className="mt-6 border border-line bg-white p-5">{data.message}</p>
+        )}
+
+        {data && (
           <section className="mt-6 grid gap-5 md:grid-cols-[280px_minmax(0,1fr)]">
             <div className="border border-line bg-white p-5">
               <p className="text-sm font-bold text-ink/60">Wallet</p>
               <p className="mt-2 break-all text-sm">{data.wallet ?? "No wallet linked"}</p>
               <p className="mt-6 text-sm font-bold text-ink/60">Balance</p>
-              <p className="mt-2 text-3xl font-black">{data.balanceSol} SOL</p>
+              <p className="mt-2 text-3xl font-black">{data.balanceSol === null ? "Unavailable" : `${data.balanceSol} SOL`}</p>
             </div>
             <div className="border border-line bg-white p-5">
               <h2 className="text-lg font-extrabold">Recent activity</h2>
               <div className="mt-4 divide-y divide-line">
-                {data.transactions.map((tx) => (
+                {data.transactions === null && <p className="py-3 text-sm text-ink/60">Activity unavailable</p>}
+                {data.transactions?.map((tx) => (
                   <div key={tx.signature} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_120px_120px]">
                     <span className="font-mono">{tx.signature}</span>
                     <span className="font-bold capitalize">{tx.type}</span>
@@ -64,7 +71,8 @@ export default function PremiumPage() {
               </div>
               <h2 className="mt-6 text-lg font-extrabold">Signals</h2>
               <div className="mt-3 flex flex-wrap gap-2">
-                {data.riskFlags.map((flag) => (
+                {data.riskFlags === null && <p className="text-sm text-ink/60">Risk assessment unavailable</p>}
+                {data.riskFlags?.map((flag) => (
                   <span key={flag} className="rounded-md bg-mint/15 px-3 py-2 text-sm font-bold text-ocean">
                     {flag}
                   </span>

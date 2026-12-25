@@ -108,6 +108,9 @@ jobs:
           cat "$QUALITY_LOG"
           exit 1
 
+      - name: Production session HTTP rehearsal with isolated backend
+        run: node tests/session-http-smoke.mjs
+
       - name: Cross-browser and SearchBar behavior smoke
         run: |
           PLAYWRIGHT_VERSION="$(node -p 'require("playwright/package.json").version')"

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
   Bell,
@@ -26,6 +26,7 @@ import {
 import clsx from "clsx";
 import { useI18n } from "@/components/providers/I18nProvider";
 import { currentUser } from "@/lib/mockData";
+import { clearLegacyAuthStorage } from "@/lib/clientAuth";
 import { siteDesign, type SiteIconKey, type SiteNavMode } from "@/lib/siteDesign";
 
 const icons = {
@@ -55,6 +56,9 @@ export default function SidebarNav() {
   const pathname = usePathname();
   const router = useRouter();
   const prefetchRoute = (href: string) => router.prefetch(href);
+  const [logoutError, setLogoutError] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  useEffect(() => clearLegacyAuthStorage(), []);
 
   const activeTab: SiteNavMode = useMemo(
     () => (
@@ -77,16 +81,21 @@ export default function SidebarNav() {
   }, [allNavItems, pathname]);
 
   const logout = async () => {
+    setLogoutError(false);
+    setLoggingOut(true);
     try {
-      await fetch("/api/v1/auth/logout", {
+      const response = await fetch("/api/v1/auth/logout", {
         method: "POST",
         credentials: "same-origin",
         cache: "no-store",
       });
-    } finally {
-      window.localStorage.removeItem("potapoff.access_token");
-      window.localStorage.removeItem("potapoff.auth_meta");
+      if (!response.ok) throw new Error("Logout failed");
+      clearLegacyAuthStorage();
       window.location.assign("/auth");
+    } catch {
+      setLogoutError(true);
+    } finally {
+      setLoggingOut(false);
     }
   };
 
@@ -152,6 +161,7 @@ export default function SidebarNav() {
         <button
           type="button"
           onClick={() => void logout()}
+          disabled={loggingOut}
           className="rounded-lg p-1 text-content-muted transition hover:bg-bg-elevated hover:text-danger"
           aria-label="logout"
           title={translate("nav.exitToLanding")}
@@ -159,6 +169,7 @@ export default function SidebarNav() {
           <LogOut className="h-4 w-4" />
         </button>
       </div>
+      {logoutError && <p role="alert" className="px-3 py-2 text-xs text-danger">Не удалось выйти. Попробуйте ещё раз.</p>}
     </aside>
   );
 }

@@ -20,6 +20,7 @@ import {
 } from "../../tg-collector/src/analytics/solana-mint-rpc.ts";
 import {
   emitVerifiedTgTokenLinkOutbox,emitTgTokenLinksInvalidation,
+  emitTgAuthorBotScoreOutbox,
 } from "../../tg-collector/src/persistence/outbox.ts";
 
 import {
@@ -123,6 +124,16 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
       await dst.query(await readFile(new URL("../migrations/"+name,import.meta.url),"utf8"));
     }
 
+    await dst.query(
+      "CREATE TABLE model_registry("+
+      "model_id TEXT PRIMARY KEY,provider TEXT NOT NULL,name TEXT NOT NULL,"+
+      "version TEXT NOT NULL,task TEXT NOT NULL,status TEXT NOT NULL,"+
+      "config JSONB NOT NULL DEFAULT '{}'::jsonb)",
+    );
+    for(const name of ["022_social_metric_observations.sql","023_tg_author_bot_score_model.sql"]){
+      await dst.query(await readFile(new URL("../migrations/"+name,import.meta.url),"utf8"));
+    }
+
     await xPool.query(
       "CREATE TABLE twitter_tweets("+
       "tweet_id BIGINT PRIMARY KEY,author_id BIGINT NOT NULL,text TEXT NOT NULL,posted_at BIGINT)",
@@ -135,6 +146,10 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
       "text TEXT NOT NULL,posted_at TIMESTAMPTZ,edited_at TIMESTAMPTZ,PRIMARY KEY(source_id,message_id))",
     );
     await tgPool.query("INSERT INTO tg_sources(id,peer_id) VALUES(1,'123456789')");
+    await tgPool.query(
+      "CREATE TABLE tg_author_bot_scores(author_id TEXT NOT NULL,bot_score NUMERIC(5,4) NOT NULL,"+
+      "model_version TEXT NOT NULL,computed_at TIMESTAMPTZ NOT NULL,evidence_count INTEGER NOT NULL)",
+    );
 
     process.env.X_INTELLIGENCE_OUTBOX_ENABLED="true";
     process.env.X_INTELLIGENCE_TOKEN_LINKS_ENABLED="true";
@@ -234,6 +249,15 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
         mint,tokenProgram:tgMint.owner,provider:"alchemy-solana-rpc",
         sourceRevisionSha256:tgRevision,observedAt:tgObservedAt,
         postedAt:current.rows[0].posted_at,
+      }),true);
+      const botComputedAt=new Date();
+      await tgTx.query(
+        "INSERT INTO tg_author_bot_scores(author_id,bot_score,model_version,computed_at,evidence_count) "+
+        "VALUES('987654321',0.73,'heuristic-v1',$1,24)",[botComputedAt],
+      );
+      assert.equal(await emitTgAuthorBotScoreOutbox(tgTx,{
+        authorId:"987654321",botScore:0.73,modelVersion:"heuristic-v1",
+        computedAt:botComputedAt,evidenceCount:24,
       }),true);
       await tgTx.query("COMMIT");
     }catch(error){
@@ -357,6 +381,11 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
     }finally{tgTombstoneTx.release();}
 
     assert.equal((await deliver(sources[0],dst,"x-edit")).delivered,1);
+    assert.equal((await deliver(sources[1],dst,"tg-bot-score")).delivered,1);
+    assert.equal(Number((await dst.query(
+      "SELECT COUNT(*)::integer AS n FROM social_metric_observations "+
+      "WHERE source_system='tg' AND metric='bot_ratio' AND scope='author_lifetime'",
+    )).rows[0].n),1);
     assert.equal((await deliver(sources[1],dst,"tg-edit")).delivered,1);
     const knownAfterEdit=new Date(Date.now()+60000).toISOString();
     assert.equal((await queryActiveTokenLinks(
@@ -370,7 +399,7 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
     )).rows[0].n),4);
 
     // Simulate ACK loss after destination COMMIT: replay is at-least-once,
-    // but the consumer remains idempotent for all five producer events.
+    // but the consumer remains idempotent for five inbox events plus one typed social-metric event.
     await xPool.query(
       "UPDATE outbox_events SET processed_at=NULL,lease_owner=NULL,lease_until=NULL",
     );
@@ -384,7 +413,7 @@ test("actual X/TG mint verifiers and source emitters plus Blockchain revision em
     const replayTg=await deliver(sources[1],dst,"tg-replay",10);
     const replayChain=await deliver(sources[2],dst,"chain-replay",10);
     assert.deepEqual(replayX,{claimed:2,delivered:0,duplicates:2,failed:0,lostLeases:0});
-    assert.deepEqual(replayTg,{claimed:2,delivered:0,duplicates:2,failed:0,lostLeases:0});
+    assert.deepEqual(replayTg,{claimed:3,delivered:0,duplicates:3,failed:0,lostLeases:0});
     assert.deepEqual(replayChain,{claimed:1,delivered:0,duplicates:1,failed:0,lostLeases:0});
     assert.equal(Number((await dst.query(
       "SELECT COUNT(*)::integer AS n FROM intelligence_inbox",
