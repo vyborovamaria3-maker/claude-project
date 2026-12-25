@@ -7,6 +7,7 @@ on:
       - "solana-launcher/**"
       - "package.json"
       - "package-lock.json"
+      - "security/audit/telegram-html.test.cjs"
       - ".github/workflows/security.yml"
   push:
     branches:
@@ -16,6 +17,7 @@ on:
       - "solana-launcher/**"
       - "package.json"
       - "package-lock.json"
+      - "security/audit/telegram-html.test.cjs"
       - ".github/workflows/security.yml"
 
 permissions:
@@ -46,5 +48,7 @@ jobs:
           cache-dependency-path: ${{ matrix.directory }}/package-lock.json
       # Keep the locked dependency graph while tolerating the existing HeroUI/Tailwind peer mismatch.
       - run: npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+      - name: Telegram HTML parser compatibility
+        run: node --test ../security/audit/telegram-html.test.cjs
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high

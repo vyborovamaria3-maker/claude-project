@@ -101,7 +101,7 @@
     "immer": "^11.1.8",
     "lightweight-charts": "^5.2.0",
     "lucide-react": "^0.453.0",
-    "next": "^16.4.2",
+    "next": "^16.5.3",
     "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -125,7 +125,7 @@
     "@types/react-window": "^1.8.8",
     "autoprefixer": "^10.4.19",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.4.2",
+    "eslint-config-next": "^16.5.3",
     "figma-mcp": "^0.1.4",
     "playwright": "^1.60.0",
     "postcss": "^8.4.39",
@@ -138,9 +138,15 @@
   },
   "overrides": {
     "toml": "^5.0.1",
-    "bigint-buffer": "$bigint-buffer"
+    "bigint-buffer": "$bigint-buffer",
+    "telegram": {
+      "htmlparser2": {
+        ".": "12.0.0",
+        "domutils": "4.1.2"
+      }
+    }
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   }
 }
