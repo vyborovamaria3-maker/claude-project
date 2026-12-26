@@ -135,3 +135,19 @@ PR #363/#369/#386/#387 расходятся с кандидатом; целик�
 Ограничение области доказательств: это exact-head CI и disposable/synthetic fixture evidence. Release manifest по-прежнему содержит 28 компонентов и 64 обязательные проверки; 30 GitHub checks не означают, что все 64 release checks квалифицированы. Browser acceptance через целевой ingress/TLS, staging-live provider/account checks, реальные payment flows, off-host recovery, host reboot/RPO/RTO, production environment/domain/registry digest policy и независимое reviewer approval остаются не подтверждены или BLOCKED. Никаких production migrations, live payments, external source logins или deployment этим прогоном не выполнялось.
 
 **Release decision остаётся NO-GO.** Следующий допустимый этап — подготовить изолированный staging с закреплёнными image digests и явным владельцем/доступом к целевому окружению; live действия не выполнять до подтверждения владельца и безопасного тестового контура.
+
+
+## Exact-head CI evidence — stacked candidate 1c567879
+
+Fresh GitHub validation for `1c567879a32824015f321d90c8a9dcc18d0b9169` completed: **30/30 check-runs SUCCESS; 0 failure; 0 cancelled; 0 queued/in-progress**. The matching workflow-run query also reports 30 successful runs.
+
+Evidence sampled from completed jobs:
+- POTAPoff predeploy gate: Production Compose/Dockerfiles/deploy scripts; frontend typecheck/regressions/build; Control Center regression/Compose; Qwen/Intelligence tests/build; Backend/Twitter/Alembic — all PASS.
+- Security Gates: Subscription API security, legacy Mini App user-upsert/security, backend security, secret scan, frontend security and Subscription outbox PostgreSQL rehearsal — all PASS.
+- Additional jobs include PG17 preprovisioned Admin DML-only startup, PG16/PG17 role isolation and restore, PG16/PG17 plus SQLite WAL full restore, isolated X/TG/Blockchain producer integration, accessibility/performance, mobile smoke, and collector quality checks. Exact check-run aggregate is green; detailed scope remains limited to each workflow's fixture and commands.
+
+**Stack relationship:** PR #392 is intentionally stacked on PR #391. The base branch `docs/full-software-predeploy-plan-20261226` currently points to `96108205b6d4345b3c6dc8f83ab3c26ae7ec05ec`, equal to PR #391's head SHA. PR #391 targets `integration/release-candidate-20261217`. Therefore #392 must not be retargeted directly to main or merged independently before its parent/base relationship is reconciled. PR #392 remains OPEN/DRAFT, has no submitted reviews and no inline review threads at this check.
+
+Release manifest remains 28 components / 64 required checks. A green 30-check GitHub matrix is not evidence that all 64 release checks are accepted. Target staging/domain/TLS, provider/account live checks, real payment lifecycle, off-host recovery, host reboot/RPO/RTO, load/24h soak, production registry/digest policy and independent reviewer approval remain unqualified or blocked. No deployment, production migration, live payment or external provider login was performed.
+
+**Release decision: NO-GO.** Next gate is parent PR #391 review/merge into the intended integration branch, followed by reconciliation and a fresh exact-head CI on #392. Only then proceed with authorized isolated staging qualification; do not skip independent review or production safeguards.
