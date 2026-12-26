@@ -50,6 +50,7 @@ test('manifest rejects cyclic component dependencies', t => {
   const dependent = {
     ...manifest.components[0],
     id: 'dependent',
+    manifests: [],
     dependsOn: ['fixture'],
   };
   manifest.components[0].dependsOn = ['dependent'];
