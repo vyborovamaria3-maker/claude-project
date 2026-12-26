@@ -181,3 +181,19 @@ Exact-head CI snapshot for #392 head `77acdcf6ea4f105e96c5437b85f8da173f3418f8` 
 All four PRs (#391, #390, #387, #386) have no submitted reviews and no review threads at this check. PRs #391/#390 are draft; #387/#386 are ready-for-review but unreviewed. Mergeability metadata alone is not review approval or release acceptance.
 
 **Release remains NO-GO.** No PR was merged, closed, retargeted, or deployed.
+
+
+## Final exact-head CI completion — 2026-12-26 14:59 UTC
+
+Fresh GitHub check-run query for PR #392 head `d6339b6ae85ce7bee9e08b0b99c50cd55173aee0`:
+- **30/30 SUCCESS; 0 failure; 0 cancelled; 0 queued/in-progress.**
+- Production Compose/Docker/deploy job completed successfully, including frontend image scan, Telegram bot production image build/scan/non-root runtime verification, and Compose/deploy-script validation.
+- Subscription service security job completed successfully, including production API image HIGH/CRITICAL scan and production dependency audit.
+- Backend/Alembic/payment lifecycle regressions, frontend build/typecheck, Intelligence build/tests, Control Center, security gates, secret scan, PostgreSQL rehearsals and remaining matrix checks all completed successfully.
+- PR #392 remains OPEN/DRAFT, base `docs/full-software-predeploy-plan-20261226`, head unchanged at this SHA. PR #391 remains OPEN/DRAFT with no submitted reviews or comments at this check.
+
+This is a completed **GitHub CI matrix for this exact SHA**, not release acceptance. It does not convert the 64-check manifest to PASS: all 28 components still have no independent reviewer assigned; 13 checks are manual; staging-live/provider/payment and recovery/host-level qualification remain outside CI evidence. The 30 green checks must not be described as proof of production readiness.
+
+Next gate: obtain an independent reviewer and repository-owner confirmation of effective governance, review/integrate parent PR #391 into its intended integration branch, reconcile PR #392's stacked base, and run exact-head CI again after any rebase. Then execute authorized staging-live and recovery checks with disposable/test accounts and recorded evidence. No production deployment or migration is authorized by this CI result.
+
+**Release decision remains NO-GO.**
