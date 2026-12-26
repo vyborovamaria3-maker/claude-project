@@ -121,7 +121,7 @@ test("production workflow pins SHA in checkout, artifacts and deploy",()=>{
   assert.match(workflow,/git checkout --detach "\$RELEASE_SHA"/);
   assert.match(workflow,/verify-release-sha-drift\.sh "\$release_sha" "\$GITHUB_SHA" "\$mode"/);
   assert.equal((workflow.match(/verify-release-sha-drift\.sh "\$RELEASE_SHA" "\$GITHUB_SHA" "\$DRIFT_MODE"/g)||[]).length,2);
-  for(const name of ["backend","frontend"])
+  for(const name of ["backend","frontend","telegram-bot"])
     assert.ok(workflow.includes(name+":$"+"{RELEASE_SHA}"),
       "image tag must match original published SHA");
   assert.ok(workflow.includes("scripts/deploy-production.sh '$"+"{RELEASE_SHA}'"));
