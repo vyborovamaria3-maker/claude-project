@@ -194,6 +194,7 @@ jobs:
           "${SSH[@]}" "set -euo pipefail
             docker manifest inspect 'ghcr.io/vyborovamaria3-maker/claude-project/backend:${RELEASE_SHA}' >/dev/null
             docker manifest inspect 'ghcr.io/vyborovamaria3-maker/claude-project/frontend:${RELEASE_SHA}' >/dev/null
+            docker manifest inspect 'ghcr.io/vyborovamaria3-maker/claude-project/telegram-bot:${RELEASE_SHA}' >/dev/null
             echo RELEASE_IMAGES_OK"
 
       - name: Stage admin Control Center release
