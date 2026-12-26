@@ -81,6 +81,7 @@ async def build_kol_token_intelligence(
     session: AsyncSession,
     mint_address: str,
 ) -> dict[str, Any]:
+    now = utcnow()
     raw_rows = list(
         (
             await session.execute(
@@ -93,6 +94,9 @@ async def build_kol_token_intelligence(
                 .join(KOLProfile, KOLProfile.id == KOLWalletAttribution.kol_id)
                 .where(
                     KOLTradeEvent.mint_address == mint_address,
+                    KOLTradeEvent.chain == "solana",
+                    KOLTradeEvent.occurred_at >= now - timedelta(days=7),
+                    KOLTradeEvent.occurred_at <= now,
                     KOLWalletAttribution.chain == "solana",
                     KOLWalletAttribution.confidence >= 50,
                 )
@@ -115,15 +119,27 @@ async def build_kol_token_intelligence(
     ]
     rows = canonical_kol_event_rows(eligible_rows)
     if not rows:
+        historical_event_count = await session.scalar(
+            select(func.count(KOLTradeEvent.id)).where(
+                KOLTradeEvent.mint_address == mint_address,
+                KOLTradeEvent.chain == "solana",
+                KOLTradeEvent.occurred_at < now - timedelta(days=7),
+                KOLTradeEvent.occurred_at <= now,
+            )
+        )
         return {
-            "status": "no_local_trade_history",
+            "status": (
+                "no_recent_local_trade_history"
+                if historical_event_count
+                else "no_local_trade_history"
+            ),
+            "historical_event_count": int(historical_event_count or 0),
             "mint": mint_address,
             "ownership_claim": False,
             "windows": {},
             "actors": [],
         }
 
-    now = utcnow()
     windows: dict[str, Any] = {}
     for label, delta in (
         ("1h", timedelta(hours=1)),
@@ -136,6 +152,8 @@ async def build_kol_token_intelligence(
         handles_by_identity: dict[str, str] = {}
         buy_value = 0.0
         sell_value = 0.0
+        buy_event_count = 0
+        sell_event_count = 0
         valued_buys = 0
         valued_sells = 0
         high_confidence_buyers: set[str] = set()
@@ -156,6 +174,7 @@ async def build_kol_token_intelligence(
             if value is not None and (not isfinite(value) or value < 0):
                 value = None
             if event.side == "buy":
+                buy_event_count += 1
                 buyers.add(identity)
                 if attribution.confidence >= 90:
                     high_confidence_buyers.add(identity)
@@ -163,15 +182,27 @@ async def build_kol_token_intelligence(
                     buy_value += value
                     valued_buys += 1
             elif event.side == "sell":
+                sell_event_count += 1
                 sellers.add(identity)
                 if value is not None and value >= 0:
                     sell_value += value
                     valued_sells += 1
 
         totals_finite = isfinite(buy_value) and isfinite(sell_value)
+        event_count = buy_event_count + sell_event_count
+        buy_valuation_complete = valued_buys == buy_event_count
+        sell_valuation_complete = valued_sells == sell_event_count
+        valuation_complete = (
+            event_count > 0
+            and buy_valuation_complete
+            and sell_valuation_complete
+        )
+        # A partial sum is not a trustworthy net-flow estimate: missing values
+        # on either side can reverse the apparent direction of KOL activity.
         net_flow = (
             buy_value - sell_value
-            if (valued_buys or valued_sells) and totals_finite
+            if event_count > 0 and valuation_complete
+            and totals_finite
             else None
         )
         if net_flow is not None and not isfinite(net_flow):
@@ -183,16 +214,26 @@ async def build_kol_token_intelligence(
             "buyer_seller_ratio": round(ratio, 3),
             "high_confidence_buyers": len(high_confidence_buyers),
             "gross_buy_value_usd": (
-                round(buy_value, 2) if valued_buys and isfinite(buy_value) else None
+                round(buy_value, 2)
+                if buy_event_count and buy_valuation_complete and isfinite(buy_value)
+                else None
             ),
             "gross_sell_value_usd": (
-                round(sell_value, 2) if valued_sells and isfinite(sell_value) else None
+                round(sell_value, 2)
+                if sell_event_count and sell_valuation_complete and isfinite(sell_value)
+                else None
             ),
             "net_flow_usd": round(net_flow, 2) if net_flow is not None else None,
             "handles": sorted(handles_by_identity[key] for key in (buyers | sellers))[:50],
             "valuation_coverage": {
                 "buy_events": valued_buys,
                 "sell_events": valued_sells,
+                "event_count": event_count,
+                "buy_event_count": buy_event_count,
+                "sell_event_count": sell_event_count,
+                "unvalued_buy_events": buy_event_count - valued_buys,
+                "unvalued_sell_events": sell_event_count - valued_sells,
+                "complete": valuation_complete,
                 "totals_finite": totals_finite,
             },
         }
@@ -284,15 +325,22 @@ async def build_kol_token_intelligence(
 async def _token_participation(
     session: AsyncSession,
     wallet_ids: set[int],
+    *,
+    as_of: datetime | None = None,
 ) -> dict[int, set[str]]:
     token_sets: dict[int, set[str]] = {wallet_id: set() for wallet_id in wallet_ids}
+    as_of = as_of or utcnow()
     if not wallet_ids:
         return token_sets
 
     event_rows = (
         await session.execute(
             select(KOLTradeEvent.analytics_wallet_id, KOLTradeEvent.mint_address)
-            .where(KOLTradeEvent.analytics_wallet_id.in_(wallet_ids))
+            .where(
+                KOLTradeEvent.analytics_wallet_id.in_(wallet_ids),
+                KOLTradeEvent.chain == "solana",
+                KOLTradeEvent.occurred_at <= as_of,
+            )
             .distinct()
         )
     ).all()
@@ -305,7 +353,10 @@ async def _token_participation(
             await session.execute(
                 select(WalletTrade.wallet_id, Token.mint_address)
                 .join(Token, Token.id == WalletTrade.token_id)
-                .where(WalletTrade.wallet_id.in_(missing))
+                .where(
+                    WalletTrade.wallet_id.in_(missing),
+                    WalletTrade.buy_timestamp <= as_of,
+                )
                 .distinct()
             )
         ).all()
@@ -336,7 +387,10 @@ async def related_wallet_candidates(
 
     requested_limit = max(1, min(limit, 100))
     candidate_limit = min(500, max(50, requested_limit * 8))
-    source_tokens = (await _token_participation(session, {wallet.id})).get(wallet.id, set())
+    now = utcnow()
+    source_tokens = (
+        await _token_participation(session, {wallet.id}, as_of=now)
+    ).get(wallet.id, set())
     if not source_tokens:
         return []
 
@@ -348,6 +402,8 @@ async def related_wallet_candidates(
             )
             .where(
                 KOLTradeEvent.analytics_wallet_id != wallet.id,
+                KOLTradeEvent.chain == "solana",
+                KOLTradeEvent.occurred_at <= now,
                 KOLTradeEvent.mint_address.in_(source_tokens),
             )
             .group_by(KOLTradeEvent.analytics_wallet_id)
@@ -385,11 +441,13 @@ async def related_wallet_candidates(
             await session.execute(select(Wallet).where(Wallet.id.in_(candidate_ids)))
         ).scalars().all()
     }
-    token_sets = await _token_participation(session, {wallet.id, *candidate_ids})
+    token_sets = await _token_participation(
+        session, {wallet.id, *candidate_ids}, as_of=now
+    )
 
     # Jaccard overlap says two wallets traded the same assets, not that they
     # coordinated. Add a separate, bounded temporal-co-activity evidence signal.
-    temporal_cutoff = utcnow() - timedelta(days=90)
+    temporal_cutoff = now - timedelta(days=90)
     temporal_rows = (
         await session.execute(
             select(
@@ -400,7 +458,9 @@ async def related_wallet_candidates(
             .where(
                 KOLTradeEvent.analytics_wallet_id.in_({wallet.id, *candidate_ids}),
                 KOLTradeEvent.mint_address.in_(source_tokens),
+                KOLTradeEvent.chain == "solana",
                 KOLTradeEvent.occurred_at >= temporal_cutoff,
+                KOLTradeEvent.occurred_at <= now,
             )
             .order_by(KOLTradeEvent.occurred_at.desc())
             .limit(20_000)

@@ -16,6 +16,7 @@ from app.models.kol_intelligence import (
 )
 from app.services.kol_intelligence import build_kol_token_intelligence
 from app.services.kol_metrics import refresh_kol_metrics
+from app.services.kol_wallet_scores import build_kol_wallet_scores
 from sqlalchemy import func, select
 from tests.conftest import TEST_BACKEND_API_KEY, TEST_KOL_INTERNAL_KEY
 
@@ -739,3 +740,366 @@ async def test_wallet_consistency_is_withheld_until_full_trade_backfill(test_app
     assert item["consistencyScore"] is None
     assert item["consistencySampleTrades"] == 0
     assert result["coverage"]["walletsWithCompleteBackfill"] == 0
+
+
+@pytest.mark.asyncio
+async def test_partial_usd_valuation_cannot_create_directional_accumulation(test_app):
+    now = datetime.now(UTC)
+    mint = "PartialValuationMint111111111111111111111111111111"
+    wallet_specs = [
+        ("partial-value-wallet-a", "partial_value_a", 100.0),
+        ("partial-value-wallet-b", "partial_value_b", 50.0),
+        ("partial-value-wallet-c", "partial_value_c", None),
+    ]
+
+    async with test_app.state.sessionmaker() as session:
+        for index, (address, handle, value_usd) in enumerate(wallet_specs):
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=1),
+                tags=["kol"],
+            )
+            profile = KOLProfile(twitter_handle=handle, confidence=95, verified=True)
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add(
+                KOLWalletAttribution(
+                    kol_id=profile.id,
+                    analytics_wallet_id=wallet.id,
+                    address=address,
+                    chain="solana",
+                    confidence=95,
+                    verified=True,
+                    source_count=1,
+                    first_seen_at=now - timedelta(days=1),
+                    last_seen_at=now,
+                )
+            )
+            session.add(
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature=f"partial-valuation-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=1,
+                    price_usd=None,
+                    value_usd=value_usd,
+                    source="test",
+                    occurred_at=now - timedelta(minutes=5 + index),
+                )
+            )
+
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    one_hour = result["windows"]["1h"]
+    assert one_hour["buyers"] == 3
+    assert one_hour["valuation_coverage"]["buy_events"] == 2
+    assert one_hour["valuation_coverage"]["event_count"] == 3
+    assert one_hour["valuation_coverage"]["buy_event_count"] == 3
+    assert one_hour["valuation_coverage"]["unvalued_buy_events"] == 1
+    assert one_hour["valuation_coverage"]["complete"] is False
+    assert one_hour["gross_buy_value_usd"] is None
+    assert one_hour["net_flow_usd"] is None
+    assert result["signal"] == "mixed_kol_activity"
+
+
+@pytest.mark.asyncio
+async def test_wallet_metrics_keep_pre_attribution_buys_only_for_fifo_basis(test_app):
+    now = datetime.now(UTC)
+    wallet_address = "pre-attribution-metric-wallet"
+    mint = "PreAttributionMetricMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=wallet_address,
+            first_seen_date=now - timedelta(days=3),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="post_attribution_kol", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=wallet_address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(days=1),
+            last_seen_at=now,
+        )
+        session.add(attribution)
+        session.add_all([
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="pre-attribution-buy",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=10,
+                price_usd=1.0,
+                value_usd=10.0,
+                source="test",
+                occurred_at=now - timedelta(days=2),
+            ),
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="post-attribution-sell",
+                event_index=1,
+                side="sell",
+                mint_address=mint,
+                amount=10,
+                price_usd=2.0,
+                value_usd=20.0,
+                source="test",
+                occurred_at=now - timedelta(hours=12),
+            ),
+        ])
+        await session.commit()
+
+        await refresh_kol_metrics(session)
+        await session.commit()
+
+        metric = (
+            await session.execute(
+                select(KOLWalletMetric).where(
+                    KOLWalletMetric.wallet_id == attribution.id,
+                    KOLWalletMetric.timeframe_days == 7,
+                    KOLWalletMetric.source == "internal_kol_events",
+                )
+            )
+        ).scalar_one()
+
+    # The earlier buy remains in the FIFO ledger so the post-attribution sell
+    # has a valid $10 cost basis, but it is not counted as KOL activity.
+    assert metric.realized_pnl_usd == 10.0
+    assert metric.trade_count == 1
+    assert metric.volume_usd == 20.0
+    assert metric.raw_payload["event_count"] == 1
+    assert metric.raw_payload["history_event_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_wallet_scores_disclose_stale_incremental_sync_after_complete_backfill(test_app):
+    now = datetime.now(UTC)
+    wallet_address = "stale-sync-score-wallet"
+    mint = "StaleSyncScoreMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=wallet_address,
+            first_seen_date=now - timedelta(days=5),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="stale_sync_kol", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        attribution = KOLWalletAttribution(
+            kol_id=profile.id,
+            analytics_wallet_id=wallet.id,
+            address=wallet_address,
+            chain="solana",
+            confidence=95,
+            verified=True,
+            source_count=1,
+            first_seen_at=now - timedelta(days=4),
+            last_seen_at=now,
+        )
+        session.add(attribution)
+        session.add(
+            KOLTradeSyncState(
+                analytics_wallet_id=wallet.id,
+                source="solana_tracker",
+                status="error",
+                backfill_complete=True,
+                last_success_at=now - timedelta(days=3),
+                last_attempt_at=now - timedelta(hours=1),
+                last_error_at=now - timedelta(hours=1),
+            )
+        )
+        session.add(
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="stale-sync-recent-event",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=1,
+                price_usd=1.0,
+                value_usd=1.0,
+                source="test",
+                occurred_at=now - timedelta(hours=2),
+            )
+        )
+        await session.commit()
+
+        result = await build_kol_wallet_scores(session, lookback_days=7, handle="stale_sync_kol")
+
+    item = result["items"][0]
+    assert item["historyComplete"] is True
+    assert item["lastSyncStatus"] == "error"
+    assert item["lastSuccessfulSyncAt"] is not None
+    assert datetime.fromisoformat(item["lastSuccessfulSyncAt"]) < now - timedelta(days=2)
+
+
+@pytest.mark.asyncio
+async def test_future_dated_trade_is_not_counted_as_recent_kol_flow(test_app):
+    now = datetime.now(UTC)
+    wallet_address = "future-dated-kol-wallet"
+    mint = "FutureDatedKOLMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=wallet_address,
+            first_seen_date=now - timedelta(days=1),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="future_dated_kol", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        session.add_all([
+            KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(days=1),
+                last_seen_at=now,
+            ),
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="future-dated-kol-event",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=1,
+                price_usd=1.0,
+                value_usd=100.0,
+                source="test",
+                occurred_at=now + timedelta(minutes=10),
+            ),
+        ])
+        await session.commit()
+
+        result = await build_kol_token_intelligence(session, mint)
+
+    assert result["status"] == "no_local_trade_history"
+    assert result["windows"] == {}
+
+
+@pytest.mark.asyncio
+async def test_token_intelligence_actors_are_limited_to_recent_seven_day_activity(test_app):
+    now = datetime.now(UTC)
+    mint = "RecentActorsOnlyMint111111111111111111111111111111"
+    specs = [
+        ("inactive-kol-wallet", "inactive_kol", now - timedelta(days=8)),
+        ("recent-kol-wallet", "recent_kol", now - timedelta(minutes=30)),
+    ]
+
+    async with test_app.state.sessionmaker() as session:
+        for index, (address, handle, occurred_at) in enumerate(specs):
+            wallet = Wallet(
+                wallet_address=address,
+                first_seen_date=now - timedelta(days=30),
+                tags=["kol"],
+            )
+            profile = KOLProfile(twitter_handle=handle, confidence=95, verified=True)
+            session.add_all([wallet, profile])
+            await session.flush()
+            session.add_all([
+                KOLWalletAttribution(
+                    kol_id=profile.id,
+                    analytics_wallet_id=wallet.id,
+                    address=address,
+                    chain="solana",
+                    confidence=95,
+                    verified=True,
+                    source_count=1,
+                    first_seen_at=now - timedelta(days=30),
+                    last_seen_at=now,
+                ),
+                KOLTradeEvent(
+                    analytics_wallet_id=wallet.id,
+                    chain="solana",
+                    address=address,
+                    tx_signature=f"recent-actors-signature-{index}",
+                    event_index=1,
+                    side="buy",
+                    mint_address=mint,
+                    amount=1,
+                    price_usd=1.0,
+                    value_usd=100.0,
+                    source="test",
+                    occurred_at=occurred_at,
+                ),
+            ])
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    assert [actor["handle"] for actor in result["actors"]] == ["recent_kol"]
+    assert result["windows"]["7d"]["buyers"] == 1
+
+
+@pytest.mark.asyncio
+async def test_old_local_token_history_is_not_mislabeled_as_recent_activity(test_app):
+    now = datetime.now(UTC)
+    wallet_address = "old-token-history-wallet"
+    mint = "OldTokenHistoryMint111111111111111111111111111111"
+
+    async with test_app.state.sessionmaker() as session:
+        wallet = Wallet(
+            wallet_address=wallet_address,
+            first_seen_date=now - timedelta(days=30),
+            tags=["kol"],
+        )
+        profile = KOLProfile(twitter_handle="old_history_kol", confidence=95, verified=True)
+        session.add_all([wallet, profile])
+        await session.flush()
+        session.add_all([
+            KOLWalletAttribution(
+                kol_id=profile.id,
+                analytics_wallet_id=wallet.id,
+                address=wallet_address,
+                chain="solana",
+                confidence=95,
+                verified=True,
+                source_count=1,
+                first_seen_at=now - timedelta(days=30),
+                last_seen_at=now - timedelta(days=8),
+            ),
+            KOLTradeEvent(
+                analytics_wallet_id=wallet.id,
+                chain="solana",
+                address=wallet_address,
+                tx_signature="old-token-history-signature",
+                event_index=1,
+                side="buy",
+                mint_address=mint,
+                amount=1,
+                price_usd=1.0,
+                value_usd=100.0,
+                source="test",
+                occurred_at=now - timedelta(days=8),
+            ),
+        ])
+        await session.commit()
+        result = await build_kol_token_intelligence(session, mint)
+
+    assert result["status"] == "no_recent_local_trade_history"
+    assert result["historical_event_count"] == 1
