@@ -30,6 +30,7 @@ from app.services.auth import (
     build_phantom_message,
     create_auth_log,
     generate_nonce,
+    get_or_create_telegram_user,
     get_user_by_telegram_id,
     get_user_by_wallet,
     issue_token_for_user,
@@ -265,25 +266,14 @@ async def telegram_verify(
         ) from None
 
     telegram_id = str(user_data["id"])
-    user = await get_user_by_telegram_id(session, telegram_id)
-    if user is None:
-        from app.models.user import User
-
-        user = User(
-            telegram_id=telegram_id,
-            telegram_username=user_data.get("username"),
-            first_name=user_data.get("first_name"),
-            last_name=user_data.get("last_name"),
-            photo_url=user_data.get("photo_url"),
-            is_active=True,
-        )
-        session.add(user)
-        await session.flush()
-    else:
-        user.telegram_username = user_data.get("username")
-        user.first_name = user_data.get("first_name")
-        user.last_name = user_data.get("last_name")
-        user.photo_url = user_data.get("photo_url")
+    user = await get_or_create_telegram_user(
+        session,
+        telegram_id=telegram_id,
+        username=user_data.get("username"),
+        first_name=user_data.get("first_name"),
+        last_name=user_data.get("last_name"),
+        photo_url=user_data.get("photo_url"),
+    )
 
     user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
     result = await issue_token_for_user(session, user, settings)
@@ -457,25 +447,14 @@ async def telegram_callback(
 
     telegram_id = str(user_data["id"])
 
-    user = await get_user_by_telegram_id(session, telegram_id)
-    if user is None:
-        from app.models.user import User
-
-        user = User(
-            telegram_id=telegram_id,
-            telegram_username=user_data.get("username"),
-            first_name=user_data.get("first_name"),
-            last_name=user_data.get("last_name"),
-            photo_url=user_data.get("photo_url"),
-            is_active=True,
-        )
-        session.add(user)
-        await session.flush()
-    else:
-        user.telegram_username = user_data.get("username")
-        user.first_name = user_data.get("first_name")
-        user.last_name = user_data.get("last_name")
-        user.photo_url = user_data.get("photo_url")
+    user = await get_or_create_telegram_user(
+        session,
+        telegram_id=telegram_id,
+        username=user_data.get("username"),
+        first_name=user_data.get("first_name"),
+        last_name=user_data.get("last_name"),
+        photo_url=user_data.get("photo_url"),
+    )
 
     user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
     result = await issue_token_for_user(session, user, settings)
