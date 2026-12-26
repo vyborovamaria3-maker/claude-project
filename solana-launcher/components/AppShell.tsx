@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { siteDesign } from "@/lib/siteDesign";
+import { SessionProvider } from "@/components/providers/SessionProvider";
 
 const SidebarTop = dynamic(() => import("@/components/SidebarTop"));
 const MasterWalletBar = dynamic(() => import("@/components/MasterWalletBar"));
@@ -66,7 +67,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <>
+    <SessionProvider>
       <aside
         className={`${siteDesign.shell.sidebarClassName} hidden lg:flex`}
         style={{ width: "16rem" }}
@@ -114,6 +115,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
       <DesktopOnlyOverlays />
       <ThemePickerToggle />
-    </>
+    </SessionProvider>
   );
 }

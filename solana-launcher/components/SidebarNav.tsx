@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { useI18n } from "@/components/providers/I18nProvider";
-import { currentUser } from "@/lib/mockData";
+import { useSession } from "@/components/providers/SessionProvider";
 import { clearLegacyAuthStorage } from "@/lib/clientAuth";
 import { siteDesign, type SiteIconKey, type SiteNavMode } from "@/lib/siteDesign";
 
@@ -52,6 +52,7 @@ const icons = {
 
 export default function SidebarNav() {
   const { t } = useI18n();
+  const { session, refresh } = useSession();
   const translate = (key: string) => t(key as Parameters<typeof t>[0]);
   const pathname = usePathname();
   const router = useRouter();
@@ -155,10 +156,16 @@ export default function SidebarNav() {
 
       <div className={siteDesign.sidebar.sessionClassName} data-tag="user.session">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[color-mix(in_srgb,var(--theme-secondary)_40%,transparent)] bg-[color-mix(in_srgb,var(--theme-secondary)_22%,transparent)] text-xs font-bold text-[color:var(--theme-secondary)]">
-          U
+          {session.status === "authenticated" ? session.username.slice(0, 1).toUpperCase() : "…"}
         </div>
-        <div className="flex-1 truncate text-xs text-content-soft">{currentUser.username}</div>
-        <button
+        <div className="flex-1 truncate text-xs text-content-soft">
+          {session.status === "anonymous" ? (
+            <Link href="/login" className="text-neon-green">{t("session.signIn")}</Link>
+          ) : session.status === "unavailable" ? (
+            <button type="button" onClick={refresh} title={t("session.unavailable")}>{t("session.retry")}</button>
+          ) : session.status === "authenticated" ? session.username : t("session.loading")}
+        </div>
+        {session.status !== "anonymous" && <button
           type="button"
           onClick={() => void logout()}
           disabled={loggingOut}
@@ -167,7 +174,7 @@ export default function SidebarNav() {
           title={translate("nav.exitToLanding")}
         >
           <LogOut className="h-4 w-4" />
-        </button>
+        </button>}
       </div>
       {logoutError && <p role="alert" className="px-3 py-2 text-xs text-danger">Не удалось выйти. Попробуйте ещё раз.</p>}
     </aside>

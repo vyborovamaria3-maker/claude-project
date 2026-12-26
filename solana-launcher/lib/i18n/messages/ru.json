@@ -1,4 +1,10 @@
 {
+  "session.loading": "Проверка сессии…",
+  "session.anonymous": "Войдите, чтобы открыть свой кабинет.",
+  "session.unavailable": "Не удалось проверить сессию. Повторите попытку.",
+  "session.signIn": "Войти",
+  "session.retry": "Повторить попытку",
+  "dashboard.metricsUnavailableCopy": "Личная статистика запусков и сделок пока недоступна.",
   "header.rpcDegraded.title": "RPC работает с перебоями.",
   "header.rpcDegraded.body": "Helius RPC не отвечает. Данные могут быть недоступны.",
   "header.rpcChecking": "Проверка соединения…",
