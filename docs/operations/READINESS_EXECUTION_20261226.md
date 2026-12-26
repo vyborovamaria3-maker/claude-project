@@ -1,0 +1,95 @@
+# Выполнение плана преддеплойной готовности — 26.12.2026
+
+Рабочая ветка: `implementation/predeploy-readiness-20261226`. База: PR #391 (`96108205`), релиз #305 (`3213586f`). Исправление #390 перенесено коммитом `22131a5`.
+
+Статус релиза: **NO-GO**. Реестр ниже отражает исходники и локальные проверки, а не утверждает, что все приложения уже развёрнуты.
+
+## Окружение
+
+Пользователь подтвердил существующий Docker с хранением на D. Read-only проверка: context `desktop-linux`, локальный named pipe, Linux Docker Engine 29.4.2, 8 CPU, около 3.8 GiB памяти. На D доступно около 166 GiB. Фактический путь Docker disk image не подтверждался; расположение на D сообщено пользователем. Node 22.24.0 установлен в отдельном инструментальном каталоге задачи; Python 3.11.9 доступен. Тестовые контейнеры создаются отдельно от рабочих данных.
+
+Целевые production-домен/TLS, registry digest policy и независимое внешнее recovery-хранилище пока не определены. Локальный Docker позволяет продолжать изолированные проверки; он сам по себе не подтверждает эти условия.
+
+## Состав софта из tracked manifests
+
+| ID | Тип | Путь | Назначение | Точки входа | Хранилища |
+| --- | --- | --- | --- | --- | --- |
+| repository | tooling | . | Release tooling, security policies and developer workflows | scripts/predeploy.mjs | — |
+| contracts | library | packages/contracts | Shared contracts contract/library | npm run check | — |
+| db-common | library | packages/db-common | Shared db-common contract/library | npm run check | — |
+| event-outbox | library | packages/event-outbox | Shared event-outbox contract/library | npm run check | — |
+| shared-utils | library | packages/shared-utils | Shared shared-utils contract/library | npm run check | — |
+| ai-gateway | library | packages/ai-gateway | Shared ai-gateway contract/library | npm run check | — |
+| launcher-web | application | solana-launcher | Main product UI and evidence proxy | npm start | product-pg, chain-sqlite |
+| launcher-api | application | solana-launcher/backend | FastAPI, checkout and ETL | uvicorn app.main:app, celery worker, celery beat | product-pg, product-redis, rabbitmq |
+| blockchain | worker | solana-launcher/scripts | Solana evidence collectors, SQLite revisions and finality | blockchain-seed-collector.cjs, blockchain-finality-watch.cjs | chain-sqlite |
+| launcher-bot | worker | solana-launcher/telegram-bot | Launcher bot frontend | index.ts | — |
+| reply-frontend | application | solana-launcher/frontend | Separate AI reply frontend; deployment route needs confirmation | npm start | — |
+| wallet-tooling | tooling | solana-launcher/solana-wallet-warmup | Wallet tooling; build only, external transactions are excluded from checks | npm run build | — |
+| x-collector | application | x-collector | X observations, queue, archive, analytics and source outbox | npm run worker, npm run scheduler, npm run dashboard | x-pg |
+| tg-collector | application | tg-collector | MTProto source, history, revisions, analytics and outbox | npm run worker | tg-pg |
+| node-intelligence | application | intelligence | Node event inbox, registry, timeline, features and AI gateway | npm run etl:supervise, npm run api:local | intelligence-pg |
+| python-intelligence | worker | intelligence | Separate Python document/provider ingestion and scoring | python scripts/verify_intelligence.py --full | python-intelligence-store |
+| memecoin | application | memecoin-intelligence | Research API, web and worker | npm start, npm run start:worker | memecoin-pg, memecoin-redis |
+| qwen-service | provider | memecoin-intelligence/ai/qwen-service | Optional AI provider implementation; included for explicit qualification | Dockerfile | — |
+| admin | application | admin-site | Operator UI, state, audit, health and recovery | Dockerfile | admin-pg, admin-state |
+| solsub | application | solana-subscription-service | Subscription API/web/bot/shared workspace | npm run build | solsub-pg, solsub-redis |
+| miniapp-backend-new | application | telegram-miniapp/backend-new | Telegram Mini App backend-new | npm run build | miniapp-pg |
+| miniapp-frontend | application | telegram-miniapp/frontend | Telegram Mini App frontend | npm run build | — |
+| miniapp-bot | application | telegram-miniapp/bot | Telegram Mini App bot | npm run build | — |
+| mcp | tooling | mcp-servers | MCP tools and adapters; no live tool invocation in build checks | npm run build | — |
+| cockpit | desktop | cockpit-tools | Desktop app, Rust/Tauri and Go sidecars | npm run build, npm run release:preflight | — |
+| pumpfun-candles | library | pumpfun-chart | Standalone candle aggregation library, not a deployed chart app | backend/candle-aggregator.js | — |
+| twscrape-vendor | vendor | solana-launcher/vendor/twscrape | Vendored source dependency | pyproject.toml | — |
+| developer-submodule | submodule | work/collective-ai-tools | Pinned developer submodule, not a production service | gitlink 8062b56fd6d95b37ebd437fd4298821a9d2d032b | — |
+
+В `pumpfun-chart/` отслеживается одна библиотека `backend/candle-aggregator.js`; отдельного развёртываемого chart UI здесь нет. `cockpit-tools/` действительно отслеживается Git, несмотря на совпадающую ignore-запись; это desktop-продукт со своими Rust/Go границами. Все tracked package.json/pyproject.toml/Cargo.toml/go.mod обязаны иметь владельца в release-manifest.json; появление неучтённого workspace завершает проверку ошибкой.
+
+## Проверка governance и интеграции
+
+GitHub protection main: требуется 1 approval, strict status checks, force-push/deletion запрещены. Required contexts: hygiene, secret-scan, frontend-security, backend-security, subscription-service-security, legacy-miniapp-security, intelligence-tests. `enforce_admins=false`, `dismiss_stale_reviews=false`, rulesets не возвращены. Отрицательный merge-gate и независимое одобрение ещё не доказаны. Текущий POTAPOFF_RUNNER=ubuntu-latest; workflow hygiene исправлен так, чтобы PR всегда использовал GitHub-hosted runner даже при будущем изменении переменной.
+
+PR #363/#369/#386/#387 расходятся с кандидатом; целиком переносить их без сравнения нельзя. Предварительное compare API: #363 — кандидат 205 ahead/35 behind, #369 — 205/27, #386 — 195/9, #387 — 195/2. Их предметные изменения ещё нужно интегрировать/переоценить.
+
+## Реализованный predeploy foundation
+
+`release-manifest.json`: 28 компонентов, 59 обязательных проверок. `scripts/predeploy.mjs`: фиксированный allowlist операций, чистый env и отдельный HOME/TEMP, защита от реального .env, прямой spawn без shell, timeout/остановка дочернего дерева, санитизация логов, учёт skipped, JSON/Markdown report с SHA/dirty/Node/manifest hash. Частичный PASS не означает release GO. Browser/live/recovery без соответствующего harness/evidence остаются BLOCKED; для disposable PostgreSQL добавлен отдельный guarded harness.
+
+Двенадцать проверок runner и fixture guard прошли. На Node 22.24 выполнены runtime contract, predeploy regressions, release policy и четыре shared-library check. Windows-сбой слишком длинного временного Git пути устранён коротким приватным scratch-каталогом и ограниченным process-local core.longpaths; для bash выбран Git for Windows. Новая CI foundation проверяет Windows/Linux и shared lockfiles; полный production gate ещё не завершён.
+
+## Подтверждённые проблемы, которые исправляются
+
+- Отсутствовали lockfiles shared workspaces и Node Intelligence: добавлены, установки и CI переведены на npm ci.
+- Чистый npm ci Mini App frontend падал из-за рассогласованного Babel dependency graph: lockfile пересобран, чистая установка и frontend build прошли.
+- Вспомогательный reply-frontend закрепляет старую Next.js 14.0.4; его назначение, совместимость и security upgrade требуют отдельного исправления.
+- На этой машине npm периодически получает ECONNRESET; сетевой сбой установки учитывается отдельно от дефекта приложения.
+
+Кодовые задачи продолжаются. Независимый reviewer пока не назначен. Никаких production-миграций, реальных платежей, source-login, внешней публикации или деплоя не выполнено.
+
+## Локальные результаты первого прогона
+
+Проверки выполнены на Node 22.24.0 / Python 3.11.9, в рабочем дереве до окончательного freeze SHA. Эти результаты не заменяют финальную exact-head release-приёмку.
+
+| Контур | Результат | Ограничение |
+| --- | --- | --- |
+| Launcher backend | 438 passed, 0 skipped; Alembic upgrade; Ruff/Mypy по 152 файлам PASS | Disposable PG и тестовые данные, не восстановленная production-копия |
+| Node Intelligence | 329 passed, 0 skipped | Synthetic source/evidence, отдельная fixture DB |
+| TG Collector | 126 passed, 0 skipped; strict TypeScript PASS | Без настоящего MTProto login |
+| Shared event outbox | 20 passed, 0 skipped | PostgreSQL + SQLite fixtures |
+| SolSub | 44 passed, 0 skipped, включая actual PG notification rehearsal; typecheck/API/web/bot/shared builds PASS | Telegram mocked; это не staging SOL/USDC payment |
+| Memecoin | TypeScript, тесты и production build PASS | Mock AI/provider fixtures |
+| Mini App | Backend build и 2 user-upsert regressions PASS; frontend build PASS | WebView/real payment ещё не квалифицированы |
+| Launcher / X / wallet tooling / Launcher bot | Strict TypeScript/build/lint соответствующих локальных проверок PASS | Полный browser/deploy путь ещё не закрыт |
+| MCP / Cockpit | MCP build PASS; Cockpit TypeScript PASS | Реальные tools/desktop artifacts ещё не квалифицированы |
+
+Исправлены воспроизводимые дефекты подготовки/тестирования:
+
+- Mini App backend явно генерирует Prisma client перед build.
+- SolSub root scripts сначала собирают shared workspace; повторный PostgreSQL outbox rehearsal использует отдельного fixture user и очищает его данные.
+- Три PostgreSQL outbox теста теперь имеют собственные схемы: раньше повторный прогон читал остаточные публичные rows.
+- XLSX smoke учитывает явно выбранный PYTHON, как production reader: Windows py launcher не требуется в приватном HOME runner.
+- Нативный SQLite runtime для Windows установлен из официального release asset с проверенным SHA-256; binary остаётся вне Git.
+
+`scripts/predeploy-fixtures.mjs` создаёт собственный PostgreSQL container с image ID/run label и портами только 127.0.0.1:55433/55439. Runner проверяет локальный Docker endpoint, точный running container ID/label, отсутствие host bind mounts и соответствие DSN разрешённым fixture DB/портам. Миграции разрешены только этому профилю; дальнейший тест блокируется без успешного шага подготовки. Это отдельный bridge, а не egress firewall. Остановка затрагивает только проверенные собственные container/network.
+
+Новые pipeline checks ещё требуют результатов GitHub CI на опубликованном коммите. Core automated checks не подтверждают live accounts/provider, off-host recovery, RPO/RTO, нагрузку или полный desktop/browser acceptance. Общий release decision остаётся NO-GO.

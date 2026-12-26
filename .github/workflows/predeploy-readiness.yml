@@ -1,0 +1,88 @@
+name: Predeploy readiness foundation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: predeploy-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract:
+    name: predeploy-contract (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.24.0'
+      - name: Test fail-closed execution and credential isolation
+        run: npm run predeploy:test
+      - name: Validate complete workspace inventory without external activity
+        run: node scripts/predeploy.mjs --profile inventory --output work/predeploy-inventory
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: predeploy-inventory-${{ matrix.os }}
+          path: work/predeploy-inventory/report.*
+          if-no-files-found: error
+          retention-days: 7
+
+  foundation:
+    name: predeploy-foundation (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [contracts, db-common, shared-utils, ai-gateway]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: packages/${{ matrix.component }}/package-lock.json
+      - name: Install reviewed locked dependencies
+        run: npm ci --prefix packages/${{ matrix.component }} --ignore-scripts --no-audit --no-fund
+      - name: Execute the scoped check with a clean environment
+        run: node scripts/predeploy.mjs --profile offline --only ${{ matrix.component }}-check --output work/predeploy-foundation
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: predeploy-foundation-${{ matrix.component }}
+          path: |
+            work/predeploy-foundation/report.*
+            work/predeploy-foundation/*.log
+          if-no-files-found: error
+          retention-days: 7
+
+  foundation-gate:
+    name: predeploy-foundation-gate
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [contract, foundation]
+    steps:
+      - name: Require every foundation job; this is not production acceptance
+        env:
+          CONTRACT_RESULT: ${{ needs.contract.result }}
+          FOUNDATION_RESULT: ${{ needs.foundation.result }}
+        run: |
+          test "$CONTRACT_RESULT" = success
+          test "$FOUNDATION_RESULT" = success
+          echo 'Foundation passed. Full release readiness still requires the complete release manifest and operator evidence.'

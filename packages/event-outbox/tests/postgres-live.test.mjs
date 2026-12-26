@@ -9,8 +9,22 @@ import {
 const url=process.env.OUTBOX_TEST_PG_URL;
 const event={sourceSystem:"x",eventKind:"tweet_seen",eventKey:"tweet:999:v1",
   schemaVersion:"x-v1",payload:{tweetId:"999"}};
-test("actual PostgreSQL: transaction rollback, dedup and fenced ACK",{skip:!url},async()=>{
-  const pool=new pg.Pool({connectionString:url});
+
+async function isolatedPool(t){
+  const schema="outbox_live_"+randomBytes(6).toString("hex");
+  const admin=new pg.Pool({connectionString:url,max:1});
+  try{
+    await admin.query(`CREATE SCHEMA "${schema}"`);
+  }catch(error){await admin.end();throw error}
+  t.after(async()=>{
+    try{await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`)}
+    finally{await admin.end()}
+  });
+  return new pg.Pool({connectionString:url,options:`-c search_path=${schema}`});
+}
+
+test("actual PostgreSQL: transaction rollback, dedup and fenced ACK",{skip:!url},async(t)=>{
+  const pool=await isolatedPool(t);
   try{
     await pool.query(POSTGRES_OUTBOX_DDL);
     const tx=await pool.connect();
@@ -71,8 +85,8 @@ test("actual PostgreSQL: DB-clock claim recovers an event when the application c
   }
 });
 
-test("actual PostgreSQL: failure postpones claim, retries with durable error",{skip:!url},async()=>{
-  const pool=new pg.Pool({connectionString:url});
+test("actual PostgreSQL: failure postpones claim, retries with durable error",{skip:!url},async(t)=>{
+  const pool=await isolatedPool(t);
   try {
     await pool.query(POSTGRES_OUTBOX_DDL);
     const tx=await pool.connect();
@@ -101,8 +115,8 @@ test("actual PostgreSQL: failure postpones claim, retries with durable error",{s
   }finally{await pool.end()}
 });
 
-test("PostgreSQL renewed lease fences stale ACK/NACK from same worker ID",{skip:!url},async()=>{
-  const pool=new pg.Pool({connectionString:url});
+test("PostgreSQL renewed lease fences stale ACK/NACK from same worker ID",{skip:!url},async(t)=>{
+  const pool=await isolatedPool(t);
   try {
     await pool.query(POSTGRES_OUTBOX_DDL);
     const client=await pool.connect();

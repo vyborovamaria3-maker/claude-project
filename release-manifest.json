@@ -1,0 +1,1053 @@
+{
+  "schemaVersion": 1,
+  "release": "full-software-predeploy",
+  "baseline": "3213586f83018b9c1c7c207799c11dd38c0ffc08",
+  "supportedNodeMajor": 22,
+  "profiles": [
+    "offline",
+    "isolated-db",
+    "browser",
+    "staging-live",
+    "recovery"
+  ],
+  "components": [
+    {
+      "id": "repository",
+      "path": ".",
+      "kind": "tooling",
+      "purpose": "Release tooling, security policies and developer workflows",
+      "entrypoints": [
+        "scripts/predeploy.mjs"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "contracts",
+      "path": "packages/contracts",
+      "kind": "library",
+      "purpose": "Shared contracts contract/library",
+      "entrypoints": [
+        "npm run check"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "packages/contracts/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "db-common",
+      "path": "packages/db-common",
+      "kind": "library",
+      "purpose": "Shared db-common contract/library",
+      "entrypoints": [
+        "npm run check"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "packages/db-common/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "event-outbox",
+      "path": "packages/event-outbox",
+      "kind": "library",
+      "purpose": "Shared event-outbox contract/library",
+      "entrypoints": [
+        "npm run check"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "packages/event-outbox/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "shared-utils",
+      "path": "packages/shared-utils",
+      "kind": "library",
+      "purpose": "Shared shared-utils contract/library",
+      "entrypoints": [
+        "npm run check"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "packages/shared-utils/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "ai-gateway",
+      "path": "packages/ai-gateway",
+      "kind": "library",
+      "purpose": "Shared ai-gateway contract/library",
+      "entrypoints": [
+        "npm run check"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "packages/ai-gateway/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "launcher-web",
+      "path": "solana-launcher",
+      "kind": "application",
+      "purpose": "Main product UI and evidence proxy",
+      "entrypoints": [
+        "npm start"
+      ],
+      "stores": [
+        "product-pg",
+        "chain-sqlite"
+      ],
+      "dependsOn": [
+        "launcher-api",
+        "node-intelligence"
+      ],
+      "manifests": [
+        "solana-launcher/package.json",
+        "solana-launcher/scripts/bigint-safe-package/package.json",
+        "solana-launcher/scripts/xlsx-safe-package/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "launcher-api",
+      "path": "solana-launcher/backend",
+      "kind": "application",
+      "purpose": "FastAPI, checkout and ETL",
+      "entrypoints": [
+        "uvicorn app.main:app",
+        "celery worker",
+        "celery beat"
+      ],
+      "stores": [
+        "product-pg",
+        "product-redis",
+        "rabbitmq"
+      ],
+      "dependsOn": [],
+      "manifests": [
+        "solana-launcher/backend/pyproject.toml"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "blockchain",
+      "path": "solana-launcher/scripts",
+      "kind": "worker",
+      "purpose": "Solana evidence collectors, SQLite revisions and finality",
+      "entrypoints": [
+        "blockchain-seed-collector.cjs",
+        "blockchain-finality-watch.cjs"
+      ],
+      "stores": [
+        "chain-sqlite"
+      ],
+      "dependsOn": [
+        "launcher-web"
+      ],
+      "manifests": [],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "launcher-bot",
+      "path": "solana-launcher/telegram-bot",
+      "kind": "worker",
+      "purpose": "Launcher bot frontend",
+      "entrypoints": [
+        "index.ts"
+      ],
+      "stores": [],
+      "dependsOn": [
+        "launcher-api"
+      ],
+      "manifests": [],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "reply-frontend",
+      "path": "solana-launcher/frontend",
+      "kind": "application",
+      "purpose": "Separate AI reply frontend; deployment route needs confirmation",
+      "entrypoints": [
+        "npm start"
+      ],
+      "stores": [],
+      "dependsOn": [
+        "launcher-api"
+      ],
+      "manifests": [
+        "solana-launcher/frontend/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "wallet-tooling",
+      "path": "solana-launcher/solana-wallet-warmup",
+      "kind": "tooling",
+      "purpose": "Wallet tooling; build only, external transactions are excluded from checks",
+      "entrypoints": [
+        "npm run build"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "solana-launcher/solana-wallet-warmup/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "x-collector",
+      "path": "x-collector",
+      "kind": "application",
+      "purpose": "X observations, queue, archive, analytics and source outbox",
+      "entrypoints": [
+        "npm run worker",
+        "npm run scheduler",
+        "npm run dashboard"
+      ],
+      "stores": [
+        "x-pg"
+      ],
+      "dependsOn": [
+        "contracts",
+        "event-outbox"
+      ],
+      "manifests": [
+        "x-collector/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "tg-collector",
+      "path": "tg-collector",
+      "kind": "application",
+      "purpose": "MTProto source, history, revisions, analytics and outbox",
+      "entrypoints": [
+        "npm run worker"
+      ],
+      "stores": [
+        "tg-pg"
+      ],
+      "dependsOn": [
+        "contracts",
+        "event-outbox"
+      ],
+      "manifests": [
+        "tg-collector/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "node-intelligence",
+      "path": "intelligence",
+      "kind": "application",
+      "purpose": "Node event inbox, registry, timeline, features and AI gateway",
+      "entrypoints": [
+        "npm run etl:supervise",
+        "npm run api:local"
+      ],
+      "stores": [
+        "intelligence-pg"
+      ],
+      "dependsOn": [
+        "contracts",
+        "event-outbox",
+        "ai-gateway"
+      ],
+      "manifests": [
+        "intelligence/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "python-intelligence",
+      "path": "intelligence",
+      "kind": "worker",
+      "purpose": "Separate Python document/provider ingestion and scoring",
+      "entrypoints": [
+        "python scripts/verify_intelligence.py --full"
+      ],
+      "stores": [
+        "python-intelligence-store"
+      ],
+      "dependsOn": [],
+      "manifests": [],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "memecoin",
+      "path": "memecoin-intelligence",
+      "kind": "application",
+      "purpose": "Research API, web and worker",
+      "entrypoints": [
+        "npm start",
+        "npm run start:worker"
+      ],
+      "stores": [
+        "memecoin-pg",
+        "memecoin-redis"
+      ],
+      "dependsOn": [],
+      "manifests": [
+        "memecoin-intelligence/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "qwen-service",
+      "path": "memecoin-intelligence/ai/qwen-service",
+      "kind": "provider",
+      "purpose": "Optional AI provider implementation; included for explicit qualification",
+      "entrypoints": [
+        "Dockerfile"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "admin",
+      "path": "admin-site",
+      "kind": "application",
+      "purpose": "Operator UI, state, audit, health and recovery",
+      "entrypoints": [
+        "Dockerfile"
+      ],
+      "stores": [
+        "admin-pg",
+        "admin-state"
+      ],
+      "dependsOn": [
+        "python-intelligence"
+      ],
+      "manifests": [],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "solsub",
+      "path": "solana-subscription-service",
+      "kind": "application",
+      "purpose": "Subscription API/web/bot/shared workspace",
+      "entrypoints": [
+        "npm run build"
+      ],
+      "stores": [
+        "solsub-pg",
+        "solsub-redis"
+      ],
+      "dependsOn": [],
+      "manifests": [
+        "solana-subscription-service/package.json",
+        "solana-subscription-service/apps/api/package.json",
+        "solana-subscription-service/apps/web/package.json",
+        "solana-subscription-service/apps/bot/package.json",
+        "solana-subscription-service/packages/shared/package.json",
+        "solana-subscription-service/packages/braces-safe/package.json",
+        "solana-subscription-service/packages/bigint-safe/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "miniapp-backend-new",
+      "path": "telegram-miniapp/backend-new",
+      "kind": "application",
+      "purpose": "Telegram Mini App backend-new",
+      "entrypoints": [
+        "npm run build"
+      ],
+      "stores": [
+        "miniapp-pg"
+      ],
+      "dependsOn": [],
+      "manifests": [
+        "telegram-miniapp/backend-new/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "miniapp-frontend",
+      "path": "telegram-miniapp/frontend",
+      "kind": "application",
+      "purpose": "Telegram Mini App frontend",
+      "entrypoints": [
+        "npm run build"
+      ],
+      "stores": [],
+      "dependsOn": [
+        "solsub"
+      ],
+      "manifests": [
+        "telegram-miniapp/frontend/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "miniapp-bot",
+      "path": "telegram-miniapp/bot",
+      "kind": "application",
+      "purpose": "Telegram Mini App bot",
+      "entrypoints": [
+        "npm run build"
+      ],
+      "stores": [],
+      "dependsOn": [
+        "solsub"
+      ],
+      "manifests": [
+        "telegram-miniapp/bot/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "mcp",
+      "path": "mcp-servers",
+      "kind": "tooling",
+      "purpose": "MCP tools and adapters; no live tool invocation in build checks",
+      "entrypoints": [
+        "npm run build"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "mcp-servers/package.json"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "cockpit",
+      "path": "cockpit-tools",
+      "kind": "desktop",
+      "purpose": "Desktop app, Rust/Tauri and Go sidecars",
+      "entrypoints": [
+        "npm run build",
+        "npm run release:preflight"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "cockpit-tools/package.json",
+        "cockpit-tools/src-tauri/Cargo.toml",
+        "cockpit-tools/sidecars/cockpit-cliproxy/go.mod",
+        "cockpit-tools/sidecars/cockpit-cliproxy/cdk/CLIProxyAPI/go.mod"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "pumpfun-candles",
+      "path": "pumpfun-chart",
+      "kind": "library",
+      "purpose": "Standalone candle aggregation library, not a deployed chart app",
+      "entrypoints": [
+        "backend/candle-aggregator.js"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "twscrape-vendor",
+      "path": "solana-launcher/vendor/twscrape",
+      "kind": "vendor",
+      "purpose": "Vendored source dependency",
+      "entrypoints": [
+        "pyproject.toml"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [
+        "solana-launcher/vendor/twscrape/pyproject.toml"
+      ],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    },
+    {
+      "id": "developer-submodule",
+      "path": "work/collective-ai-tools",
+      "kind": "submodule",
+      "purpose": "Pinned developer submodule, not a production service",
+      "entrypoints": [
+        "gitlink 8062b56fd6d95b37ebd437fd4298821a9d2d032b"
+      ],
+      "stores": [],
+      "dependsOn": [],
+      "manifests": [],
+      "owner": "Codex (implementation); repository owner (product)",
+      "reviewer": "UNASSIGNED",
+      "required": true
+    }
+  ],
+  "checks": [
+    {
+      "id": "contracts-check",
+      "component": "contracts",
+      "profile": "offline",
+      "operation": "npm:check",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "db-common-check",
+      "component": "db-common",
+      "profile": "offline",
+      "operation": "npm:check",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "event-outbox-check",
+      "component": "event-outbox",
+      "profile": "isolated-db",
+      "operation": "npm:check",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "shared-utils-check",
+      "component": "shared-utils",
+      "profile": "offline",
+      "operation": "npm:check",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "ai-gateway-check",
+      "component": "ai-gateway",
+      "profile": "offline",
+      "operation": "npm:check",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "runtime-contract",
+      "component": "repository",
+      "profile": "offline",
+      "operation": "node:runtime",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "repository-hygiene",
+      "component": "repository",
+      "profile": "offline",
+      "operation": "node:hygiene",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "predeploy-regressions",
+      "component": "repository",
+      "profile": "offline",
+      "operation": "node:predeploy-tests",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "release-policy-regressions",
+      "component": "repository",
+      "profile": "offline",
+      "operation": "node:release-policy",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "secret-scan-current",
+      "component": "repository",
+      "profile": "offline",
+      "operation": "python:secret-scan",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "launcher-web-typecheck",
+      "component": "launcher-web",
+      "profile": "offline",
+      "operation": "node:launcher-typecheck",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "reply-frontend-build",
+      "component": "reply-frontend",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "wallet-tooling-build",
+      "component": "wallet-tooling",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "x-collector-typecheck",
+      "component": "x-collector",
+      "profile": "offline",
+      "operation": "npm:typecheck",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "tg-collector-typecheck",
+      "component": "tg-collector",
+      "profile": "offline",
+      "operation": "npm:typecheck",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "node-intelligence-typecheck",
+      "component": "node-intelligence",
+      "profile": "offline",
+      "operation": "npm:typecheck",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "memecoin-typecheck",
+      "component": "memecoin",
+      "profile": "offline",
+      "operation": "npm:typecheck",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "solsub-typecheck",
+      "component": "solsub",
+      "profile": "offline",
+      "operation": "npm:typecheck",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "miniapp-backend-new-build",
+      "component": "miniapp-backend-new",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "miniapp-frontend-build",
+      "component": "miniapp-frontend",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "miniapp-bot-build",
+      "component": "miniapp-bot",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "mcp-build",
+      "component": "mcp",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "cockpit-typecheck",
+      "component": "cockpit",
+      "profile": "offline",
+      "operation": "npm:typecheck",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "launcher-web-security-lint",
+      "component": "launcher-web",
+      "profile": "offline",
+      "operation": "npm:security:test",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "launcher-web-build",
+      "component": "launcher-web",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 1800
+    },
+    {
+      "id": "launcher-session-http",
+      "component": "launcher-web",
+      "profile": "offline",
+      "operation": "node:session-http",
+      "required": true,
+      "timeoutSeconds": 300,
+      "requires": [
+        "launcher-web-build"
+      ]
+    },
+    {
+      "id": "x-collector-security-lint",
+      "component": "x-collector",
+      "profile": "offline",
+      "operation": "npm:lint",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "launcher-bot-build",
+      "component": "launcher-bot",
+      "profile": "offline",
+      "operation": "npm:bot:build",
+      "required": true,
+      "timeoutSeconds": 900,
+      "cwd": "solana-launcher"
+    },
+    {
+      "id": "launcher-api-lint",
+      "component": "launcher-api",
+      "profile": "offline",
+      "operation": "python:ruff",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "launcher-api-types",
+      "component": "launcher-api",
+      "profile": "offline",
+      "operation": "python:mypy",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "launcher-api-migrations",
+      "component": "launcher-api",
+      "profile": "isolated-db",
+      "operation": "python:alembic-migrate",
+      "required": true,
+      "timeoutSeconds": 300
+    },
+    {
+      "id": "launcher-api-tests",
+      "component": "launcher-api",
+      "profile": "isolated-db",
+      "operation": "python:pytest",
+      "required": true,
+      "timeoutSeconds": 900,
+      "requires": [
+        "launcher-api-migrations"
+      ]
+    },
+    {
+      "id": "x-collector-tests",
+      "component": "x-collector",
+      "profile": "browser",
+      "operation": "npm:test",
+      "required": true,
+      "timeoutSeconds": 1200
+    },
+    {
+      "id": "tg-collector-tests",
+      "component": "tg-collector",
+      "profile": "isolated-db",
+      "operation": "npm:test",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "node-intelligence-tests",
+      "component": "node-intelligence",
+      "profile": "isolated-db",
+      "operation": "npm:check",
+      "required": true,
+      "timeoutSeconds": 1200
+    },
+    {
+      "id": "memecoin-tests",
+      "component": "memecoin",
+      "profile": "offline",
+      "operation": "npm:test",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "memecoin-build",
+      "component": "memecoin",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "solsub-prisma-generate",
+      "component": "solsub",
+      "profile": "isolated-db",
+      "operation": "npm:prisma:generate",
+      "required": true,
+      "timeoutSeconds": 300
+    },
+    {
+      "id": "solsub-fixture-migrations",
+      "component": "solsub",
+      "cwd": "solana-subscription-service/apps/api",
+      "profile": "isolated-db",
+      "operation": "npm:prisma:deploy",
+      "required": true,
+      "timeoutSeconds": 300,
+      "requires": [
+        "solsub-prisma-generate"
+      ]
+    },
+    {
+      "id": "solsub-tests",
+      "component": "solsub",
+      "profile": "isolated-db",
+      "operation": "npm:test",
+      "required": true,
+      "timeoutSeconds": 900,
+      "requires": [
+        "solsub-fixture-migrations"
+      ]
+    },
+    {
+      "id": "solsub-build",
+      "component": "solsub",
+      "profile": "offline",
+      "operation": "npm:build",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "miniapp-upsert",
+      "component": "miniapp-backend-new",
+      "profile": "offline",
+      "operation": "npm:test:user-upsert",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "candles-syntax",
+      "component": "pumpfun-candles",
+      "profile": "offline",
+      "operation": "node:candle-syntax",
+      "required": true,
+      "timeoutSeconds": 900
+    },
+    {
+      "id": "admin-tests",
+      "component": "admin",
+      "profile": "isolated-db",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "Run admin-control-center and restricted-role rehearsals on disposable PostgreSQL; import reviewed evidence."
+    },
+    {
+      "id": "python-intelligence-tests",
+      "component": "python-intelligence",
+      "profile": "isolated-db",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "Run scripts/verify_intelligence.py --full with disposable PostgreSQL and read-only fixture role."
+    },
+    {
+      "id": "blockchain-contracts",
+      "component": "blockchain",
+      "profile": "offline",
+      "operation": "npm:blockchain:integration-test",
+      "required": true,
+      "timeoutSeconds": 900,
+      "cwd": "solana-launcher"
+    },
+    {
+      "id": "browser-product-flows",
+      "component": "launcher-web",
+      "profile": "browser",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "Production build, session HTTP, ingress, mobile and browser acceptance; frontend-quality/mobile workflows."
+    },
+    {
+      "id": "qwen-provider-qualification",
+      "component": "qwen-service",
+      "profile": "staging-live",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "Dedicated provider health, grounding, timeout and budget evidence required."
+    },
+    {
+      "id": "desktop-artifacts",
+      "component": "cockpit",
+      "profile": "browser",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "Build and launch artifacts on each supported OS; Rust/Go sidecars and updater checks required."
+    },
+    {
+      "id": "vendor-qualification",
+      "component": "twscrape-vendor",
+      "profile": "offline",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "Record vendored version, license and dependent collector regressions."
+    },
+    {
+      "id": "submodule-qualification",
+      "component": "developer-submodule",
+      "profile": "offline",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "Initialize and verify exact pinned gitlink, then qualify its intended developer-tool scope."
+    },
+    {
+      "id": "target-environment",
+      "component": "repository",
+      "profile": "staging-live",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T02: target host/domain/capacity/staging/secrets inventory not supplied."
+    },
+    {
+      "id": "effective-governance",
+      "component": "repository",
+      "profile": "staging-live",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T04: independent review, required checks and negative merge-gate proof required."
+    },
+    {
+      "id": "live-source-evidence",
+      "component": "node-intelligence",
+      "profile": "staging-live",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T23: separate bounded authorized X/TG/RPC observations with source provenance."
+    },
+    {
+      "id": "payment-acceptance",
+      "component": "solsub",
+      "profile": "staging-live",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T16-T19: qualify Launcher SOL/USDT and SolSub SOL/USDC independently, approve late/conflicting payment policy."
+    },
+    {
+      "id": "shared-mfa-redis",
+      "component": "admin",
+      "profile": "isolated-db",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T14: two-process replay/locking and Redis outage evidence required."
+    },
+    {
+      "id": "offhost-recovery",
+      "component": "repository",
+      "profile": "recovery",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T40-T41: actual independent backup restore, app smoke and measured approved RPO/RTO."
+    },
+    {
+      "id": "load-soak",
+      "component": "repository",
+      "profile": "staging-live",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T36-T39: approved workload, measured thresholds and at least 24h soak evidence."
+    },
+    {
+      "id": "independent-release-review",
+      "component": "repository",
+      "profile": "staging-live",
+      "operation": "manual",
+      "required": true,
+      "timeoutSeconds": 900,
+      "reason": "T35/T42/T43: independent reviewer and explicit GO on exact release SHA required."
+    }
+  ]
+}

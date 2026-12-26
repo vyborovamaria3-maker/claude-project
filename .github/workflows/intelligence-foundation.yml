@@ -44,11 +44,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --prefix packages/contracts --ignore-scripts --no-package-lock --no-audit
+      - run: npm ci --prefix packages/contracts --ignore-scripts --no-audit --no-fund
       - run: npm --prefix packages/contracts run check
-      - run: npm install --prefix packages/event-outbox --no-package-lock --no-audit
+      - run: npm ci --prefix packages/event-outbox --no-audit --no-fund
       - run: npm --prefix packages/event-outbox run check
-      - run: npm install --prefix packages/ai-gateway --no-package-lock --no-audit
+      - run: npm ci --prefix packages/ai-gateway --no-audit --no-fund
       - run: npm --prefix packages/ai-gateway run check
-      - run: npm install --prefix intelligence --no-package-lock --no-audit
+      - run: npm ci --prefix intelligence --no-audit --no-fund
       - run: npm --prefix intelligence run check
