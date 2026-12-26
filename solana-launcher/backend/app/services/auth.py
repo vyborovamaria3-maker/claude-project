@@ -108,12 +108,18 @@ def verify_telegram_init_data(
     auth_date_raw = items.get("auth_date")
     if auth_date_raw is None:
         raise ValueError("Missing auth_date")
+    if not isinstance(max_age_hours, int) or isinstance(max_age_hours, bool) or max_age_hours <= 0:
+        raise ValueError("max_age_hours must be a positive integer")
     try:
         auth_date = datetime.fromtimestamp(int(auth_date_raw), tz=UTC)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError, OSError) as exc:
         raise ValueError("Invalid auth_date") from exc
 
-    if _utcnow() - auth_date > timedelta(hours=max_age_hours):
+    now = _utcnow()
+    allowed_clock_skew = timedelta(seconds=60)
+    if auth_date > now + allowed_clock_skew:
+        raise ValueError("init_data auth_date is in the future")
+    if now - auth_date > timedelta(hours=max_age_hours):
         raise ValueError("init_data is too old")
 
     data_check_string = "\n".join(f"{key}={value}" for key, value in sorted(items.items()))
