@@ -66,7 +66,10 @@ const trendsFixture = {
 
 const browser = await chromium.launch({ headless: true });
 try {
-  const page = await browser.newPage();
+  // Service Worker fetches bypass page.route and can replace our quote fixtures
+  // with real fallback data. Keep this mocked API scenario isolated, as in the
+  // checkout and SearchBar browser tests.
+  const page = await browser.newPage({ serviceWorkers: "block" });
   await page.clock.install({ time: new Date(initialTime) });
   let marketRequests = 0;
   let releaseSecondResponse;

@@ -23,4 +23,12 @@ Integrated current main `3a77eebf`, ETL/security PR #388 (`a4092d5a`) and sessio
 | X Collector | Strict TypeScript passed; initial full run 378 passed / 10 failed | Nine browser paths require unavailable Chromium; one timezone-sensitive test passed on UTC retry |
 | X environment retries | Social outbox 3/3 passed under UTC; archive SQL path reached browser setup when TMPDIR used workspace storage | Local default /tmp was below the unchanged 5 GiB archive reserve; browser download endpoint returned 403 |
 
-PR #388's exact dependency/ETL head has 35 successful GitHub checks and one conditional skip. PR #389 and this combined candidate require their own exact-head checks; earlier green results are not inherited. Keep the release candidate Draft until those checks and the remaining operator acceptance gates complete.
+PR #388's exact dependency/ETL head has 35 successful GitHub checks and one conditional skip. PR #389's `61f0a5d1` has 26 successful checks. The combined candidate requires its own exact-head checks; earlier green results are not inherited. Keep the release candidate Draft until those checks and the remaining operator acceptance gates complete.
+
+## Browser-fixture isolation follow-up
+
+On integrated head `deb80eb8`, the real PostgreSQL notification-outbox rehearsal and frontend build passed, but the Market Overview browser scenario timed out waiting for its mocked `local` source. The scenario allowed Service Workers while its neighboring mocked checkout/SearchBar scenarios already blocked them. Playwright's page routes do not intercept Service Worker fetches, so the production worker can let real fallback responses replace the fixture.
+
+An isolated loopback browser probe confirmed the bypass: with a controlling pass-through worker, the request reached the server and the page mock received zero calls; with workers blocked, the mock received one call and the server was not reached. The Market Overview scenario now blocks workers in its own browser context. Production worker/cache behavior, quote expiry logic, all freshness assertions and CI gates are unchanged.
+
+The original and corrected Market Overview scenarios both passed locally on available Chromium 153.0.8010.0 against the standalone production build; the local probe explains why a successful run without worker control does not establish fixture isolation. This alternative local binary does not certify CI's pinned browser. The corrected scenario must pass on the new integrated head in CI, including the initial quote, visible stale warning after 31 seconds, refresh and removal of the warning without an extra request.
