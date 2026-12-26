@@ -251,3 +251,15 @@ The same SHA's overall CI snapshot remains 29 success / 1 in progress / 0 failur
 PR #392 remains OPEN/DRAFT, stacked on #391. No review submissions or inline review threads are recorded; all 28 manifest components still have reviewer `UNASSIGNED`. T04 effective branch governance, T09-T11 staging/data qualification, T14 MFA/Redis, T16-T19 payment acceptance, T23 live source evidence, T35 independent review, T36-T39 load/soak, and T40-T43 final acceptance remain open.
 
 No merge, production deployment, live payment/provider operation or live migration was performed. **Release remains NO-GO.**
+
+## Exact-head continuation — 2026-12-26 16:19 UTC
+
+Current implementation SHA before this documentation-only update: `62dd44bc45d6f66f378dd2f04263b110a7fb3ef6`.
+
+Fresh check-run snapshot: **29 success / 1 in progress / 0 failure / 0 cancelled**. The only active job is Production Compose, Dockerfiles and deploy scripts. Within that job, production Compose validation, Subscription/Memecoin Compose validation, PostgreSQL provisioner guards, least-privilege rehearsal, Admin rollback-SHA tracking, backend image build/runtime-tool exclusion/HIGH-CRITICAL scan, and frontend image build/HIGH-CRITICAL scan have passed. Telegram Bot production image build is IN PROGRESS; its HIGH/CRITICAL scan and final non-root runtime verification are pending.
+
+The ARCH-02 workflow for this exact SHA (`51973368115`) completed all four disposable-fixture jobs successfully: PG16/PG17 + SQLite WAL full restore/corruption rejection, PG16/PG17 role isolation, port-aware SSH host-pin negative regressions, and large-object backup ACL refresh/restore. This confirms exact-head synthetic CI recovery coverage. It does not qualify independent off-host persistence, target-host recovery, host reboot, measured RPO/RTO, or post-restore application smoke. T12 remains IN PROGRESS; T40/T41 remain PLANNED.
+
+The release manifest remains 28 components / 64 required checks; all 28 component reviewers are `UNASSIGNED`. T04 remains BLOCKED pending effective main-branch governance evidence. T09-T11 staging/data/migration qualification, T14 shared MFA/Redis, T16-T19 payment acceptance, T23 live source evidence, T35 independent review, T36-T39 load/soak, and T40-T43 final acceptance remain open.
+
+PR #391 and #392 remain OPEN/DRAFT; #392 is stacked on #391. No review submissions or inline review threads are recorded for #392. Main remains unchanged. No merge, production deployment, live migration, or real payment/provider operation was performed. **Release remains NO-GO.**
