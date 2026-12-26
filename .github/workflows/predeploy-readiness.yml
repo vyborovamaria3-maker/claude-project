@@ -72,17 +72,58 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  miniapp:
+    name: predeploy-miniapp (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: backend-new
+            checks: miniapp-backend-new-build,miniapp-upsert
+          - component: frontend
+            checks: miniapp-frontend-build
+          - component: bot
+            checks: miniapp-bot-build,miniapp-bot-tests
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: telegram-miniapp/${{ matrix.component }}/package-lock.json
+      - name: Install locked dependencies; generation is an explicit build step
+        run: npm ci --prefix telegram-miniapp/${{ matrix.component }} --ignore-scripts --no-audit --no-fund
+      - name: Check the complete Mini App component with no live credentials
+        run: node scripts/predeploy.mjs --profile offline --only ${{ matrix.checks }} --output work/predeploy-miniapp
+      - name: Audit production dependencies
+        run: npm audit --prefix telegram-miniapp/${{ matrix.component }} --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: predeploy-miniapp-${{ matrix.component }}
+          path: |
+            work/predeploy-miniapp/report.*
+            work/predeploy-miniapp/*.log
+          if-no-files-found: error
+          retention-days: 7
+
   foundation-gate:
     name: predeploy-foundation-gate
     runs-on: ubuntu-latest
     if: always()
-    needs: [contract, foundation]
+    needs: [contract, foundation, miniapp]
     steps:
       - name: Require every foundation job; this is not production acceptance
         env:
           CONTRACT_RESULT: ${{ needs.contract.result }}
           FOUNDATION_RESULT: ${{ needs.foundation.result }}
+          MINIAPP_RESULT: ${{ needs.miniapp.result }}
         run: |
           test "$CONTRACT_RESULT" = success
           test "$FOUNDATION_RESULT" = success
+          test "$MINIAPP_RESULT" = success
           echo 'Foundation passed. Full release readiness still requires the complete release manifest and operator evidence.'

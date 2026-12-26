@@ -154,12 +154,17 @@ docker exec "$product" psql -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
 
 POSTGRES_BACKUP_PASSWORD=0000000000000000000000000000000000000000000000000000000000000000
 docker exec "$product" psql -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
-  -c "CREATE ROLE potapoff_backup LOGIN PASSWORD '$POSTGRES_BACKUP_PASSWORD' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; GRANT CONNECT ON DATABASE potapoff TO potapoff_backup; GRANT USAGE ON SCHEMA public TO potapoff_backup; ALTER ROLE potapoff_backup SET default_transaction_read_only=on; GRANT SELECT ON ALL TABLES IN SCHEMA public TO potapoff_backup; GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO potapoff_backup;" >/dev/null
+  -c "CREATE ROLE ci_backup_bootstrap SUPERUSER LOGIN; CREATE ROLE potapoff_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; CREATE ROLE potapoff_backup LOGIN PASSWORD '$POSTGRES_BACKUP_PASSWORD' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; CREATE ROLE potapoff_readonly LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT; GRANT CONNECT ON DATABASE potapoff TO potapoff_migrator, potapoff_backup, potapoff_readonly; GRANT USAGE ON SCHEMA public TO potapoff_backup, potapoff_readonly; ALTER ROLE potapoff_backup SET default_transaction_read_only=on; ALTER ROLE potapoff_readonly SET default_transaction_read_only=on; GRANT SELECT ON ALL TABLES IN SCHEMA public TO potapoff_backup, potapoff_readonly; GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO potapoff_backup, potapoff_readonly;" >/dev/null
 docker exec "$product" psql -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
   -c "CREATE TYPE public.backup_fixture_state AS ENUM ('queued','done'); REVOKE USAGE ON TYPE public.backup_fixture_state FROM PUBLIC; GRANT USAGE ON TYPE public.backup_fixture_state TO potapoff_backup;" >/dev/null
 
+# Create a migrator-owned large object after role provisioning; the backup job
+# must refresh its independent ACL before pg_dump runs.
+docker exec "$product" psql -U potapoff -d potapoff -v ON_ERROR_STOP=1 \
+  -c "SET ROLE potapoff_migrator; SELECT lo_create(424242); SELECT lo_put(424242, 0, convert_to('created-after-provisioning', 'UTF8')); RESET ROLE;" >/dev/null
+
 docker exec "$admin" psql -U potapoff_admin -d potapoff_admin -v ON_ERROR_STOP=1 \
-  -c "CREATE TABLE potapoff_backup_ci_admin_fixture(id bigserial PRIMARY KEY, tag text NOT NULL); INSERT INTO potapoff_backup_ci_admin_fixture(tag) VALUES ('safe-fixture'); CREATE TABLE admin_audit(id bigserial PRIMARY KEY, action text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()); INSERT INTO admin_audit(action) VALUES ('fixture'); CREATE TABLE feature_flags(name text PRIMARY KEY, enabled boolean NOT NULL); INSERT INTO feature_flags VALUES ('ci.fixture',true); CREATE TABLE admin_background_tasks(id text PRIMARY KEY, state text NOT NULL); INSERT INTO admin_background_tasks VALUES ('ci-fixture','queued'); CREATE TABLE admin_security_sessions(nonce text PRIMARY KEY, username text NOT NULL); INSERT INTO admin_security_sessions VALUES ('ci-session','ci');" >/dev/null
+  -c "CREATE TABLE potapoff_backup_ci_admin_fixture(id bigserial PRIMARY KEY, tag text NOT NULL); INSERT INTO potapoff_backup_ci_admin_fixture(tag) VALUES ('safe-fixture'); CREATE TABLE admin_audit(id bigserial PRIMARY KEY, action text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()); INSERT INTO admin_audit(action) VALUES ('fixture'); CREATE TABLE feature_flags(name text PRIMARY KEY, enabled boolean NOT NULL); INSERT INTO feature_flags VALUES ('ci.fixture',true); CREATE TABLE alerts(id bigserial PRIMARY KEY, level text NOT NULL, status text NOT NULL); INSERT INTO alerts(level,status) VALUES ('info','open'); CREATE TABLE analysis_parameter_overrides(domain text NOT NULL, key text NOT NULL, enabled boolean NOT NULL, deleted boolean NOT NULL); INSERT INTO analysis_parameter_overrides VALUES ('ci','fixture',true,false); CREATE TABLE admin_background_tasks(id text PRIMARY KEY, state text NOT NULL); INSERT INTO admin_background_tasks VALUES ('ci-fixture','queued'); CREATE TABLE admin_security_sessions(nonce text PRIMARY KEY, username text NOT NULL); INSERT INTO admin_security_sessions VALUES ('ci-session','ci'); CREATE TABLE revoked_admin_sessions(nonce text PRIMARY KEY, expires_at timestamptz NOT NULL, revoked_at timestamptz NOT NULL); INSERT INTO revoked_admin_sessions VALUES ('ci-revoked',now(),now());" >/dev/null
 
 ADMIN_STATE_BACKUP_PASSWORD=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
 docker exec "$admin" psql -U potapoff_admin -d potapoff_admin -v ON_ERROR_STOP=1 \
@@ -190,7 +195,7 @@ for database in "$product potapoff potapoff potapoff_backup_ci_product_fixture" 
   }
 done
 
-printf 'POSTGRES_PASSWORD=ci-synthetic\nPOSTGRES_BACKUP_USER=potapoff_backup\nPOSTGRES_BACKUP_PASSWORD=%s\n' "$POSTGRES_BACKUP_PASSWORD" > "$scratch/deploy/.env.server"
+printf 'POSTGRES_USER=ci_backup_bootstrap\nPOSTGRES_PASSWORD=ci-synthetic\nPOSTGRES_BACKUP_USER=potapoff_backup\nPOSTGRES_BACKUP_PASSWORD=%s\nPOSTGRES_MIGRATOR_USER=potapoff_migrator\nPOSTGRES_READONLY_USER=potapoff_readonly\n' "$POSTGRES_BACKUP_PASSWORD" > "$scratch/deploy/.env.server"
 printf 'TEST_ONLY=1\n' > "$scratch/deploy/backend.env"
 printf 'ADMIN_ENVIRONMENT=test\n' > "$scratch/deploy/.env.runtime"
 printf 'services: {}\n' > "$scratch/deploy/docker-compose.production.yml"
@@ -214,10 +219,31 @@ backup="$(bash "$root/solana-launcher/scripts/backup-production.sh")"
   echo "A successful new backup erased an older recovery point" >&2
   exit 1
 }
-[[ -s "$backup/postgres.dump" && -s "$backup/admin-postgres.dump" ]]
-[[ -s "$backup/trade.db" && -s "$backup/intelligence.sqlite" && -s "$backup/SHA256SUMS" && -r "$backup/admin-site/.env" ]]
-grep -Fq "  ./trade.db" "$backup/SHA256SUMS"
-grep -Fq "  ./intelligence.sqlite" "$backup/SHA256SUMS"
+for required in postgres.dump admin-postgres.dump trade.db intelligence.sqlite SHA256SUMS; do
+  [[ -s "$backup/$required" ]] || {
+    echo "Verified backup is missing required artifact: $required (backup=$backup)" >&2
+    find "$backup" -maxdepth 2 -type f -printf '%P\\n' >&2
+    exit 1
+  }
+done
+[[ -r "$backup/admin-site/.env" ]] || {
+  echo "Verified backup is missing admin-site/.env" >&2
+  exit 1
+}
+docker exec -i "$product" pg_restore --list < "$backup/postgres.dump" | grep -Fq " BLOBS " || {
+  echo "Scheduled backup omitted the post-provisioning large object" >&2
+  exit 1
+}
+grep -Fq "  ./trade.db" "$backup/SHA256SUMS" || {
+  echo "SHA256SUMS does not list trade.db" >&2
+  cat "$backup/SHA256SUMS" >&2
+  exit 1
+}
+grep -Fq "  ./intelligence.sqlite" "$backup/SHA256SUMS" || {
+  echo "SHA256SUMS does not list intelligence.sqlite" >&2
+  cat "$backup/SHA256SUMS" >&2
+  exit 1
+}
 [[ ! -e "$BACKUP_ROOT/.incomplete-" ]] || {
   echo "Incomplete backup was promoted" >&2; exit 1;
 }
@@ -230,6 +256,8 @@ mkdir -p "$fault_scripts"
 cp "$root/solana-launcher/scripts/backup-production.sh" "$fault_scripts/backup-production.sh"
 cp "$root/solana-launcher/scripts/postgres-role-restoration-fingerprint.sql" \
   "$fault_scripts/postgres-role-restoration-fingerprint.sql"
+cp "$root/solana-launcher/scripts/grant-postgres-large-object-backup-access.sql" \
+  "$fault_scripts/grant-postgres-large-object-backup-access.sql"
 cat > "$fault_scripts/verify-backup-restore.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'restore-attempted\n' > "$BACKUP_VERIFY_TEST_MARKER"

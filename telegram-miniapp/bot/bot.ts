@@ -1,7 +1,7 @@
-import TelegramBot from 'node-telegram-bot-api';
+import TelegramBot, { type TelegramBotOptions } from 'node-telegram-bot-api';
 import dotenv from 'dotenv';
-
-dotenv.config();
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
@@ -11,24 +11,30 @@ function requireEnv(name: string): string {
   return value;
 }
 
-const BOT_TOKEN = requireEnv('BOT_TOKEN');
-const WEBAPP_URL = requireEnv('WEBAPP_URL');
+export function createMiniAppBot(
+  config: { token: string; webappUrl: string },
+  options: TelegramBotOptions = { polling: false },
+): TelegramBot {
+  const BOT_TOKEN = config.token;
+  const WEBAPP_URL = config.webappUrl;
 
-const bot = new TelegramBot(BOT_TOKEN, { polling: true });
+  const bot = new TelegramBot(BOT_TOKEN, options);
 
-let lastPollingErrorLog = 0;
-const POLLING_ERROR_THROTTLE_MS = 60_000;
+  async function respond(...args: Parameters<TelegramBot['sendMessage']>): Promise<void> {
+    try { await bot.sendMessage(...args); }
+    catch { console.error('Telegram response failed'); }
+  }
 
-console.log('🤖 Bot started');
-console.log('📱 WebApp URL:', WEBAPP_URL);
+  let lastPollingErrorLog = 0;
+  const POLLING_ERROR_THROTTLE_MS = 60_000;
 
-bot.onText(/\/start/, async (msg) => {
-  const chatId = msg.chat.id;
-  const username = msg.from?.username || msg.from?.first_name || 'User';
+  bot.onText(/\/start/, async (msg) => {
+    const chatId = msg.chat.id;
+    const username = msg.from?.username || msg.from?.first_name || 'User';
 
-  console.log(`👤 User ${username} (${msg.from?.id}) started the bot`);
+    console.log(`👤 User ${username} (${msg.from?.id}) started the bot`);
 
-  const welcomeMessage = `
+    const welcomeMessage = `
 👋 Привет, ${username}!
 
 🚀 Добро пожаловать в Premium Trading Terminal
@@ -44,32 +50,32 @@ bot.onText(/\/start/, async (msg) => {
 Нажмите кнопку ниже, чтобы открыть приложение:
   `.trim();
 
-  const keyboard = {
-    reply_markup: {
-      inline_keyboard: [
-        [
-          {
-            text: '🚀 Открыть Premium App',
-            web_app: { url: WEBAPP_URL }
-          }
-        ],
-        [
-          {
-            text: '💬 Поддержка',
-            url: 'https://t.me/support'
-          }
+    const keyboard = {
+      reply_markup: {
+        inline_keyboard: [
+          [
+            {
+              text: '🚀 Открыть Premium App',
+              web_app: { url: WEBAPP_URL }
+            }
+          ],
+          [
+            {
+              text: '💬 Поддержка',
+              url: 'https://t.me/support'
+            }
+          ]
         ]
-      ]
-    }
-  };
+      }
+    };
 
-  await bot.sendMessage(chatId, welcomeMessage, keyboard);
-});
+    await respond(chatId, welcomeMessage, keyboard);
+  });
 
-bot.onText(/\/help/, async (msg) => {
-  const chatId = msg.chat.id;
+  bot.onText(/\/help/, async (msg) => {
+    const chatId = msg.chat.id;
 
-  const helpMessage = `
+    const helpMessage = `
 ❓ <b>Как пользоваться:</b>
 
 1️⃣ Нажмите "🚀 Открыть Premium App"
@@ -80,57 +86,61 @@ bot.onText(/\/help/, async (msg) => {
 ⚡️ Платёж проходит через Solana Pay — быстро и безопасно.
   `.trim();
 
-  await bot.sendMessage(chatId, helpMessage, { parse_mode: 'HTML' });
-});
+    await respond(chatId, helpMessage, { parse_mode: 'HTML' });
+  });
 
-bot.onText(/\/status/, async (msg) => {
-  const chatId = msg.chat.id;
-  const userId = msg.from?.id;
+  bot.onText(/\/status/, async (msg) => {
+    const chatId = msg.chat.id;
+    const userId = msg.from?.id;
 
-  await bot.sendMessage(
-    chatId,
-    `🔍 Проверка статуса подписки...\n\nUser ID: <code>${userId}</code>\n\nОткройте Mini App для подробной информации.`,
-    { parse_mode: 'HTML' }
-  );
-});
+    await respond(
+      chatId,
+      `🔍 Проверка статуса подписки...\n\nUser ID: <code>${userId}</code>\n\nОткройте Mini App для подробной информации.`,
+      { parse_mode: 'HTML' }
+    );
+  });
 
-bot.on('message', async (msg) => {
-  if (msg.web_app_data) {
-    console.log('📩 WebApp data received');
+  bot.on('message', async (msg) => {
+    if (msg.web_app_data) {
+      console.log('📩 WebApp data received');
 
-    try {
-      const data = JSON.parse(msg.web_app_data.data);
+      try {
+        const data = JSON.parse(msg.web_app_data.data);
 
-      if (data.action === 'payment_initiated') {
-        await bot.sendMessage(
-          msg.chat.id,
-          '💳 Платёж создан!\n\nПожалуйста, завершите оплату в вашем кошельке.\nПосле подтверждения подписка активируется автоматически.'
-        );
+        if (data.action === 'payment_initiated') {
+          await respond(
+            msg.chat.id,
+            '💳 Платёж создан!\n\nПожалуйста, завершите оплату в вашем кошельке.\nПосле подтверждения подписка активируется автоматически.'
+          );
+        }
+      } catch {
+        console.log('Failed to parse WebApp data');
       }
-    } catch {
-      console.log('Failed to parse WebApp data');
     }
-  }
-});
+  });
 
-bot.on('polling_error', (error) => {
-  const now = Date.now();
-  if (now - lastPollingErrorLog > POLLING_ERROR_THROTTLE_MS) {
-    console.error('Polling error:', error);
-    lastPollingErrorLog = now;
-  }
-});
+  bot.on('polling_error', (error) => {
+    const now = Date.now();
+    if (now - lastPollingErrorLog > POLLING_ERROR_THROTTLE_MS) {
+      console.error('Polling error:', error instanceof Error ? error.name : 'UnknownError');
+      lastPollingErrorLog = now;
+    }
+  });
 
-process.on('SIGINT', () => {
-  console.log('\n🛑 Stopping bot...');
-  bot.stopPolling();
-  process.exit(0);
-});
+  return bot;
+}
 
-process.on('SIGTERM', () => {
-  console.log('\n🛑 Stopping bot...');
-  bot.stopPolling();
-  process.exit(0);
-});
-
-console.log('✅ Bot is running and waiting for messages...');
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  dotenv.config();
+  const bot = createMiniAppBot({ token: requireEnv('BOT_TOKEN'), webappUrl: requireEnv('WEBAPP_URL') }, { polling: true });
+  let stopping = false;
+  const stop = async () => {
+    if (stopping) return;
+    stopping = true;
+    try { await bot.stopPolling(); process.exitCode = 0; }
+    catch { console.error('Unable to stop polling cleanly'); process.exitCode = 1; }
+  };
+  process.once('SIGINT', () => { void stop(); });
+  process.once('SIGTERM', () => { void stop(); });
+  console.log('Bot started; waiting for messages');
+}

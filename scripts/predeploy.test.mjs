@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { withinRoot, validateManifest, cleanEnvironment, executeCheck, releaseDecision, skipCount, redact } from './predeploy.mjs';
+import { execFileSync } from 'node:child_process';
+import { withinRoot, validateManifest, cleanEnvironment, executeCheck, releaseDecision, skipCount, redact, main } from './predeploy.mjs';
 
 function fixture(t, script = 'console.log("fixture passed");') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'predeploy-regression-'));
@@ -110,4 +111,20 @@ test('release GO requires every required result, clean source and the supported 
   assert.equal(releaseDecision([{ status: 'PASS' }], { ...ready, supportedRuntime: false }), 'NO-GO');
   assert.equal(releaseDecision([{ status: 'PASS' }], ready), 'GO');
   assert.match(redact('postgresql://user:fixture-password@127.0.0.1/db'), /REDACTED/);
+});
+
+test('a successful command that changes tracked source cannot certify the release', async t => {
+  const state = fixture(t, `import fs from 'node:fs'; fs.writeFileSync('package.json','{"changed":true}');`);
+  fs.writeFileSync(path.join(state.root, 'release-manifest.json'), JSON.stringify(state.manifest));
+  fs.writeFileSync(path.join(state.root, '.gitignore'), '/work/\n');
+  const git = args => execFileSync('git', args, { cwd: state.root, stdio: 'ignore' });
+  git(['init']);
+  git(['add', '.']);
+  git(['-c', 'user.name=Predeploy fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'fixture']);
+  await main(['--profile', 'offline', '--output', 'work/report'], { root: state.root });
+  const report = JSON.parse(fs.readFileSync(path.join(state.root, 'work/report/report.json'), 'utf8'));
+  assert.equal(report.dirtyBefore, false);
+  if (Number(process.versions.node.split('.')[0]) === 22) assert.equal(report.dirtyAfter, true);
+  else assert.equal(report.checks[0].status, 'BLOCKED');
+  assert.equal(report.releaseDecision, 'NO-GO');
 });

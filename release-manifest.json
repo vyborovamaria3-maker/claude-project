@@ -692,6 +692,15 @@
       "timeoutSeconds": 900
     },
     {
+      "id": "solsub-web-lint",
+      "component": "solsub",
+      "cwd": "solana-subscription-service/apps/web",
+      "profile": "offline",
+      "operation": "npm:lint",
+      "required": true,
+      "timeoutSeconds": 180
+    },
+    {
       "id": "miniapp-backend-new-build",
       "component": "miniapp-backend-new",
       "profile": "offline",
@@ -714,6 +723,14 @@
       "operation": "npm:build",
       "required": true,
       "timeoutSeconds": 900
+    },
+    {
+      "id": "miniapp-bot-tests",
+      "component": "miniapp-bot",
+      "profile": "offline",
+      "operation": "npm:test",
+      "required": true,
+      "timeoutSeconds": 120
     },
     {
       "id": "mcp-build",

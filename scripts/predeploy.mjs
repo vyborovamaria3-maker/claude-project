@@ -208,7 +208,7 @@ export function releaseDecision(checks, { dirty, supportedRuntime }) {
   return !dirty && supportedRuntime && checks.length > 0 && checks.every(check => check.status === 'PASS') ? 'GO' : 'NO-GO';
 }
 
-export async function main(argv = process.argv.slice(2)) {
+export async function main(argv = process.argv.slice(2), { root = ROOT } = {}) {
   let profile = 'offline';
   let only;
   let plan = false;
@@ -228,17 +228,18 @@ export async function main(argv = process.argv.slice(2)) {
       return 0;
     } else throw new Error(`Unknown option: ${flag}`);
   }
-  const raw = fs.readFileSync(path.join(ROOT, 'release-manifest.json'), 'utf8');
-  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(Boolean);
-  const manifest = validateManifest(JSON.parse(raw), ROOT, tracked);
+  const raw = fs.readFileSync(path.join(root, 'release-manifest.json'), 'utf8');
+  const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean);
+  const manifest = validateManifest(JSON.parse(raw), root, tracked);
   if (!['inventory', 'release', ...manifest.profiles].includes(profile)) throw new Error('Unknown profile');
   if (only?.some(id => !manifest.checks.some(check => check.id === id))) throw new Error('Unknown check ID');
   if (only?.some(id => profile !== 'release' && !manifest.checks.some(check => check.id === id && check.profile === profile))) throw new Error('Check is outside the selected profile');
-  output = path.resolve(ROOT, output ?? path.join('work', 'predeploy', new Date().toISOString().replaceAll(/[:.]/g, '-') + '-' + process.pid));
-  if (output === ROOT || fs.existsSync(output)) throw new Error('Output must be a new directory');
+  output = path.resolve(root, output ?? path.join('work', 'predeploy', new Date().toISOString().replaceAll(/[:.]/g, '-') + '-' + process.pid));
+  if (output === root || fs.existsSync(output)) throw new Error('Output must be a new directory');
   fs.mkdirSync(output, { recursive: true, mode: 0o700 });
-  const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
-  const dirty = Boolean(execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: ROOT, encoding: 'utf8' }).trim());
+  const gitOutput = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+  const sha = gitOutput(['rev-parse', 'HEAD']);
+  const dirtyBefore = Boolean(gitOutput(['status', '--porcelain', '--untracked-files=normal']));
   const supportedRuntime = Number(process.versions.node.split('.')[0]) === manifest.supportedNodeMajor;
   const results = [];
   for (const check of manifest.checks) {
@@ -247,7 +248,7 @@ export async function main(argv = process.argv.slice(2)) {
     if (selected && !plan) {
       const missing = (check.requires ?? []).filter(id => !results.some(item => item.id === id && item.status === 'PASS'));
       result = missing.length ? { status: 'BLOCKED', reason: `Required preparation did not pass in this invocation: ${missing.join(', ')}` } : supportedRuntime
-        ? await executeCheck(check, manifest.components.find(item => item.id === check.component), { root: ROOT, output, python, fixture })
+        ? await executeCheck(check, manifest.components.find(item => item.id === check.component), { root, output, python, fixture })
         : { status: 'BLOCKED', reason: `Use Node ${manifest.supportedNodeMajor}; current Node is ${process.versions.node}.` };
       console.log(`${check.id}: ${result.status}`);
     }
@@ -255,7 +256,10 @@ export async function main(argv = process.argv.slice(2)) {
   }
   const selected = results.filter(check => check.selected);
   const scopeStatus = plan || profile === 'inventory' ? 'PLAN' : selected.length && selected.every(check => check.status === 'PASS') ? 'PASS' : 'BLOCKED';
-  const report = { schemaVersion: 1, sha, dirty, node: process.versions.node, supportedRuntime,
+  const shaAfter = gitOutput(['rev-parse', 'HEAD']);
+  const dirtyAfter = Boolean(gitOutput(['status', '--porcelain', '--untracked-files=normal']));
+  const dirty = dirtyBefore || dirtyAfter || sha !== shaAfter;
+  const report = { schemaVersion: 1, sha, shaAfter, dirty, dirtyBefore, dirtyAfter, node: process.versions.node, supportedRuntime,
     manifestSha256: createHash('sha256').update(raw).digest('hex'), atUtc: new Date().toISOString(),
     profile, partial: Boolean(only), scopeStatus, releaseDecision: releaseDecision(results, { dirty, supportedRuntime }),
     components: manifest.components.length, checks: results };
@@ -265,7 +269,7 @@ export async function main(argv = process.argv.slice(2)) {
     '| Check | Profile | Status | Evidence / reason |', '| --- | --- | --- | --- |',
     ...results.map(check => `| ${check.id} | ${check.profile} | ${check.status} | ${(check.log ?? check.reason).replaceAll('|', '/').replaceAll('\n', ' ')} |`)];
   fs.writeFileSync(path.join(output, 'report.md'), markdown.join('\n') + '\n', { mode: 0o600 });
-  console.log(`Scope: ${scopeStatus}; release: ${report.releaseDecision}; report: ${path.relative(ROOT, path.join(output, 'report.json'))}`);
+  console.log(`Scope: ${scopeStatus}; release: ${report.releaseDecision}; report: ${path.relative(root, path.join(output, 'report.json'))}`);
   return ['PASS', 'PLAN'].includes(scopeStatus) ? 0 : 1;
 }
 
