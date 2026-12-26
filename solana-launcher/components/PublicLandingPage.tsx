@@ -29,6 +29,7 @@ import {
   useState,
 } from "react";
 import styles from "./landing/PremiumLanding.module.css";
+import { clearLegacyAuthStorage } from "@/lib/clientAuth";
 
 type MarketPoint = { time: number; price: number };
 type MarketData = {
@@ -52,7 +53,7 @@ type MarketData = {
 };
 
 type AuthResponse = {
-  access_token?: string;
+  authenticated?: boolean;
   expires_in?: number;
   detail?: string;
 };
@@ -319,6 +320,7 @@ export default function PublicLandingPage() {
   };
 
   useEffect(() => {
+    clearLegacyAuthStorage();
     const saved = window.localStorage.getItem(THEME_KEY);
     if (saved === "gold" || saved === "solana") setTheme(saved);
   }, []);
@@ -632,6 +634,7 @@ export default function PublicLandingPage() {
     try {
       const response = await fetch(AUTH_ENDPOINT, {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ login: login.trim(), password: password.toUpperCase() }),
         signal: controller.signal,
@@ -645,17 +648,8 @@ export default function PublicLandingPage() {
       }
 
       if (!response.ok) throw new Error(authError(response.status, data.detail));
-      if (!data.access_token) throw new Error("Сервер не вернул токен доступа.");
-
-      window.localStorage.setItem("potapoff.access_token", data.access_token);
-      window.localStorage.setItem(
-        "potapoff.auth_meta",
-        JSON.stringify({
-          access_token: data.access_token,
-          expires_in: data.expires_in || 86400,
-          saved_at: Date.now(),
-        }),
-      );
+      if (data.authenticated !== true) throw new Error("Не удалось подтвердить сессию.");
+      clearLegacyAuthStorage();
       setAuthSuccess(true);
       setAuthMessage("Доступ подтверждён. Открываем платформу…");
       redirectTimerRef.current = window.setTimeout(() => window.location.assign("/dashboard"), 500);

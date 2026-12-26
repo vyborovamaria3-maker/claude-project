@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import { shouldRefreshMarketOverview, solQuoteStatus } from "@/lib/market-quote";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@/lib/react-query";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ArrowLeft, Bell, Clock3, ExternalLink, MessageSquareText, Plug, Sparkles, Twitter, TrendingUp, Users } from "lucide-react";
 
@@ -52,6 +54,7 @@ interface MarketOverviewData {
     reason: string | null;
     updatedAt: number;
     solPriceUsd: number;
+    solPriceUpdatedAt?: number | null;
     sampledMarketCaps: number;
     bitqueryConfigured: boolean;
     collectorConfigured?: boolean;
@@ -531,60 +534,76 @@ function SectionTitle({
   );
 }
 
+function marketSnapshotUpdatedAt(data: MarketOverviewData): number {
+  const quoteTime = data.meta.solPriceUpdatedAt;
+  return data.meta.fallback || quoteTime == null || solQuoteStatus(quoteTime) !== "live"
+    ? 0 : Math.min(data.meta.updatedAt, quoteTime);
+}
+
 export default function MarketOverviewPage() {
   const [period, setPeriod] = useState<MarketPeriod>("30D");
-  const [data, setData] = useState<MarketOverviewData | null>(null);
-  const [xTrends, setXTrends] = useState<XTrendsResponse | null>(null);
-  const [xTrendsLoading, setXTrendsLoading] = useState(true);
-  const [xTrendsError, setXTrendsError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  const timeframe = TIMEFRAME_MAP[period];
+  // Public aggregate data only. Account, entitlement and wallet queries retain
+  // their existing refresh policy; no global freshness default is changed.
+  const marketQuery = useQuery<MarketOverviewData>({
+    queryKey: ["market-overview", timeframe],
+    queryFn: async () => {
+      const res = await fetch(`/api/market-overview?timeframe=${timeframe}`, {
+        cache: "no-store", signal: AbortSignal.timeout(30_000),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to fetch market overview");
+      return json as MarketOverviewData;
+    },
+    staleTime: 30_000,
+    getDataUpdatedAt: marketSnapshotUpdatedAt,
+    refetchOnMount: true,
+  });
+  const trendsQuery = useQuery<XTrendsResponse>({
+    queryKey: ["x-analysis-trends", "ru"],
+    queryFn: async () => {
+      const res = await fetch("/api/x-analysis/trends?lang=ru", {
+        cache: "no-store", signal: AbortSignal.timeout(45_000),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || "Failed to load X analysis");
+      return json as XTrendsResponse;
+    },
+    staleTime: 60_000,
+    refetchOnMount: true,
+  });
+  const data = marketQuery.data ?? null;
+  const [quoteClock, setQuoteClock] = useState(Date.now);
+  const refreshMarket = useRef(marketQuery.refetch);
+  refreshMarket.current = marketQuery.refetch;
+  const marketState = useRef({ data, isFetching: marketQuery.isFetching });
+  marketState.current = { data, isFetching: marketQuery.isFetching };
   useEffect(() => {
-    let alive = true;
-    async function load() {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await fetch(`/api/market-overview?timeframe=${TIMEFRAME_MAP[period]}`, { cache: "no-store" });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || "Failed to fetch market overview");
-        if (alive) setData(json as MarketOverviewData);
-      } catch (err) {
-        if (alive) setError(err instanceof Error ? err.message : "Failed to fetch market overview");
-      } finally {
-        if (alive) setLoading(false);
+    const tick = () => {
+      const now = Date.now();
+      setQuoteClock(now);
+      const current = marketState.current;
+      if (shouldRefreshMarketOverview(
+        current.data, current.isFetching, now, document.visibilityState === "visible",
+      )) {
+        void refreshMarket.current().catch(() => undefined);
       }
-    }
-    load();
-    return () => {
-      alive = false;
     };
-  }, [period]);
-
-  useEffect(() => {
-    let alive = true;
-
-    async function loadXTrends() {
-      setXTrendsLoading(true);
-      setXTrendsError(null);
-      try {
-        const res = await fetch("/api/x-analysis/trends?lang=ru", { cache: "no-store" });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json?.error || "Failed to load X analysis");
-        if (alive) setXTrends(json as XTrendsResponse);
-      } catch (err) {
-        if (alive) setXTrendsError(err instanceof Error ? err.message : "Failed to load X analysis");
-      } finally {
-        if (alive) setXTrendsLoading(false);
-      }
-    }
-
-    loadXTrends();
+    // A quote can age out while the user remains on the same tab.
+    const timer = window.setInterval(tick, 10_000);
+    document.addEventListener("visibilitychange", tick);
     return () => {
-      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, []);
+  const loading = marketQuery.isPending;
+  const error = marketQuery.error instanceof Error ? marketQuery.error.message
+    : marketQuery.error ? "Failed to fetch market overview" : null;
+  const xTrends = trendsQuery.data ?? null;
+  const xTrendsLoading = trendsQuery.isPending;
+  const xTrendsError = trendsQuery.error instanceof Error ? trendsQuery.error.message
+    : trendsQuery.error ? "Failed to load X analysis" : null;
 
   const displayedHotKeywords = useMemo(() => {
     if (xTrends?.hotKeywords?.length) return xTrends.hotKeywords.slice(0, 6);
@@ -666,6 +685,13 @@ export default function MarketOverviewPage() {
                     <span className="inline-flex items-center gap-2 rounded-full border border-primary-border bg-[linear-gradient(180deg,var(--theme-bg-elevated),var(--theme-bg-card))] px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-content-muted">
                       Updated {lastUpdatedLabel}
                     </span>
+                    {solQuoteStatus(data.meta.solPriceUpdatedAt, quoteClock) !== "live" && (
+                      <span className="rounded-full border border-amber-400/30 px-3 py-1 text-[11px] text-amber-200">
+                        {solQuoteStatus(data.meta.solPriceUpdatedAt, quoteClock) === "stale"
+                          ? "Курс SOL устарел — конвертация приблизительная"
+                          : "Курс SOL недоступен — конвертация условная"}
+                      </span>
+                    )}
                   </>
                 )}
                 <span className="inline-flex items-center gap-2 rounded-full border border-primary-border bg-primary-soft px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-content">

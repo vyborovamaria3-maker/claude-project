@@ -205,12 +205,7 @@ def create_app() -> FastAPI:
     def tables(source_id: str, admin=Depends(require_admin)) -> dict[str, Any]:
         try:
             source = app.state.registry.get(source_id)
-            items = []
-            for table in source.tables():
-                try:
-                    items.append({"name": table, "rows": source.estimate_count(table)})
-                except Exception as exc:
-                    items.append({"name": table, "rows": None, "error": str(exc)[:200]})
+            items = source.estimate_counts(source.tables())
             return {"source": source_id, "tables": items}
         except ValueError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from None

@@ -70,4 +70,3 @@ test("real PGlite: emission is atomic with source transaction and duplicates are
     await pg.close();
   }
 });
-

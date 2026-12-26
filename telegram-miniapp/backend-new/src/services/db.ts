@@ -1,22 +1,12 @@
 import { PrismaClient } from '@prisma/client';
+import { upsertUserByTelegramId } from './user-upsert';
 
 const prisma = new PrismaClient();
 
 export { prisma };
 
 export async function getOrCreateUser(telegramId: bigint, username?: string) {
-  const user = await prisma.user.findUnique({
-    where: { telegramId },
-  });
-
-  if (user) return user;
-
-  return prisma.user.create({
-    data: {
-      telegramId,
-      username: username || null,
-    },
-  });
+  return upsertUserByTelegramId(prisma, telegramId, username);
 }
 
 export async function getUserByTelegramId(telegramId: bigint) {

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -89,7 +89,16 @@ async def fetch_pumpfun_tokens(settings: Settings | None = None) -> list[TokenSo
     cache_key = "pumpfun:tokens:active"
     cached = await read_json_cache(cache_key)
     if cached is not None:
-        return [TokenSourcePayload(**item) for item in cached]
+        return [
+            TokenSourcePayload(
+                **{
+                    **item,
+                    "creation_date": _parse_datetime(item.get("creation_date")),
+                    "migration_date": _parse_datetime(item.get("migration_date")),
+                }
+            )
+            for item in cached
+        ]
 
     url = f"{settings.pumpfun_api_base.rstrip('/')}/coins"
     payload = await _request_json(url)
@@ -110,7 +119,7 @@ async def fetch_pumpfun_tokens(settings: Settings | None = None) -> list[TokenSo
                 ),
             )
         )
-    await cache_json(cache_key, [item.__dict__ for item in tokens], ttl_seconds=60)
+    await cache_json(cache_key, [asdict(item) for item in tokens], ttl_seconds=60)
     return tokens
 
 
@@ -242,7 +251,7 @@ async def upsert_wallet(
 async def add_token_metric(
     session: AsyncSession, token_id: int, payload: TokenMetricPayload
 ) -> TokenMetric:
-    metric = TokenMetric(token_id=token_id, **payload.__dict__)
+    metric = TokenMetric(token_id=token_id, **asdict(payload))
     session.add(metric)
     await session.flush()
     return metric
@@ -400,12 +409,17 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
         )
 
     created = 0
+    # Each refresh scans the full trade set. Derive counts from this scan so
+    # retries cannot inflate an existing pair's shared-token count.
+    shared_counts: dict[tuple[int, int], int] = defaultdict(int)
     for token_id, wallets in token_to_wallets.items():
         wallets_list = sorted(wallets)
         for i, wallet_a_id in enumerate(wallets_list):
             for wallet_b_id in wallets_list[i + 1 :]:
                 if wallet_a_id == wallet_b_id:
                     continue
+                pair = (wallet_a_id, wallet_b_id)
+                shared_counts[pair] += 1
                 existing = await session.execute(
                     select(WalletLink).where(
                         WalletLink.wallet_a_id == wallet_a_id,
@@ -425,7 +439,7 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
                     session.add(link)
                     created += 1
                 else:
-                    link.shared_tokens_count += 1
+                    link.shared_tokens_count = shared_counts[pair]
                     link.first_interaction_date = (
                         min(
                             filter(

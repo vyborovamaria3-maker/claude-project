@@ -48,7 +48,7 @@ jobs:
         working-directory: solana-launcher
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
           cache: npm
@@ -57,6 +57,8 @@ jobs:
         run: npm ci --legacy-peer-deps
       - name: Security source regression
         run: node scripts/security-regression.mjs
+      - name: Telegram HTML parser compatibility
+        run: node --test ../security/audit/telegram-html.test.cjs
       - name: TypeScript
         run: npx tsc --noEmit
       - name: Production dependency audit
@@ -118,7 +120,7 @@ jobs:
         working-directory: solana-subscription-service
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "22"
           cache: npm
@@ -177,7 +179,7 @@ jobs:
         working-directory: telegram-miniapp/backend-new
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "20"
           cache: npm
@@ -190,3 +192,75 @@ jobs:
         run: npm run build
       - name: Production dependency audit
         run: npm audit --omit=dev --audit-level=high
+      - name: Build Mini App frontend against the signed-initData API contract
+        working-directory: telegram-miniapp/frontend
+        run: |
+          # This legacy frontend lockfile is currently out of sync with package.json.
+          # Install from the manifest without mutating the lockfile, then typecheck/build.
+          npm install --legacy-peer-deps --no-package-lock --ignore-scripts --no-audit --no-fund
+          npx tsc --noEmit
+          npm run build
+
+  legacy-miniapp-user-upsert-tests:
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: telegram-miniapp/backend-new
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: telegram-miniapp/backend-new/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Generate Prisma client
+        run: npm run db:generate
+      - name: Atomic Telegram user upsert regression
+        run: npm run test:user-upsert
+
+
+  subscription-outbox-postgres:
+    name: Subscription outbox PostgreSQL rehearsal
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: outbox_ci
+          POSTGRES_USER: outbox_ci
+          POSTGRES_PASSWORD: ci-outbox-fixture
+        ports:
+          - 55439:5432
+        options: >-
+          --health-cmd "pg_isready -U outbox_ci -d outbox_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://outbox_ci:ci-outbox-fixture@127.0.0.1:55439/outbox_ci
+      OUTBOX_PG_REHEARSAL: "1"
+      NODE_ENV: test
+    defaults:
+      run:
+        working-directory: solana-subscription-service
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: solana-subscription-service/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Generate Prisma client and apply fixture migrations
+        run: |
+          npm run prisma:generate
+          npm run prisma:deploy -w @solsub/api
+      - name: Rehearse outbox against disposable PostgreSQL with mocked Telegram
+        run: npm run test -w @solsub/api -- tests/notification-outbox-postgres.test.ts

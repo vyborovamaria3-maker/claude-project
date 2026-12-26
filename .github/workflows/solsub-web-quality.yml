@@ -82,6 +82,8 @@ jobs:
           cache-dependency-path: solana-subscription-service/package-lock.json
       - name: Install locked workspace dependencies
         run: npm ci --no-audit --no-fund
+      - name: Verify Prisma temporary privilege cleanup on failure
+        run: sh scripts/test-prisma-migration-privilege-cleanup.sh
       - name: Build shared package and generate Prisma Client
         run: npm run build -w @solsub/shared && npm run build -w @solsub/api
       - name: Provision least-privilege roles as bootstrap

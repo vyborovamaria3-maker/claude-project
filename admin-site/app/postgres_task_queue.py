@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 import time
 import uuid
@@ -13,6 +14,24 @@ import psycopg
 from psycopg.rows import dict_row
 
 from .postgres_schema_policy import preprovisioned_schema_enabled
+
+
+logger = logging.getLogger(__name__)
+
+
+def _completion_error_is_retryable(error: psycopg.Error) -> bool:
+    code = error.sqlstate
+    if code is None:
+        return isinstance(error, (psycopg.OperationalError, psycopg.InterfaceError))
+    # Retry connection/transaction failures, resource pressure and restart/lock errors.
+    return code[:2] in {"08", "40", "53"} or code in {
+        "55P03", "57P01", "57P02", "57P03",
+    }
+
+
+def _serialize_task_result(result: Any) -> str:
+    # PostgreSQL JSONB rejects NaN and Infinity even though json.dumps accepts them.
+    return json.dumps(result, ensure_ascii=False, default=str, allow_nan=False)
 
 
 class TaskState(str, Enum):
@@ -298,8 +317,45 @@ class PostgresTaskQueue:
                        SET state='completed', result_json=%s::jsonb, error=NULL, finished_at=now(),
                            lease_owner=NULL, lease_expires_at=NULL
                        WHERE id=%s AND lease_owner=%s""",
-                    (json.dumps(result, ensure_ascii=False, default=str), task_id, lease_token),
+                    (_serialize_task_result(result), task_id, lease_token),
                 )
+
+    def _finish_with_retry(
+        self,
+        task_id: str,
+        lease_token: str,
+        *,
+        result: Any = None,
+        failed: bool = False,
+    ) -> bool:
+        """Persist task completion without allowing a transient DB outage to kill a worker.
+
+        The heartbeat remains active in the caller while this retries, so the task
+        lease is not lost while PostgreSQL is temporarily unavailable.
+        """
+        delay = max(0.25, self._poll_seconds)
+        while not self._stop.is_set():
+            try:
+                self._finish(task_id, lease_token, result=result, failed=failed)
+                return True
+            except psycopg.Error as error:
+                if not _completion_error_is_retryable(error):
+                    logger.error(
+                        "Permanent admin task completion error",
+                        extra={"task_id": task_id, "sqlstate": error.sqlstate},
+                    )
+                    # Invalid result data can be terminalized without the bad JSON.
+                    if not failed and error.sqlstate and error.sqlstate.startswith("22"):
+                        return self._finish_with_retry(task_id, lease_token, failed=True)
+                    return False
+                logger.warning(
+                    "Unable to persist admin task completion; retrying",
+                    extra={"task_id": task_id, "failed": failed, "retry_delay_seconds": delay},
+                    exc_info=True,
+                )
+                self._stop.wait(delay)
+                delay = min(delay * 2, 10.0)
+        return False
 
     def _worker_loop(self) -> None:
         db = None
@@ -325,7 +381,7 @@ class PostgresTaskQueue:
                 lease_token = str(row["lease_owner"])
                 handler = self._handlers.get(str(row["kind"]))
                 if handler is None:
-                    self._finish(task_id, lease_token, failed=True)
+                    self._finish_with_retry(task_id, lease_token, failed=True)
                     continue
                 payload = row.get("payload_json") or {}
                 done = threading.Event()
@@ -339,9 +395,17 @@ class PostgresTaskQueue:
                 try:
                     result = handler(payload if isinstance(payload, dict) else json.loads(payload))
                 except Exception:
-                    self._finish(task_id, lease_token, failed=True)
+                    self._finish_with_retry(task_id, lease_token, failed=True)
                 else:
-                    self._finish(task_id, lease_token, result=result)
+                    try:
+                        # Validate serialization before entering the retry loop. A
+                        # non-serializable result is a task failure, not a DB outage.
+                        _serialize_task_result(result)
+                    except (TypeError, ValueError, RecursionError):
+                        logger.exception("Admin task returned a non-serializable result", extra={"task_id": task_id})
+                        self._finish_with_retry(task_id, lease_token, failed=True)
+                    else:
+                        self._finish_with_retry(task_id, lease_token, result=result)
                 finally:
                     done.set()
                     heartbeat.join(timeout=1.0)

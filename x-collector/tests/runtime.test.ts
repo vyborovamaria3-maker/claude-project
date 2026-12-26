@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import { REQUIRED } from "../lib/trade/migrations";
 import assert from 'node:assert/strict';
 import { test, mock } from 'node:test';
@@ -55,7 +56,7 @@ test('queue lease ownership, retries, DLQ and account ownership against SQL engi
   const connectMock = mock.method(Pool.prototype, 'connect', async () => ({ query, release() {} }));
   try {
     for (const file of REQUIRED) {
-      await db.exec(await fs.readFile('migrations/' + file, 'utf8'));
+      await execFixtureMigration(db, await fs.readFile('migrations/' + file, 'utf8'));
     }
     // A populated/previously migrated database must receive the same idempotent repair.
     const definitions = await db.query('SELECT oid,prosrc FROM pg_proc WHERE pronamespace=(SELECT oid FROM pg_namespace WHERE nspname=current_schema()) ORDER BY oid');

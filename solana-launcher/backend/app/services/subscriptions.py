@@ -5,12 +5,14 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
-from sqlalchemy import select
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_password_hash
 from app.models.subscription_order import SubscriptionOrder
+from app.models.subscription_order_audit_event import SubscriptionOrderAuditEvent
+from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
 from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
@@ -22,6 +24,23 @@ class SubscriptionConflictError(ValueError):
 
 class SubscriptionPasswordError(RuntimeError):
     pass
+
+
+async def _lock_payment_signature(session: AsyncSession, signature: str) -> None:
+    """Serialize claims for one chain signature across evidence and settlement tables.
+
+    The order-row lock protects retries for one checkout. This transaction-scoped
+    advisory lock additionally closes the cross-table race where one transaction
+    records evidence while another settles a different order with the same
+    signature. Hash collisions only serialize unrelated signatures; they do not
+    weaken correctness.
+    """
+    bind = session.get_bind()
+    if bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:signature, 0))"),
+            {"signature": signature},
+        )
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -94,6 +113,7 @@ async def _existing_demo_order(
         select(SubscriptionOrder)
         .where(SubscriptionOrder.telegram_user_id == telegram_user_id)
         .where(SubscriptionOrder.currency == "DEMO")
+        .where(SubscriptionOrder.status.in_(("pending", "paid")))
         .limit(1)
     )
     return result.scalar_one_or_none()
@@ -113,13 +133,51 @@ def _validate_order_shape(payload: SubscriptionOrderCreate) -> None:
         raise SubscriptionConflictError("Solana payment details are required")
 
 
+async def _expire_pending_orders(
+    session: AsyncSession,
+    *,
+    now: datetime | None = None,
+    payload: str | None = None,
+) -> int:
+    """Mark overdue pending orders as expired using a conditional database update."""
+    current = now or datetime.now(UTC)
+    statement = (
+        update(SubscriptionOrder)
+        .where(
+            SubscriptionOrder.status == "pending",
+            SubscriptionOrder.expires_at <= current,
+        )
+        .values(status="expired", updated_at=current)
+    )
+    if payload is not None:
+        statement = statement.where(SubscriptionOrder.payload == payload)
+    result = await session.execute(statement.returning(SubscriptionOrder.payload))
+    return len(result.scalars().all())
+
+
 async def create_subscription_order(
     session: AsyncSession,
     payload: SubscriptionOrderCreate,
 ) -> SubscriptionOrder:
     _validate_order_shape(payload)
+    await _expire_pending_orders(session)
 
-    existing = await session.get(SubscriptionOrder, payload.payload)
+    # Disabled accounts must not reuse checkout payloads or reserve new orders.
+    login_owner = await _login_owner(session, payload.login)
+    if login_owner is not None and not login_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
+    if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
+        raise SubscriptionConflictError("This login is already in use")
+
+    # Lock checkout rows before the account row. Completion uses the same
+    # order -> user lock order; taking the user lock first here can deadlock
+    # against a concurrent payment completion.
+    existing_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.payload == payload.payload)
+        .with_for_update()
+    )
+    existing = existing_result.scalar_one_or_none()
     if existing is not None:
         same_order = (
             existing.telegram_user_id == payload.telegram_user_id
@@ -131,7 +189,54 @@ async def create_subscription_order(
         )
         if not same_order:
             raise SubscriptionConflictError("Subscription payload already belongs to another order")
+        if existing.status in {"expired", "cancelled"}:
+            raise SubscriptionConflictError(
+                "Subscription order is no longer active; create a new checkout"
+            )
+        telegram_owner_result = await session.execute(
+            select(User)
+            .where(User.telegram_id == str(payload.telegram_user_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        telegram_owner = telegram_owner_result.scalar_one_or_none()
+        if telegram_owner is not None and not telegram_owner.is_active:
+            raise SubscriptionConflictError("This account is disabled")
         return existing
+
+    # Acquire any existing checkout row lock before locking its owner. This
+    # matches complete_subscription_order's order -> user lock sequence.
+    pending_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.login == payload.login)
+        .where(SubscriptionOrder.status == "pending")
+        .order_by(SubscriptionOrder.payload)
+        .with_for_update()
+        .limit(1)
+    )
+    pending_order = pending_result.scalar_one_or_none()
+
+    telegram_owner_result = await session.execute(
+        select(User)
+        .where(User.telegram_id == str(payload.telegram_user_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    telegram_owner = telegram_owner_result.scalar_one_or_none()
+    if telegram_owner is not None and not telegram_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
+
+    # Re-read after the account lock: a concurrent creator for the same
+    # Telegram user may have committed while this request waited for it.
+    pending_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.login == payload.login)
+        .where(SubscriptionOrder.status == "pending")
+        .order_by(SubscriptionOrder.payload)
+        .with_for_update()
+        .limit(1)
+    )
+    pending_order = pending_result.scalar_one_or_none()
 
     if payload.currency == "DEMO":
         demo_order = await _existing_demo_order(session, payload.telegram_user_id)
@@ -139,18 +244,6 @@ async def create_subscription_order(
             if demo_order.status == "pending" and demo_order.login == payload.login:
                 return demo_order
             raise SubscriptionConflictError("Free demo access has already been used")
-
-    login_owner = await _login_owner(session, payload.login)
-    if login_owner is not None and login_owner.telegram_id != str(payload.telegram_user_id):
-        raise SubscriptionConflictError("This login is already in use")
-
-    pending_result = await session.execute(
-        select(SubscriptionOrder)
-        .where(SubscriptionOrder.login == payload.login)
-        .where(SubscriptionOrder.status == "pending")
-        .limit(1)
-    )
-    pending_order = pending_result.scalar_one_or_none()
     if pending_order is not None:
         if pending_order.telegram_user_id != payload.telegram_user_id:
             raise SubscriptionConflictError("This login is reserved by another pending order")
@@ -162,8 +255,20 @@ async def create_subscription_order(
         )
         if same_checkout:
             return pending_order
-        pending_order.status = "cancelled"
-        await session.commit()
+        # Do not overwrite a checkout that completed after the initial read.
+        # Cancellation and insertion of its replacement commit together.
+        cancelled = await session.execute(
+            update(SubscriptionOrder)
+            .where(
+                SubscriptionOrder.payload == pending_order.payload,
+                SubscriptionOrder.status == "pending",
+            )
+            .values(status="cancelled", updated_at=datetime.now(UTC))
+            .returning(SubscriptionOrder.payload)
+        )
+        if cancelled.scalar_one_or_none() is None:
+            await session.rollback()
+            raise SubscriptionConflictError("Checkout changed; reload before creating another")
 
     order = SubscriptionOrder(
         payload=payload.payload,
@@ -189,7 +294,109 @@ async def create_subscription_order(
 
 
 async def get_subscription_order(session: AsyncSession, payload: str) -> SubscriptionOrder | None:
+    await _expire_pending_orders(session, payload=payload)
+    await session.commit()
     return await session.get(SubscriptionOrder, payload)
+
+
+async def record_subscription_payment_evidence(
+    session: AsyncSession,
+    payload: str,
+    payment_signature: str,
+    *,
+    block_time: int | None = None,
+    slot: int | None = None,
+) -> tuple[SubscriptionPaymentEvidence, SubscriptionOrder]:
+    """Persist trusted on-chain evidence once without granting subscription access."""
+    order_result = await session.execute(
+        select(SubscriptionOrder)
+        .where(SubscriptionOrder.payload == payload)
+        .with_for_update()
+    )
+    order = order_result.scalar_one_or_none()
+    if order is None:
+        raise LookupError("Subscription order not found")
+    if order.currency not in {"SOL", "USDT"}:
+        raise SubscriptionConflictError("Order does not require payment")
+    if (block_time is None) != (slot is None):
+        raise SubscriptionConflictError("Verified block time and slot must be supplied together")
+    if block_time is not None and (block_time < 0 or slot is None or slot < 0):
+        raise SubscriptionConflictError("Verified Solana chain position is invalid")
+    if order.status == "paid" and order.payment_signature != payment_signature:
+        raise SubscriptionConflictError(
+            "Paid order cannot accept evidence for a different payment signature"
+        )
+
+    await _lock_payment_signature(session, payment_signature)
+    conflicting_order = await session.scalar(
+        select(SubscriptionOrder.payload)
+        .where(SubscriptionOrder.payment_signature == payment_signature)
+        .where(SubscriptionOrder.payload != payload)
+        .limit(1)
+    )
+    if conflicting_order is not None:
+        raise SubscriptionConflictError(
+            "Solana payment signature is already settled for another order"
+        )
+
+    conflicting_evidence = await session.scalar(
+        select(SubscriptionPaymentEvidence.order_payload)
+        .where(SubscriptionPaymentEvidence.payment_signature == payment_signature)
+        .where(SubscriptionPaymentEvidence.order_payload != payload)
+        .limit(1)
+    )
+    if conflicting_evidence is not None:
+        raise SubscriptionConflictError(
+            "Solana payment signature is already recorded for another order"
+        )
+
+    identity = (payload, payment_signature)
+    evidence = await session.get(SubscriptionPaymentEvidence, identity)
+    if evidence is None:
+        evidence = SubscriptionPaymentEvidence(
+            order_payload=payload,
+            payment_signature=payment_signature,
+            block_time=block_time,
+            slot=slot,
+        )
+        session.add(evidence)
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            # A concurrent verifier may have inserted the same evidence after
+            # our initial read. Re-read only after rolling back the failed
+            # transaction so the idempotent request returns the canonical row.
+            await session.rollback()
+            evidence = await session.get(SubscriptionPaymentEvidence, identity)
+            if evidence is None:
+                conflicting_evidence = await session.scalar(
+                    select(SubscriptionPaymentEvidence.order_payload)
+                    .where(SubscriptionPaymentEvidence.payment_signature == payment_signature)
+                    .where(SubscriptionPaymentEvidence.order_payload != payload)
+                    .limit(1)
+                )
+                if conflicting_evidence is not None:
+                    raise SubscriptionConflictError(
+                        "Solana payment signature is already recorded for another order"
+                    ) from exc
+                raise
+        await session.refresh(evidence)
+
+    # Keep the first trusted chain position immutable. A legacy evidence row
+    # without metadata can be enriched by a later finalized verifier response.
+    if evidence.block_time is not None and block_time is not None:
+        if evidence.block_time != block_time or evidence.slot != slot:
+            raise SubscriptionConflictError(
+                "Payment evidence already has a different finalized chain position"
+            )
+    elif block_time is not None:
+        evidence.block_time = block_time
+        evidence.slot = slot
+        await session.commit()
+        await session.refresh(evidence)
+
+    await session.refresh(order)
+    return evidence, order
 
 
 async def complete_subscription_order(
@@ -199,6 +406,7 @@ async def complete_subscription_order(
     *,
     encryption_key: str,
     legacy_encryption_key: str | None = None,
+    allow_expired_verified_evidence: bool = False,
 ) -> tuple[SubscriptionOrder, str, datetime, bool]:
     result = await session.execute(
         select(SubscriptionOrder).where(SubscriptionOrder.payload == payload).with_for_update()
@@ -208,6 +416,21 @@ async def complete_subscription_order(
         raise LookupError("Subscription order not found")
 
     if order.status == "paid":
+        if completion.payment_signature != order.payment_signature:
+            raise SubscriptionConflictError(
+                "Subscription order was already completed with a different payment signature"
+            )
+        user_result = await session.execute(
+            select(User)
+            .where(User.telegram_id == str(order.telegram_user_id))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        user = user_result.scalar_one_or_none()
+        if user is None or not user.is_active:
+            raise SubscriptionConflictError(
+                "Paid subscription belongs to a disabled or missing account"
+            )
         password = decrypt_order_password(
             order.password_ciphertext,
             encryption_key,
@@ -215,17 +438,53 @@ async def complete_subscription_order(
         )
         if not password:
             raise SubscriptionPasswordError("Paid subscription has no recoverable password")
-        user_result = await session.execute(
-            select(User).where(User.telegram_id == str(order.telegram_user_id))
-        )
-        user = user_result.scalar_one_or_none()
-        expires_at = _as_utc(user.subscription_expires_at) if user else None
+        expires_at = _as_utc(user.subscription_expires_at)
         if expires_at is None:
-            raise SubscriptionPasswordError("Paid subscription has no active user")
+            raise SubscriptionPasswordError("Paid subscription has no active entitlement")
         return order, password, expires_at, True
 
-    if order.status != "pending":
+    if allow_expired_verified_evidence and order.status != "expired":
+        raise SubscriptionConflictError("Only expired checkouts can use payment recovery")
+    recovering_expired_order = (
+        allow_expired_verified_evidence and order.status == "expired"
+    )
+    if order.status != "pending" and not recovering_expired_order:
         raise SubscriptionConflictError("Subscription order is not payable")
+
+    now = datetime.now(UTC)
+    order_expires_at = _as_utc(order.expires_at)
+    evidence: SubscriptionPaymentEvidence | None = None
+    if recovering_expired_order:
+        if order.currency not in {"SOL", "USDT"} or not completion.payment_signature:
+            raise SubscriptionConflictError(
+                "Only verified SOL or USDT payments can recover an expired checkout"
+            )
+        if order_expires_at is None:
+            raise SubscriptionConflictError("Expired checkout has no valid expiry timestamp")
+        if order_expires_at > now:
+            raise SubscriptionConflictError("Checkout has not reached its expiry timestamp")
+        await _lock_payment_signature(session, completion.payment_signature)
+        evidence = await session.scalar(
+            select(SubscriptionPaymentEvidence)
+            .where(
+                SubscriptionPaymentEvidence.order_payload == payload,
+                SubscriptionPaymentEvidence.payment_signature == completion.payment_signature,
+            )
+            .with_for_update()
+        )
+        if evidence is None or evidence.block_time is None or evidence.slot is None:
+            raise SubscriptionConflictError(
+                "Recovery requires matching finalized payment evidence with chain position"
+            )
+        if evidence.block_time > int(order_expires_at.timestamp()):
+            raise SubscriptionConflictError(
+                "Payment was confirmed after checkout expiry and cannot be auto-recovered"
+            )
+    elif order_expires_at is None or order_expires_at <= now:
+        order.status = "expired"
+        order.updated_at = now
+        await session.commit()
+        raise SubscriptionConflictError("Subscription order has expired")
 
     if order.currency == "DEMO":
         if completion.payment_signature:
@@ -234,6 +493,7 @@ async def complete_subscription_order(
         raise SubscriptionConflictError("Verified Solana payment signature is required")
 
     if completion.payment_signature:
+        await _lock_payment_signature(session, completion.payment_signature)
         signature_result = await session.execute(
             select(SubscriptionOrder.payload)
             .where(SubscriptionOrder.payment_signature == completion.payment_signature)
@@ -245,16 +505,34 @@ async def complete_subscription_order(
                 "Solana payment signature is already linked to another order"
             )
 
+        evidence_result = await session.execute(
+            select(SubscriptionPaymentEvidence.order_payload)
+            .where(
+                SubscriptionPaymentEvidence.payment_signature
+                == completion.payment_signature
+            )
+            .where(SubscriptionPaymentEvidence.order_payload != payload)
+            .limit(1)
+        )
+        if evidence_result.scalar_one_or_none() is not None:
+            raise SubscriptionConflictError(
+                "Solana payment signature is already recorded as evidence for another order"
+            )
+
     login_owner = await _login_owner(session, order.login)
+    if login_owner is not None and not login_owner.is_active:
+        raise SubscriptionConflictError("This account is disabled")
     if login_owner is not None and login_owner.telegram_id != str(order.telegram_user_id):
         raise SubscriptionConflictError("This login is already in use")
 
     user_result = await session.execute(
-        select(User).where(User.telegram_id == str(order.telegram_user_id)).with_for_update()
+        select(User)
+        .where(User.telegram_id == str(order.telegram_user_id))
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     user = user_result.scalar_one_or_none()
 
-    now = datetime.now(UTC)
     if user is None:
         user = User(
             telegram_id=str(order.telegram_user_id),
@@ -265,10 +543,11 @@ async def complete_subscription_order(
         session.add(user)
         current_expiry = None
     else:
+        if not user.is_active:
+            raise SubscriptionConflictError("This account is disabled")
         current_expiry = _as_utc(user.subscription_expires_at)
         user.telegram_username = order.username
         user.email = order.login
-        user.is_active = True
 
     base_expiry = current_expiry if current_expiry and current_expiry > now else now
     expires_at = base_expiry + timedelta(days=order.access_days)
@@ -279,6 +558,19 @@ async def complete_subscription_order(
     order.password_ciphertext = encrypt_order_password(completion.password, encryption_key)
     order.payment_signature = completion.payment_signature
     order.paid_at = now
+
+    if recovering_expired_order:
+        assert evidence is not None  # Verified above with a finalized chain position.
+        session.add(
+            SubscriptionOrderAuditEvent(
+                order_payload=order.payload,
+                event_type="admin_recovery_settled",
+                actor="subscription_admin_api_key",
+                payment_signature=completion.payment_signature,
+                block_time=evidence.block_time,
+                slot=evidence.slot,
+            )
+        )
 
     try:
         await session.commit()

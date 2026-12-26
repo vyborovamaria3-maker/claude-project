@@ -1,9 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Activity, Crosshair, Loader2, Network, Play, Radio, RefreshCw, Search, Square, Users } from "lucide-react";
-
-const BACKEND = (process.env.NEXT_PUBLIC_BACKEND_URL || "/fastapi").replace(/\/$/, "");
 
 type ChannelRow = {
   id: number;
@@ -59,15 +57,13 @@ type Timeline = {
 function authHeaders(json = false): HeadersInit {
   const headers: Record<string, string> = {};
   if (json) headers["Content-Type"] = "application/json";
-  if (typeof window !== "undefined") {
-    const token = localStorage.getItem("potapoff.access_token");
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
   return headers;
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${BACKEND}${path}`, { cache: "no-store", ...init });
+  const response = await fetch(`/api/social-intelligence${path.replace(/^\/api\/v1/, "")}`, {
+    ...init, credentials: "same-origin", cache: "no-store",
+  });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.detail || payload.error || `HTTP ${response.status}`);
   return payload as T;
@@ -83,6 +79,10 @@ export default function TelegramIntelligencePage() {
   const [timeline, setTimeline] = useState<Timeline | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const overviewRequest = useRef<AbortController | null>(null);
+  const [overviewStatus, setOverviewStatus] = useState<Record<string, "loading" | "ready" | "error">>({
+    session: "loading", channels: "loading", calls: "loading", callers: "loading",
+  });
 
   const seeds = useMemo(
     () => seedText.split(/[\n,\s]+/).map((item) => item.trim().replace(/^@/, "")).filter(Boolean),
@@ -90,25 +90,36 @@ export default function TelegramIntelligencePage() {
   );
 
   const loadOverview = useCallback(async () => {
+    overviewRequest.current?.abort();
+    const controller = new AbortController();
+    overviewRequest.current = controller;
+    const { signal } = controller;
     setError(null);
-    try {
-      const [session, channelData, callData, callerData] = await Promise.all([
-        api<Record<string, unknown>>("/api/v1/telegram/session/status", { headers: authHeaders() }),
-        api<{ items: ChannelRow[] }>("/api/v1/telegram/channels?limit=100"),
-        api<{ items: CallRow[] }>("/api/v1/telegram/calls?limit=100"),
-        api<{ items: CallerRow[] }>("/api/v1/telegram/top-callers?limit=50"),
-      ]);
-      setSessionStatus(session);
-      setChannels(channelData.items || []);
-      setCalls(callData.items || []);
-      setCallers(callerData.items || []);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    setOverviewStatus({ session: "loading", channels: "loading", calls: "loading", callers: "loading" });
+
+    const loadSection = async <T,>(key: string, request: Promise<T>, apply: (data: T) => void) => {
+      try {
+        const data = await request;
+        if (signal.aborted) return;
+        apply(data);
+        setOverviewStatus((current) => ({ ...current, [key]: "ready" }));
+      } catch {
+        if (signal.aborted) return;
+        setOverviewStatus((current) => ({ ...current, [key]: "error" }));
+      }
+    };
+
+    await Promise.all([
+      loadSection("session", api<Record<string, unknown>>("/api/v1/telegram/session/status", { headers: authHeaders(), signal }), setSessionStatus),
+      loadSection("channels", api<{ items: ChannelRow[] }>("/api/v1/telegram/channels?limit=100", { signal }), (data) => setChannels(data.items || [])),
+      loadSection("calls", api<{ items: CallRow[] }>("/api/v1/telegram/calls?limit=100", { signal }), (data) => setCalls(data.items || [])),
+      loadSection("callers", api<{ items: CallerRow[] }>("/api/v1/telegram/top-callers?limit=50", { signal }), (data) => setCallers(data.items || [])),
+    ]);
   }, []);
 
   useEffect(() => {
     void loadOverview();
+    return () => overviewRequest.current?.abort();
   }, [loadOverview]);
 
   async function scan() {
@@ -207,8 +218,8 @@ export default function TelegramIntelligencePage() {
             </p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-black/20 px-4 py-3 text-xs text-white/60">
-            Session: <span className="font-semibold text-white">{sessionStatus?.session_configured ? "configured" : "not configured"}</span>
-            {sessionStatus?.running ? <span className="ml-3 text-emerald-300">● monitoring</span> : null}
+            Session: <span className="font-semibold text-white">{overviewStatus.session === "loading" ? "loading" : overviewStatus.session === "error" ? "unavailable" : sessionStatus?.session_configured ? "configured" : "not configured"}</span>
+            {overviewStatus.session === "ready" && sessionStatus?.running ? <span className="ml-3 text-emerald-300">● monitoring</span> : null}
           </div>
         </div>
       </section>
@@ -264,18 +275,19 @@ export default function TelegramIntelligencePage() {
         </div>
       </section>
 
+      <div className="flex justify-end"><button type="button" onClick={() => void loadOverview()} disabled={busy !== null} className="rounded-xl border border-white/15 px-3 py-2 text-sm text-white disabled:opacity-40">Обновить аналитику</button></div>
       <section className="grid gap-4 xl:grid-cols-3">
-        <Panel title="Каналы" icon={<Network className="h-4 w-4" />}>
+        <Panel status={overviewStatus.channels} title="Каналы" icon={<Network className="h-4 w-4" />}>
           {channels.slice(0, 12).map((row) => (
             <Row key={row.id} title={row.username ? `@${row.username}` : row.title} subtitle={`${row.calls_count} calls · WR ${(row.win_rate * 100).toFixed(0)}% · rug ${(row.rug_rate * 100).toFixed(0)}%`} value={row.score.toFixed(1)} />
           ))}
         </Panel>
-        <Panel title="Последние calls" icon={<Activity className="h-4 w-4" />}>
+        <Panel status={overviewStatus.calls} title="Последние calls" icon={<Activity className="h-4 w-4" />}>
           {calls.slice(0, 12).map((row) => (
             <Row key={row.id} title={row.channel} subtitle={`${row.mint_address.slice(0, 7)}… · ${row.outcome}`} value={row.roi_multiple ? `${row.roi_multiple.toFixed(1)}x` : "—"} />
           ))}
         </Panel>
-        <Panel title="Top callers" icon={<Users className="h-4 w-4" />}>
+        <Panel status={overviewStatus.callers} title="Top callers" icon={<Users className="h-4 w-4" />}>
           {callers.slice(0, 12).map((row) => (
             <Row key={row.username} title={`@${row.username}`} subtitle={`${row.calls} calls · WR ${(row.win_rate * 100).toFixed(0)}% · avg ${row.avg_roi.toFixed(1)}x`} value={row.score.toFixed(1)} />
           ))}
@@ -285,8 +297,8 @@ export default function TelegramIntelligencePage() {
   );
 }
 
-function Panel({ title, icon, children }: { title: string; icon: ReactNode; children: ReactNode }) {
-  return <div className="surface-panel rounded-2xl border border-white/10 p-5"><h3 className="flex items-center gap-2 text-sm font-bold text-white">{icon}{title}</h3><div className="mt-4 space-y-2">{children}</div></div>;
+function Panel({ title, icon, children, status }: { title: string; icon: ReactNode; children: ReactNode; status: "loading" | "ready" | "error" }) {
+  return <div className="surface-panel rounded-2xl border border-white/10 p-5"><h3 className="flex items-center gap-2 text-sm font-bold text-white">{icon}{title}</h3><div className="mt-4 space-y-2">{status === "loading" ? <p role="status" className="text-sm text-white/50">Загрузка…</p> : status === "error" ? <p role="alert" className="text-sm text-red-200">Источник недоступен. Повторите загрузку.</p> : children}</div></div>;
 }
 
 function Row({ title, subtitle, value }: { title: string; subtitle: string; value: string }) {

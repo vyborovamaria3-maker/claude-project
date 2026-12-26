@@ -108,6 +108,9 @@ jobs:
           cat "$QUALITY_LOG"
           exit 1
 
+      - name: Production session HTTP rehearsal with isolated backend
+        run: node tests/session-http-smoke.mjs
+
       - name: Cross-browser and SearchBar behavior smoke
         run: |
           PLAYWRIGHT_VERSION="$(node -p 'require("playwright/package.json").version')"
@@ -116,7 +119,7 @@ jobs:
             -v "$PWD:/work" \
             -w /work \
             "mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble" \
-            sh -lc 'node tests/cross-browser-smoke.mjs && node tests/e2e/search-bar.mjs'
+            sh -lc 'node tests/cross-browser-smoke.mjs && node tests/e2e/search-bar.mjs && node tests/e2e/miniapp-checkout.mjs && node tests/e2e/market-overview-freshness.mjs'
 
       - name: Install isolated quality tools
         run: |

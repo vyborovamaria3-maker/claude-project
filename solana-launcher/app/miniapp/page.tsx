@@ -42,7 +42,7 @@ type PaidOrder = {
 };
 
 type VerifyPaymentResponse = {
-  status?: "paid" | "pending";
+  status?: "paid" | "pending" | "checkout_closed" | "reconciliation_required";
   error?: string;
   payload?: string;
   login?: string;
@@ -87,7 +87,9 @@ export default function MiniAppPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(false);
-  const checkingRef = useRef(false);
+  const checkoutRequest = useRef<{ payload: string | null; checking: boolean }>({
+    payload: null, checking: false,
+  });
   const [copied, setCopied] = useState<"login" | "password" | "payment" | null>(null);
   const [telegramUser, setTelegramUser] = useState<TelegramUser | null>(null);
   const [webApp, setWebApp] = useState<MiniAppWebApp | null>(null);
@@ -168,6 +170,9 @@ export default function MiniAppPage() {
   }, [checkout, paid]);
 
   async function createCheckout(method: "SOL" | "USDT" | "DEMO") {
+    const attempt: { payload: string | null; checking: boolean } = { payload: null, checking: false };
+    checkoutRequest.current = attempt;
+    setChecking(false);
     setError("");
     setLoading(true);
     setOrder(null);
@@ -186,6 +191,7 @@ export default function MiniAppPage() {
         body: JSON.stringify({ initData, login, method }),
       });
       const data = (await response.json()) as CheckoutResponse;
+      if (checkoutRequest.current !== attempt) return;
       if (!response.ok) throw new Error(data.error || "Не удалось создать запрос доступа.");
       if (!data.payload) throw new Error("Backend вернул неполный запрос доступа.");
 
@@ -208,6 +214,7 @@ export default function MiniAppPage() {
         throw new Error("Backend вернул неполный платёжный запрос.");
       }
 
+      attempt.payload = data.payload;
       setCheckout({
         payload: data.payload,
         currency: data.currency,
@@ -216,18 +223,20 @@ export default function MiniAppPage() {
       });
       setStatusMessage(`Ожидаем ${data.displayAmount} ${data.currency}. Подтверждение проверяется автоматически.`);
     } catch (err) {
+      if (checkoutRequest.current !== attempt) return;
       const message = err instanceof Error ? err.message : "Ошибка активации.";
       setError(message);
       setStatusMessage("Запрос требует внимания.");
       webApp?.HapticFeedback?.notificationOccurred?.("error");
     } finally {
-      setLoading(false);
+      if (checkoutRequest.current === attempt) setLoading(false);
     }
   }
 
   async function verifyPayment(payload: string, showPending: boolean) {
-    if (checkingRef.current) return;
-    checkingRef.current = true;
+    const attempt = checkoutRequest.current;
+    if (attempt.payload !== payload || attempt.checking) return;
+    attempt.checking = true;
     setChecking(true);
 
     try {
@@ -237,16 +246,27 @@ export default function MiniAppPage() {
         body: JSON.stringify({ initData, payload }),
       });
       const data = (await response.json()) as VerifyPaymentResponse;
+      if (checkoutRequest.current !== attempt || attempt.payload !== payload) return;
 
       if (response.status === 202 || data.status === "pending") {
         if (showPending) setStatusMessage("Транзакция пока не подтверждена. Продолжаем проверку…");
         return;
       }
+      if (response.status === 409 &&
+          (data.status === "checkout_closed" || data.status === "reconciliation_required")) {
+        attempt.payload = null;
+        setCheckout(current => current?.payload === payload ? null : current);
+        setStatusMessage("Платёжный заказ закрыт. Требуется проверка.");
+        setError("Если вы уже отправили средства, не оплачивайте повторно. Обратитесь в поддержку с подписью транзакции." +
+          (data.paymentSignature ? " Подпись: " + data.paymentSignature : ""));
+        return;
+      }
       if (!response.ok) throw new Error(data.error || "Не удалось проверить оплату.");
-      if (data.status !== "paid" || !data.payload || !data.login || !data.password) {
+      if (data.status !== "paid" || data.payload !== payload || !data.login || !data.password) {
         throw new Error("Подтверждение оплаты неполное.");
       }
 
+      attempt.payload = null;
       setOrder({
         payload: data.payload,
         login: data.login,
@@ -260,14 +280,14 @@ export default function MiniAppPage() {
       setStatusMessage("ACCESS TOKEN RECEIVED · 32/32");
       webApp?.HapticFeedback?.notificationOccurred?.("success");
     } catch (err) {
-      if (showPending) {
+      if (checkoutRequest.current === attempt && attempt.payload === payload && showPending) {
         const message = err instanceof Error ? err.message : "Не удалось проверить оплату.";
         setError(message);
         webApp?.HapticFeedback?.notificationOccurred?.("error");
       }
     } finally {
-      checkingRef.current = false;
-      setChecking(false);
+      attempt.checking = false;
+      if (checkoutRequest.current === attempt) setChecking(false);
     }
   }
 

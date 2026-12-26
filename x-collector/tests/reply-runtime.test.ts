@@ -1,3 +1,4 @@
+import { execFixtureMigration } from "./migration-fixture";
 import { REQUIRED } from "../lib/trade/migrations";
 import assert from "node:assert/strict";
 import { test, mock } from "node:test";
@@ -121,7 +122,7 @@ test("Reply Guy API, ownership, RAG pipeline, budgets, uncertainty and browser c
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
     for (const file of REQUIRED)
-      await db.exec(await fs.readFile("migrations/" + file, "utf8"));
+      await execFixtureMigration(db, await fs.readFile("migrations/" + file, "utf8"));
     const jwt = await issueToken("12345"),
       otherJwt = await issueToken("67890");
     await new Promise<void>((resolve) =>

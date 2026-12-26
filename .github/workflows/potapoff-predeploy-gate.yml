@@ -91,6 +91,16 @@ jobs:
       - name: Run Twitter, KOL and migration regression tests
         working-directory: solana-launcher/backend
         run: pytest -q tests/test_twitter*.py tests/test_kol*.py tests/test_alembic_revision_ids.py
+      - name: Rehearse subscription checkout and payment races on PostgreSQL
+        working-directory: solana-launcher/backend
+        run: pytest -q tests/test_subscription_postgres_concurrency.py
+      - name: Run subscription API lifecycle and payment-evidence regressions
+        working-directory: solana-launcher/backend
+        run: >-
+          pytest -q
+          tests/test_subscriptions.py
+          tests/test_subscription_settings_api.py
+          tests/test_subscription_settings_update_schema.py
 
   frontend:
     name: Frontend typecheck, regressions and build
@@ -119,7 +129,6 @@ jobs:
         run: npx tsc --noEmit
       - name: Production build
         run: npm run build
-
   admin-control-center:
     name: Control Center regression and Compose
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
@@ -194,9 +203,9 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: "20"
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
+          node-version: "22"
+      - name: Install dependencies from lockfile
+        run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npm run typecheck
       - name: Run regression suite including Qwen full-intelligence smoke

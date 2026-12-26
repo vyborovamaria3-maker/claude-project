@@ -5,10 +5,10 @@ The core monorepo workspaces use Node.js 22 or newer. The repository root declar
 | Workspace | Runtime | Notes |
 | --- | --- | --- |
 | `x-collector` | Node 22+ | Collector and dashboard |
-| `tg-collector` | Node 22+ | Telegram ingestion |
+| `tg-collector` | Node 22.12+ | Telegram ingestion; synchronous CommonJS loading of the patched ESM HTML parser |
 | `intelligence` | Node 22+ | Node Intelligence runtime |
 | `packages/*` | Node 22+ | Shared contracts and utilities |
-| `solana-launcher` | Node 22+ | Launcher UI and services |
+| `solana-launcher` | Node 22.12+ | Launcher UI and services; same patched Telegram HTML parser |
 | `solana-subscription-service` | Node 22+ | Subscription API, web and bot |
 | `memecoin-intelligence` | Node 22+ | Research application, checked by its own CI and PR #310 |
 

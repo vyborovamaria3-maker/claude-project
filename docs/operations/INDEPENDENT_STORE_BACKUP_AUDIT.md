@@ -1,6 +1,7 @@
 # Independent-store backup coverage audit
 
-**Audit date:** 2026-12-20  
+**Audit date:** 2026-12-20
+
 **Scope:** repository source/configuration and CI workflows only. No production host, live database, credential, external storage account or backup archive was accessed. This is not a physical deployment inventory.
 
 ## Executive finding

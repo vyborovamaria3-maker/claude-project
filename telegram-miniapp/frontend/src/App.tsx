@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, ShieldCheck, Sparkles, Copy, Check, Zap, CircleDollarSign } from 'lucide-react';
 import { useTelegram } from './hooks/useTelegram';
 import { initTelegram, getTelegramUser, copyToClipboard, openExternalLink } from './lib/telegram';
@@ -49,6 +49,9 @@ export default function App() {
   const [status, setStatus] = useState('Connected to Telegram WebApp.');
   const [access, setAccess] = useState<AccessPayload | null>(null);
   const [checkoutPayload, setCheckoutPayload] = useState<string | null>(null);
+  const checkoutRequest = useRef<{ payload: string | null; checking: boolean }>({
+    payload: null, checking: false,
+  });
   const [copied, setCopied] = useState<{ login: boolean; password: boolean }>({ login: false, password: false });
   const hasFullAccess = Boolean(access?.login && access?.password);
 
@@ -67,6 +70,10 @@ export default function App() {
   }, [checkoutPayload, hasFullAccess]);
 
   async function createAccess() {
+    const attempt: { payload: string | null; checking: boolean } = { payload: null, checking: false };
+    checkoutRequest.current = attempt;
+    setCheckoutPayload(null);
+    setAccess(current => current ? { ...current, paymentUrl: null } : current);
     setLoading(true);
     setError(null);
     setStatus(`Creating ${method} access...`);
@@ -77,13 +84,15 @@ export default function App() {
         body: JSON.stringify({ initData: window.Telegram?.WebApp?.initData || '', method, login: user?.username || `tg_${user?.id ?? 'user'}` }),
       });
       const data = await response.json();
+      if (checkoutRequest.current !== attempt) return;
       if (!response.ok) throw new Error(data?.error || 'Failed to create access');
 
       if (data?.paymentUrl) {
         openExternalLink(data.paymentUrl);
       }
 
-      if (data?.payload) {
+      if (typeof data?.payload === 'string' && !data.password) {
+        attempt.payload = data.payload;
         setCheckoutPayload(data.payload);
       }
 
@@ -99,16 +108,19 @@ export default function App() {
       hapticNotify('success');
       sendData?.({ action: 'payment_initiated', method, payload: data.payload || null });
     } catch (err) {
+      if (checkoutRequest.current !== attempt) return;
       setError(err instanceof Error ? err.message : 'Unable to start checkout');
       setStatus('Checkout failed.');
       hapticNotify('error');
     } finally {
-      setLoading(false);
+      if (checkoutRequest.current === attempt) setLoading(false);
     }
   }
 
   async function verifyPayment(payload: string, showPending: boolean) {
-    if (!payload || hasFullAccess) return;
+    const attempt = checkoutRequest.current;
+    if (!payload || attempt.payload !== payload || attempt.checking || hasFullAccess) return;
+    attempt.checking = true;
     try {
       const response = await fetch(`${API_BASE_URL}/api/miniapp/verify-payment`, {
         method: 'POST',
@@ -116,13 +128,25 @@ export default function App() {
         body: JSON.stringify({ initData: window.Telegram?.WebApp?.initData || '', payload }),
       });
       const data = await response.json();
+      if (checkoutRequest.current !== attempt || attempt.payload !== payload) return;
       if (response.status === 202 || data?.status === 'pending') {
         if (showPending) setStatus('Transaction is pending. We keep checking…');
         return;
       }
+      if (response.status === 409 &&
+          (data?.status === 'checkout_closed' || data?.status === 'reconciliation_required')) {
+        attempt.payload = null;
+        setCheckoutPayload(current => current === payload ? null : current);
+        setAccess(current => current ? { ...current, paymentUrl: null } : current);
+        setStatus('Checkout closed. Payment review required.');
+        setError((data.error || 'Do not pay again if you already sent funds; contact support.') +
+          (data.paymentSignature ? ' Signature: ' + data.paymentSignature : ''));
+        return;
+      }
       if (!response.ok) throw new Error(data?.error || 'Failed to verify payment');
-      if (data?.status !== 'paid' || !data?.login || !data?.password) throw new Error('Incomplete paid response');
+      if (data?.status !== 'paid' || data?.payload !== payload || !data?.login || !data?.password) throw new Error('Incomplete paid response');
 
+      attempt.payload = null;
       setAccess({
         login: data.login,
         password: data.password,
@@ -134,10 +158,12 @@ export default function App() {
       setStatus('Access credentials received.');
       hapticNotify('success');
     } catch (err) {
-      if (showPending) {
+      if (checkoutRequest.current === attempt && attempt.payload === payload && showPending) {
         setError(err instanceof Error ? err.message : 'Unable to verify payment');
         hapticNotify('error');
       }
+    } finally {
+      attempt.checking = false;
     }
   }
 
