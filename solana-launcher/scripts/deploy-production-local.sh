@@ -87,11 +87,16 @@ if [[ -n "$(git status --porcelain)" ]]; then
 fi
 
 log "Fetching origin/$BRANCH"
-git fetch --prune origin "$BRANCH"
+git check-ref-format --branch "$BRANCH" >/dev/null || fail "invalid deployment branch"
+git fetch --no-tags origin "refs/heads/$BRANCH"
+target_sha="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
 git switch "$BRANCH"
-git merge --ff-only "origin/$BRANCH"
+# --ff-only alone also succeeds when local HEAD is ahead of the fetched ref.
+git merge-base --is-ancestor HEAD "$target_sha" || fail "local $BRANCH contains commits not on fetched origin/$BRANCH; no deployment performed"
+git merge --ff-only "$target_sha"
 
 DEPLOY_SHA="$(git rev-parse HEAD)"
+[[ "$DEPLOY_SHA" == "$target_sha" ]] || fail "checkout does not match fetched origin/$BRANCH"
 PREVIOUS_TAG=""
 [[ -r "$DEPLOY_DIR/.current-image-tag" ]] && PREVIOUS_TAG="$(cat "$DEPLOY_DIR/.current-image-tag")"
 
@@ -126,6 +131,7 @@ install -m 0644 "$SOURCE_ROOT/solana-launcher/docker-compose.production.yml" "$C
 install -m 0644 "$SOURCE_ROOT/solana-launcher/docker-compose.local-build.yml" "$LOCAL_BUILD_FILE"
 install -m 0644 "$SOURCE_ROOT/solana-launcher/nginx/nginx.conf" "$DEPLOY_DIR/nginx/nginx.conf"
 install -m 0644 "$SOURCE_ROOT/solana-launcher/prometheus/prometheus.yml" "$DEPLOY_DIR/prometheus/prometheus.yml"
+install -m 0644 "$SOURCE_ROOT/solana-launcher/scripts/check-postgres-migrator-ownership.sql" "$DEPLOY_DIR/scripts/check-postgres-migrator-ownership.sql"
 install -m 0644 "$SOURCE_ROOT/solana-launcher/scripts/postgres-role-restoration-fingerprint.sql" "$DEPLOY_DIR/scripts/postgres-role-restoration-fingerprint.sql"
 install -m 0644 "$SOURCE_ROOT/solana-launcher/scripts/grant-postgres-large-object-backup-access.sql" "$DEPLOY_DIR/scripts/grant-postgres-large-object-backup-access.sql"
 install -m 0644 "$SOURCE_ROOT/solana-launcher/scripts/provision-postgres-roles.sql" "$DEPLOY_DIR/scripts/provision-postgres-roles.sql"
@@ -155,7 +161,7 @@ export COMPOSE_DOCKER_CLI_BUILD="${COMPOSE_DOCKER_CLI_BUILD:-1}"
 # The first production Compose validation runs before deploy-production.sh.
 # Materialize its runtime env file here as well, using the same allowlist.
 runtime_tmp="$(mktemp "$DEPLOY_DIR/.env.runtime.XXXXXX")"
-if ! awk -F= '$1 !~ /^POSTGRES_/ && $1 != "REDIS_PASSWORD" { print }' "$DEPLOY_DIR/.env.server" > "$runtime_tmp"; then
+if ! awk -F= '$1 !~ /^POSTGRES_/ && $1 != "REDIS_PASSWORD" && $1 != "INTERNAL_SERVICE_API_KEY" { print }' "$DEPLOY_DIR/.env.server" > "$runtime_tmp"; then
   rm -f "$runtime_tmp"
   fail "unable to generate production runtime environment from .env.server"
 fi

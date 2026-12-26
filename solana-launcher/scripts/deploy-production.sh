@@ -257,6 +257,17 @@ resolve_subscription_admin_key() {
   export SUBSCRIPTION_ADMIN_KEY="$key"
 }
 
+require_unused_admin_rollback_dir() {
+  if [[ -e "$ADMIN_ROLLBACK_DIR" || -L "$ADMIN_ROLLBACK_DIR" ]]; then
+    echo "Admin rollback directory already exists; preserve both copies and reconcile the interrupted deployment before retrying." >&2
+    return 1
+  fi
+}
+
+# A recovery copy from an earlier interrupted deployment is not ours to
+# restore, delete, or replace. Stop before writing any runtime configuration.
+require_unused_admin_rollback_dir
+ADMIN_SOURCE_MOVED=0
 ensure_runtime_database_credentials
 
 COMPOSE=(docker compose --env-file .env.server -f "$COMPOSE_FILE")
@@ -338,8 +349,9 @@ activate_admin_source() {
   local staged="$ADMIN_STAGE_DIR/admin-site"
   local file
   test -r "$staged/docker-compose.yml"
-  rm -rf "$ADMIN_ROLLBACK_DIR"
-  mv "$ADMIN_DIR" "$ADMIN_ROLLBACK_DIR"
+  require_unused_admin_rollback_dir
+  mv -T -- "$ADMIN_DIR" "$ADMIN_ROLLBACK_DIR"
+  ADMIN_SOURCE_MOVED=1
   mv "$staged" "$ADMIN_DIR"
   for file in .env .env.intelligence sources.json logs.json; do
     if [[ -e "$ADMIN_ROLLBACK_DIR/$file" ]]; then
@@ -354,15 +366,15 @@ activate_admin_source() {
 
 restore_admin_source() {
   local failed_dir
-  if [[ ! -d "$ADMIN_ROLLBACK_DIR" ]]; then
-    return 0
-  fi
+  [[ "$ADMIN_SOURCE_MOVED" -eq 1 ]] || return 0
+  [[ -d "$ADMIN_ROLLBACK_DIR" ]] || { echo "Owned Admin recovery copy is missing; manual recovery required." >&2; return 1; }
   failed_dir="${ADMIN_DIR}.failed-$(date -u +%Y%m%d%H%M%S)"
   rm -rf "$failed_dir"
   if [[ -d "$ADMIN_DIR" ]]; then
     mv "$ADMIN_DIR" "$failed_dir"
   fi
   mv "$ADMIN_ROLLBACK_DIR" "$ADMIN_DIR"
+  ADMIN_SOURCE_MOVED=0
   rm -rf "$failed_dir"
   echo "ADMIN_SOURCE_ROLLBACK_OK"
 }
