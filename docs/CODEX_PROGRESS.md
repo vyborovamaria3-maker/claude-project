@@ -354,3 +354,8 @@ Production-path PG/HTTP regressions exposed missing TOTP replay consumption in P
 ## 2026-12-26 — Real Redis authentication quota and outage rehearsal
 
 Add a guarded owned Redis harness and mandatory isolated-db check, bringing the release manifest to 28 components/65 checks. Real Redis Lua enforces exactly 3 of 16 concurrent attempts across two limiter instances, persists the quota into a new API Python process, and returns 429 through the actual production auth helper. Stop only the verified owned Redis container: both instances fail closed and the helper returns sanitized 503/Retry-After with no memory fallback. Local common-runner check PASS; wire the rehearsal into backend CI. No production Redis, credentials or other containers touched. T14 remains IN PROGRESS pending staging/host acceptance; release remains NO-GO.
+
+
+## 2026-12-26 — Localhost TLS staging and actual image entrypoint
+
+Owner selected localhost/test TLS for the local Docker target. Baseline 1e82474 passed all 65 GitHub checks; build three non-root production images from a clean Git archive with pinned image IDs, dedicated volumes/networks and loopback TLS ingress. First launch applied product roles/Alembic and reached API readiness, but Admin provisioner failed to import app when called as the image's standalone script. An isolated-Python/outside-cwd regression reproduced the failure; inserting the script's package root fixes it. Add a real non-root image import check to Admin CI. T02/T09 are now IN PROGRESS for the local Launcher/Admin profile; corrected images and HTTPS acceptance are pending. No production data, global certificate trust, external provider or payment operation changed.
