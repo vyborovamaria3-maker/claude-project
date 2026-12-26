@@ -263,3 +263,20 @@ The ARCH-02 workflow for this exact SHA (`51973368115`) completed all four dispo
 The release manifest remains 28 components / 64 required checks; all 28 component reviewers are `UNASSIGNED`. T04 remains BLOCKED pending effective main-branch governance evidence. T09-T11 staging/data/migration qualification, T14 shared MFA/Redis, T16-T19 payment acceptance, T23 live source evidence, T35 independent review, T36-T39 load/soak, and T40-T43 final acceptance remain open.
 
 PR #391 and #392 remain OPEN/DRAFT; #392 is stacked on #391. No review submissions or inline review threads are recorded for #392. Main remains unchanged. No merge, production deployment, live migration, or real payment/provider operation was performed. **Release remains NO-GO.**
+
+## Exact-head continuation — 2026-12-26 16:30 UTC
+
+Current implementation SHA before this documentation-only update: `bf6f3c0f50b40c11273274714a65528ff019aa0b`.
+
+Fresh check-run snapshot: **29 success / 1 in progress / 0 failure / 0 cancelled**. The sole remaining check is `subscription-service-security`. Its API typecheck, vendored dependency regressions, API security regressions and Telegram compatibility checks passed; the non-root production API image build/smoke is still running, followed by its HIGH/CRITICAL image scan and production dependency audit. Therefore this check is not yet PASS.
+
+Other newly confirmed exact-head results include:
+- Predeploy foundation aggregator — PASS (Ubuntu/Windows contracts, workflow lint, foundation, Mini App and Python data jobs).
+- Accessibility/performance — PASS (browser behavior, production-equivalent session HTTP rehearsal, cross-browser smoke, Axe WCAG and Lighthouse mobile report).
+- Backend/Alembic — PASS (full PostgreSQL migration graph, non-superuser migration role, Twitter/KOL regressions, subscription/payment race rehearsals).
+- Frontend typecheck, regressions and production build — PASS.
+- Frontend and backend security, secret scan, Compose/container security and ARCH-02 SSH/restore rehearsal — PASS.
+
+ARCH-02 exact-head disposable recovery evidence remains successful for PG16/PG17 + SQLite WAL full restore/corruption rejection, role isolation, port-aware SSH host-pin regressions and large-object ACL/restore. This is not off-host target-host recovery, host reboot qualification, measured RPO/RTO, or post-restore application smoke. T12 remains IN PROGRESS.
+
+The release manifest still contains 28 components and 64 required checks; independent reviewers remain unassigned. Staging, target environment, shared MFA/Redis, live payment/provider acceptance, source live smoke, independent review, load/soak and final acceptance remain outstanding. PR #392 remains OPEN/DRAFT and stacked on #391. No merge, production deployment, live migration or real payment/provider operation was performed. **Release remains NO-GO.**
