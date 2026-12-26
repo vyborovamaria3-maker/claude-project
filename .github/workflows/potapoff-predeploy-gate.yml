@@ -18,6 +18,7 @@ on:
       - ".github/scripts/test-readonly-source-roles.sh"
       - ".github/scripts/test-potapoff-role-provisioner.sh"
       - ".github/scripts/test-admin-deploy-sha.sh"
+      - ".github/scripts/test-potapoff-deploy-preflight.py"
       - ".github/scripts/test-shared-auth-redis.py"
       - ".github/workflows/potapoff-predeploy-gate.yml"
       - ".github/workflows/potapoff-production.yml"
@@ -244,6 +245,8 @@ jobs:
             echo "BASH_N $file"
             bash -n "$file"
           done < <(find solana-launcher/scripts admin-site/deploy -type f -name '*.sh' -print0)
+      - name: Rehearse deploy entry points with local Git and disposable command fixtures
+        run: python3 .github/scripts/test-potapoff-deploy-preflight.py -v
       - name: Set up Node for Compose command safety regression
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
