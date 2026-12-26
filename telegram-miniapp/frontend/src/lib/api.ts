@@ -2,6 +2,8 @@
  * API client for backend communication
  */
 
+import { getTelegramInitData } from './telegram';
+
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
 interface ApiResponse<T> {
@@ -37,11 +39,13 @@ class ApiClient {
     options?: RequestInit
   ): Promise<ApiResponse<T>> {
     try {
+      const headers = new Headers(options?.headers);
+      if (!headers.has('Content-Type')) {
+        headers.set('Content-Type', 'application/json');
+      }
       const response = await fetch(`${this.baseUrl}${endpoint}`, {
-        headers: {
-          'Content-Type': 'application/json',
-        },
         ...options,
+        headers,
       });
 
       const data = await response.json();
@@ -66,15 +70,16 @@ class ApiClient {
    * Create payment and get Solana Pay URL
    */
   async createPayment(params: {
-    telegramId: number;
-    username?: string;
     plan?: 'premium';
-  }): Promise<ApiResponse<CreatePaymentResponse>> {
+  } = {}): Promise<ApiResponse<CreatePaymentResponse>> {
+    const initData = getTelegramInitData();
+    if (!initData) {
+      return { success: false, error: 'Open the Mini App inside Telegram to authenticate.' };
+    }
     return this.request('/api/subscription/create', {
       method: 'POST',
       body: JSON.stringify({
-        telegramId: params.telegramId,
-        username: params.username,
+        initData,
         plan: params.plan || 'premium',
       }),
     });
@@ -83,8 +88,14 @@ class ApiClient {
   /**
    * Check subscription status
    */
-  async getSubscriptionStatus(telegramId: number): Promise<ApiResponse<SubscriptionStatusResponse>> {
-    return this.request(`/api/subscription/status?userId=${telegramId}`);
+  async getSubscriptionStatus(): Promise<ApiResponse<SubscriptionStatusResponse>> {
+    const initData = getTelegramInitData();
+    if (!initData) {
+      return { success: false, error: 'Open the Mini App inside Telegram to authenticate.' };
+    }
+    return this.request('/api/subscription/status', {
+      headers: { 'x-telegram-init-data': initData },
+    });
   }
 
   /**
