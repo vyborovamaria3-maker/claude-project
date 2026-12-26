@@ -4,6 +4,7 @@ import {
   ParsedInstruction,
   PartiallyDecodedInstruction,
   PublicKey,
+  SystemProgram,
 } from "@solana/web3.js";
 
 export const USDT_SOLANA_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
@@ -143,6 +144,141 @@ function validateUsdtTransfer(
   return received === expectedAmount;
 }
 
+const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+type RawAccountKey = PublicKey | string;
+type RawCompiledInstruction = {
+  programIdIndex: number;
+  accounts: number[];
+  data: string;
+};
+type RawSolanaTransaction = {
+  transaction: {
+    message: {
+      accountKeys?: RawAccountKey[];
+      staticAccountKeys?: RawAccountKey[];
+      header?: {
+        numRequiredSignatures: number;
+        numReadonlySignedAccounts: number;
+        numReadonlyUnsignedAccounts: number;
+      };
+      instructions: RawCompiledInstruction[];
+    };
+  };
+  meta?: {
+    err?: unknown;
+    loadedAddresses?: {
+      writable?: RawAccountKey[];
+      readonly?: RawAccountKey[];
+    } | null;
+    innerInstructions?: Array<{ instructions: RawCompiledInstruction[] }> | null;
+    postTokenBalances?: Array<{ accountIndex: number; mint: string; owner?: string }> | null;
+  } | null;
+};
+
+function decodeBase58Bytes(value: string): Uint8Array | null {
+  if (!value) return new Uint8Array();
+  let decoded = 0n;
+  for (const character of value) {
+    const digit = BASE58_ALPHABET.indexOf(character);
+    if (digit < 0) return null;
+    decoded = decoded * 58n + BigInt(digit);
+  }
+  const bytes: number[] = [];
+  while (decoded > 0n) {
+    bytes.push(Number(decoded & 0xffn));
+    decoded >>= 8n;
+  }
+  bytes.reverse();
+  let leadingZeroes = 0;
+  while (leadingZeroes < value.length && value[leadingZeroes] === "1") leadingZeroes += 1;
+  return new Uint8Array([...new Array(leadingZeroes).fill(0), ...bytes]);
+}
+
+function accountKeyToBase58(key: RawAccountKey | undefined): string | null {
+  if (key instanceof PublicKey) return key.toBase58();
+  return typeof key === "string" ? key : null;
+}
+
+/**
+ * Solana Pay references must be read-only, non-signer accounts on the actual
+ * transfer instruction. A reference in an unrelated instruction or merely in
+ * the transaction account-key list is not sufficient.
+ */
+function hasReferenceOnMatchingTransferInstruction(
+  raw: RawSolanaTransaction,
+  reference: PublicKey,
+  recipient: string,
+  currency: SolanaPaymentCurrency
+): boolean {
+  if (!raw.meta || raw.meta.err) return false;
+  const message = raw.transaction.message;
+  const staticKeys = message.staticAccountKeys ?? message.accountKeys ?? [];
+  const loadedWritable = raw.meta.loadedAddresses?.writable ?? [];
+  const loadedReadonly = raw.meta.loadedAddresses?.readonly ?? [];
+  const accountKeys = [...staticKeys, ...loadedWritable, ...loadedReadonly];
+  const referenceIndex = accountKeys.findIndex(
+    (key) => accountKeyToBase58(key) === reference.toBase58()
+  );
+  if (referenceIndex < 0) return false;
+
+  // Reference accounts must be read-only and non-signers.
+  if (referenceIndex < staticKeys.length) {
+    const header = message.header;
+    if (!header || referenceIndex < header.numRequiredSignatures) return false;
+    const firstReadonlyUnsigned = staticKeys.length - header.numReadonlyUnsignedAccounts;
+    if (referenceIndex < firstReadonlyUnsigned) return false;
+  } else if (referenceIndex < staticKeys.length + loadedWritable.length) {
+    return false;
+  }
+
+  const instructions = [
+    ...(message.instructions ?? []),
+    ...(raw.meta.innerInstructions ?? []).flatMap((group) => group.instructions ?? []),
+  ];
+
+  if (currency === "SOL") {
+    const recipientIndex = accountKeys.findIndex(
+      (key) => accountKeyToBase58(key) === recipient
+    );
+    if (recipientIndex < 0) return false;
+    return instructions.some((instruction) => {
+      if (accountKeyToBase58(accountKeys[instruction.programIdIndex]) !== SystemProgram.programId.toBase58()) {
+        return false;
+      }
+      const data = decodeBase58Bytes(instruction.data);
+      const isSystemTransfer = data?.length === 12 &&
+        data[0] === 2 && data[1] === 0 && data[2] === 0 && data[3] === 0;
+      return isSystemTransfer &&
+        instruction.accounts[1] === recipientIndex &&
+        instruction.accounts.includes(referenceIndex);
+    });
+  }
+
+  const merchantTokenAccounts = new Set(
+    (raw.meta.postTokenBalances ?? [])
+      .filter((balance) => balance.mint === USDT_SOLANA_MINT && balance.owner === recipient)
+      .map((balance) => balance.accountIndex)
+  );
+  if (merchantTokenAccounts.size === 0) return false;
+
+  return instructions.some((instruction) => {
+    if (accountKeyToBase58(accountKeys[instruction.programIdIndex]) !== SPL_TOKEN_PROGRAM_ID) {
+      return false;
+    }
+    const data = decodeBase58Bytes(instruction.data);
+    const destinationIndex = data?.[0] === 3
+      ? instruction.accounts[1]
+      : data?.[0] === 12
+        ? instruction.accounts[2]
+        : undefined;
+    return destinationIndex !== undefined &&
+      merchantTokenAccounts.has(destinationIndex) &&
+      instruction.accounts.includes(referenceIndex);
+  });
+}
+
 export async function findVerifiedSolanaPayment(input: {
   rpcUrl: string;
   reference: string;
@@ -163,34 +299,73 @@ export async function findVerifiedSolanaPayment(input: {
   }
 
   const connection = new Connection(input.rpcUrl, "finalized");
-  const signatures = await connection.getSignaturesForAddress(reference, { limit: 20 });
+  const pageSize = 100;
+  const maxPages = 20;
+  const seenCursors = new Set<string>();
+  let before: string | undefined;
 
-  for (const signatureInfo of signatures) {
-    if (signatureInfo.err || signatureInfo.confirmationStatus !== "finalized") continue;
-    if (signatureInfo.blockTime != null && signatureInfo.blockTime < createdAfter) continue;
-
-    const transaction = await connection.getParsedTransaction(signatureInfo.signature, {
-      commitment: "finalized",
-      maxSupportedTransactionVersion: 0,
+  for (let page = 0; page < maxPages; page += 1) {
+    const signatures = await connection.getSignaturesForAddress(reference, {
+      limit: pageSize,
+      before,
     });
-    if (!transaction || transaction.meta?.err) continue;
+    if (signatures.length === 0) return null;
 
-    const hasReference = transaction.transaction.message.accountKeys.some(
-      (key) => key.pubkey.toBase58() === reference.toBase58()
-    );
-    if (!hasReference) continue;
+    let reachedOrderWindow = false;
+    for (const signatureInfo of signatures) {
+      // getSignaturesForAddress returns newest-first. Once the order's
+      // allowed time window is crossed, every remaining page is older.
+      if (signatureInfo.blockTime != null && signatureInfo.blockTime < createdAfter) {
+        reachedOrderWindow = true;
+        break;
+      }
+      if (signatureInfo.err || signatureInfo.confirmationStatus !== "finalized") continue;
 
-    const valid =
-      input.currency === "SOL"
-        ? validateSolTransfer(
-            transaction.transaction.message.instructions,
-            recipient,
-            expectedAmount
-          )
-        : validateUsdtTransfer(transaction.meta, recipient, expectedAmount);
+      const rawTransaction = await connection.getTransaction(signatureInfo.signature, {
+        commitment: "finalized",
+        maxSupportedTransactionVersion: 0,
+      });
+      if (!rawTransaction || rawTransaction.meta?.err) continue;
+      if (!hasReferenceOnMatchingTransferInstruction(
+        rawTransaction as unknown as RawSolanaTransaction,
+        reference,
+        recipient,
+        input.currency
+      )) continue;
 
-    if (valid) return signatureInfo.signature;
+      const transaction = await connection.getParsedTransaction(signatureInfo.signature, {
+        commitment: "finalized",
+        maxSupportedTransactionVersion: 0,
+      });
+      if (!transaction || transaction.meta?.err) continue;
+      if (transaction.blockTime != null && transaction.blockTime < createdAfter) continue;
+
+      const valid =
+        input.currency === "SOL"
+          ? validateSolTransfer(
+              [
+                ...transaction.transaction.message.instructions,
+                ...(transaction.meta?.innerInstructions ?? []).flatMap(
+                  (group) => group.instructions
+                ),
+              ],
+              recipient,
+              expectedAmount
+            )
+          : validateUsdtTransfer(transaction.meta, recipient, expectedAmount);
+
+      if (valid) return signatureInfo.signature;
+    }
+
+    if (reachedOrderWindow || signatures.length < pageSize) return null;
+
+    const nextBefore = signatures[signatures.length - 1]?.signature;
+    if (!nextBefore || seenCursors.has(nextBefore)) return null;
+    seenCursors.add(nextBefore);
+    before = nextBefore;
   }
 
+  // Bound RPC work if a reference account has an unusually large history.
+  // Never claim a payment was absent merely because the newest page was full.
   return null;
 }
