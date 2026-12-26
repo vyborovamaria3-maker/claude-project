@@ -80,13 +80,22 @@ export function validateManifest(manifest, root, tracked = []) {
   for (const file of tracked.filter(file => /(^|\/)(package\.json|pyproject\.toml|Cargo\.toml|go\.mod)$/.test(file))) {
     if (!covered.has(file)) throw new Error(`Uncovered workspace: ${file}`);
   }
+  const componentById = new Map(manifest.components.map(component => [component.id, component]));
+  for (const component of manifest.components) {
+    if (component.dependsOn !== undefined && !Array.isArray(component.dependsOn)) {
+      throw new Error('Invalid component dependencies: ' + component.id);
+    }
+    if ((component.dependsOn ?? []).some(id => !ids.has(id))) {
+      throw new Error('Unknown component dependency: ' + component.id);
+    }
+  }
   const componentState = new Map();
   const visitComponent = id => {
     const state = componentState.get(id);
     if (state === 'visiting') throw new Error(`Component dependency cycle: ${id}`);
     if (state === 'visited') return;
     componentState.set(id, 'visiting');
-    const component = manifest.components.find(item => item.id === id);
+    const component = componentById.get(id);
     for (const dependency of component.dependsOn ?? []) visitComponent(dependency);
     componentState.set(id, 'visited');
   };
@@ -117,7 +126,6 @@ export function validateManifest(manifest, root, tracked = []) {
   }
   for (const component of manifest.components) {
     if (!manifest.checks.some(check => check.component === component.id)) throw new Error(`Component has no check: ${component.id}`);
-    if ((component.dependsOn ?? []).some(id => !ids.has(id))) throw new Error('Unknown component dependency');
   }
   for (const check of manifest.checks) {
     if ((check.requires ?? []).some(id => !checkIds.has(id) || manifest.checks.findIndex(item => item.id === id) >= manifest.checks.indexOf(check))) throw new Error('Check dependencies must refer to an earlier check');
