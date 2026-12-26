@@ -235,3 +235,19 @@ Recovery evidence clarification:
 PR #392 remains OPEN/DRAFT and stacked on #391. No review submissions or review threads are recorded for #392. The 28 manifest components still have `UNASSIGNED` reviewers. T09–T11 and T13–T28 remain unexecuted/planned in the master task register; real staging, payment/provider, off-host/host-reboot, RPO/RTO and soak evidence remain outstanding.
 
 No merge, production migration, live payment/provider operation or deployment was performed. **Release remains NO-GO.**
+
+## Exact-head recovery qualification — 2026-12-26 16:08 UTC
+
+For implementation SHA `f9cb78ccf7b039ae8ec3f40a422d919026eb4e79`, the ARCH-02 workflow `51971851487` completed all four disposable-fixture jobs successfully:
+- Synthetic PG16, PG17 and SQLite WAL full restore, including corruption rejection — PASS (job `160688365702`; all seven steps completed successfully).
+- PG16/PG17 role isolation and backup restore — PASS (job `160688365962`).
+- Port-aware SSH host-pin negative regressions — PASS (job `160688365966`).
+- Large-object backup ACL refresh and restore — PASS (job `160688366007`).
+
+This closes the exact-head *synthetic CI rehearsal* gap previously recorded for ARCH-02. It does **not** close operational recovery: independent off-host backup persistence, target-host restore, host reboot recovery, measured/approved RPO/RTO and post-restore application smoke remain outstanding. T12 remains IN PROGRESS; T40/T41 remain PLANNED.
+
+The same SHA's overall CI snapshot remains 29 success / 1 in progress / 0 failure / 0 cancelled. The remaining job is Production Compose/Docker/deploy scripts: Telegram Bot production image build is in progress; its HIGH/CRITICAL scan and final non-root runtime verification are pending.
+
+PR #392 remains OPEN/DRAFT, stacked on #391. No review submissions or inline review threads are recorded; all 28 manifest components still have reviewer `UNASSIGNED`. T04 effective branch governance, T09-T11 staging/data qualification, T14 MFA/Redis, T16-T19 payment acceptance, T23 live source evidence, T35 independent review, T36-T39 load/soak, and T40-T43 final acceptance remain open.
+
+No merge, production deployment, live payment/provider operation or live migration was performed. **Release remains NO-GO.**
