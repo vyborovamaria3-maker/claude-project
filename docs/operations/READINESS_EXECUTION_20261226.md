@@ -164,3 +164,20 @@ Exact-head validation for candidate `8755b0746c608d135702550c8cd4c0105a97c8a0`:
 Next safe work: finish the five exact-head jobs, then request independent review for #391 and #392 and confirm effective branch rules with repository owner/admin access. Do not merge either stacked PR, deploy, run production migrations, or use live payment/provider accounts without the corresponding approval and isolated environment.
 
 **Release decision remains NO-GO.**
+
+
+## PR overlap and integration sequencing — 2026-12-26 15:05 UTC
+
+PR/file-scope reconciliation:
+- #391 is a documentation-only parent candidate (3 files: `docs/CODEX_PROGRESS.md`, `docs/operations/MASTER_IMPLEMENTATION_PREDEPLOY_PLAN_20261226.md`, `docs/operations/MASTER_PREDEPLOY_TASKS_20261226.csv`). It targets `integration/release-candidate-20261217` and remains OPEN/DRAFT, with no submitted reviews or review threads.
+- #390 is OPEN/DRAFT against the same integration branch and changes `docs/CODEX_PROGRESS.md` plus `x-collector/tests/social-metric-outbox.test.ts`; no submitted reviews or review threads.
+- #387 is OPEN/READY against `main`, changing `intelligence/src/validation.ts` and `intelligence/tests/validation.test.mjs`; no submitted reviews or review threads.
+- #386 is OPEN/READY against `main`, changing the Memecoin/SolSub backup scripts, workflows, runbook and ignore files; no submitted reviews or review threads.
+- PR #392 already contains the corresponding paths from #390, #387 and #386 (including X Collector metric tests, Intelligence validation, backup scripts/workflows/runbook). Treat those PRs as overlapping source candidates, not independent changes to merge blindly. Verify exact patch equivalence and provenance before closing or retargeting any PR; no PR was closed or retargeted in this step.
+- #392 remains stacked on #391's exact head/base SHA. Preserve that parent relationship until #391 is reviewed and integrated into the intended integration branch, then reconcile #392 against the updated base and rerun exact-head CI. Do not merge #392 independently or retarget it straight to main.
+
+Exact-head CI snapshot for #392 head `77acdcf6ea4f105e96c5437b85f8da173f3418f8` at 15:05 UTC: **6 success / 9 in progress / 15 queued / 0 failure / 0 cancelled**. Completed successes include Control Center regression/Compose, SolSub backup/restore, Windows predeploy contract, web, Python, and AI gateway foundation. The remaining matrix is still running; this snapshot is not a pass.
+
+All four PRs (#391, #390, #387, #386) have no submitted reviews and no review threads at this check. PRs #391/#390 are draft; #387/#386 are ready-for-review but unreviewed. Mergeability metadata alone is not review approval or release acceptance.
+
+**Release remains NO-GO.** No PR was merged, closed, retargeted, or deployed.
