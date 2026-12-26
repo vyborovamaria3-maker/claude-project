@@ -118,3 +118,20 @@ PR #363/#369/#386/#387 расходятся с кандидатом; целик�
 - unittest skipped=N теперь распознаётся runner так же, как Node/pytest skips. Это не допускает ложный PASS при пропусках новых Python checks.
 
 Логи: `work/predeploy/2026-12-26T13-43-11-467Z-12248/admin-tests.log` и `work/predeploy/2026-12-26T13-46-22-378Z-7960/python-intelligence-tests.log`. Manifest содержит 28 компонентов/64 checks; новый CI включает Python data fixtures и Mini App frontend typecheck/tests. Fresh head CI остаётся обязательным. Статус релиза **NO-GO**.
+
+
+## Exact-head CI evidence — implementation candidate e0baefd
+
+Проверка GitHub commit checks для SHA `e0baefd7abf3f29229d78c3eaee5148f779731a`: **30/30 completed success, 0 failure, 0 cancelled, 0 pending**. PR #392 остаётся open/draft; это не merge approval и не release GO.
+
+Подтверждённые workflow/job evidence на exact head:
+
+- POTAPoff predeploy gate: все 5 jobs PASS — Production Compose/Dockerfiles/deploy scripts; frontend typecheck/regressions/build; Control Center regression/Compose; backend/Twitter/Alembic; Qwen/Intelligence typecheck/tests/build.
+- Production Compose/image job: production Compose и Subscription/Memecoin Compose validation PASS; read-only PostgreSQL role provisioner, SQL delimiter guard, least-privilege/ownership guard и rollback SHA tracking PASS. Backend, frontend и Telegram Bot production images собраны; HIGH/CRITICAL scans PASS. Backend runtime без build-only Python tooling; Telegram Bot final image проверен на non-root identity.
+- Security Gates: frontend security, secret scan, backend security, legacy Mini App security, Subscription API security, Mini App user-upsert regressions и Subscription outbox PostgreSQL rehearsal PASS. Subscription API typecheck, API security regressions, non-root image smoke test, image scan и production dependency audit PASS.
+- Predeploy foundation: workflow lint, Linux/Windows contract, shared-utils, Python data, Mini App frontend/backend/bot, AI gateway, contracts и db-common jobs PASS; foundation aggregator PASS.
+- Дополнительные изолированные контуры: PostgreSQL 17 preprovisioned Admin DML-only startup PASS; ARCH-02 SSH pin negatives, PG16/PG17 full restore, SQLite WAL restore, role isolation и large-object backup ACL refresh/restore PASS; mobile-user smoke PASS.
+
+Ограничение области доказательств: это exact-head CI и disposable/synthetic fixture evidence. Release manifest по-прежнему содержит 28 компонентов и 64 обязательные проверки; 30 GitHub checks не означают, что все 64 release checks квалифицированы. Browser acceptance через целевой ingress/TLS, staging-live provider/account checks, реальные payment flows, off-host recovery, host reboot/RPO/RTO, production environment/domain/registry digest policy и независимое reviewer approval остаются не подтверждены или BLOCKED. Никаких production migrations, live payments, external source logins или deployment этим прогоном не выполнялось.
+
+**Release decision остаётся NO-GO.** Следующий допустимый этап — подготовить изолированный staging с закреплёнными image digests и явным владельцем/доступом к целевому окружению; live действия не выполнять до подтверждения владельца и безопасного тестового контура.
