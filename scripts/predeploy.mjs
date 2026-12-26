@@ -264,8 +264,17 @@ export async function executeCheck(check, component, { root, output, python = 'p
     ...(skipped && status === 'NOT RUN' ? { reason: 'Required tests were skipped; no successful certification.' } : {}) };
 }
 
-export function releaseDecision(checks, { dirty, supportedRuntime }) {
-  return !dirty && supportedRuntime && checks.length > 0 && checks.every(check => check.status === 'PASS') ? 'GO' : 'NO-GO';
+export function releaseDecision(checks, { dirty, supportedRuntime, requiredCheckIds }) {
+  if (!Array.isArray(requiredCheckIds) || !requiredCheckIds.length) return 'NO-GO';
+  const required = new Set(requiredCheckIds);
+  if (required.size !== requiredCheckIds.length || checks.length !== required.size) return 'NO-GO';
+  const seen = new Set();
+  for (const check of checks) {
+    if (!check || typeof check.id !== 'string' || !required.has(check.id) || seen.has(check.id)) return 'NO-GO';
+    seen.add(check.id);
+  }
+  return !dirty && supportedRuntime && seen.size === required.size && checks.every(check => check.status === 'PASS')
+    ? 'GO' : 'NO-GO';
 }
 
 export async function main(argv = process.argv.slice(2), { root = ROOT } = {}) {
@@ -323,7 +332,7 @@ export async function main(argv = process.argv.slice(2), { root = ROOT } = {}) {
   const dirty = dirtyBefore || dirtyAfter || sha !== shaAfter;
   const report = { schemaVersion: 1, sha, shaAfter, dirty, dirtyBefore, dirtyAfter, node: process.versions.node, supportedRuntime,
     manifestSha256: createHash('sha256').update(raw).digest('hex'), atUtc: new Date().toISOString(),
-    profile, partial: Boolean(only), scopeStatus, releaseDecision: releaseDecision(results, { dirty, supportedRuntime }),
+    profile, partial: Boolean(only), scopeStatus, releaseDecision: releaseDecision(results, { dirty, supportedRuntime, requiredCheckIds: manifest.checks.filter(check => check.required).map(check => check.id) }),
     components: manifest.components.length, checks: results };
   fs.writeFileSync(path.join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
   const markdown = [`# Predeploy report`, ``, `SHA: ${sha}; dirty: ${dirty}; Node: ${process.versions.node}`,
