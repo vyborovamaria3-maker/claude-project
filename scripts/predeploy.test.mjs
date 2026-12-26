@@ -45,6 +45,19 @@ test('manifest rejects an uncovered workspace, duplicate check and arbitrary com
   assert.throws(() => validateManifest(injection, root), /not allowlisted/);
 });
 
+test('manifest rejects malformed profile, component and check dependency fields', t => {
+  const { root, manifest } = fixture(t);
+  const profiles = structuredClone(manifest);
+  profiles.profiles = ['offline', 'offline'];
+  assert.throws(() => validateManifest(profiles, root), /Invalid release manifest/);
+  const component = structuredClone(manifest);
+  component.components[0].manifests = 'package.json';
+  assert.throws(() => validateManifest(component, root), /Invalid component manifest fields/);
+  const requires = structuredClone(manifest);
+  requires.checks[0].requires = 'fixture-check';
+  assert.throws(() => validateManifest(requires, root), /Invalid check dependencies/);
+});
+
 test('manifest rejects unknown and malformed component dependencies before traversal', t => {
   const { root, manifest } = fixture(t);
   const unknown = structuredClone(manifest);
