@@ -60,10 +60,10 @@ bot.command("cancel", async (ctx) => {
   }
 
   await prisma.subscription.updateMany({
-    where: { userId: user.id, status: SubscriptionStatus.ACTIVE },
+    where: { userId: user.id, status: SubscriptionStatus.ACTIVE, endsAt: { gt: new Date() } },
     data: { status: SubscriptionStatus.CANCELED }
   });
-  await ctx.reply("Your subscription is canceled. Renew anytime from the Mini App.", openAppKeyboard);
+  await ctx.reply("Subscription canceled. Any current paid access remains available until the end of its paid period. Renew anytime from the Mini App.", openAppKeyboard);
 });
 
 bot.catch((error) => {

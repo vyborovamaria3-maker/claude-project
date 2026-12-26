@@ -1,15 +1,15 @@
-const ACCESS_TOKEN_KEY = "potapoff.access_token";
-
-export function getAccessToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(ACCESS_TOKEN_KEY);
+export function clearLegacyAuthStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    for (const key of ["potapoff.access_token", "potapoff.auth_meta", "jwt_token"]) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage restrictions must not prevent cookie-based login or logout.
+  }
 }
 
 export function authHeaders(extra: HeadersInit = {}): HeadersInit {
-  const headers = new Headers(extra);
-  const token = getAccessToken();
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
-  return headers;
+  // Same-origin requests carry the HttpOnly session cookie automatically.
+  return new Headers(extra);
 }
