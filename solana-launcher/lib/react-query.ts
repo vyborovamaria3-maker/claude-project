@@ -178,8 +178,9 @@ export function useQuery<TData>({
   queryKey,
   queryFn,
   initialData,
-  staleTime = 0,
-  refetchOnMount = "always",
+  // Keep tab data warm across navigation; stale data refreshes in the background.
+  staleTime = 30_000,
+  refetchOnMount = true,
   refetchOnWindowFocus = false,
 }: UseQueryOptions<TData>): UseQueryResult<TData> {
   const client = useQueryClient();
