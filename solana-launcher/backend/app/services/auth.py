@@ -89,9 +89,23 @@ def build_telegram_secret(bot_token: str) -> bytes:
 
 
 def parse_telegram_init_data(init_data: str) -> dict[str, str]:
-    items = dict(parse_qsl(init_data, keep_blank_values=True))
-    if not items:
+    if not init_data or len(init_data) > 4096:
+        raise ValueError("init_data has an invalid length")
+    pairs = parse_qsl(
+        init_data,
+        keep_blank_values=True,
+        strict_parsing=True,
+        max_num_fields=32,
+        separator="&",
+    )
+    if not pairs:
         raise ValueError("init_data is empty")
+
+    items: dict[str, str] = {}
+    for key, value in pairs:
+        if not key or key in items:
+            raise ValueError("init_data contains duplicate or empty fields")
+        items[key] = value
     return items
 
 
@@ -109,11 +123,19 @@ def verify_telegram_init_data(
     if auth_date_raw is None:
         raise ValueError("Missing auth_date")
     try:
-        auth_date = datetime.fromtimestamp(int(auth_date_raw), tz=UTC)
-    except (TypeError, ValueError) as exc:
+        auth_timestamp = int(auth_date_raw)
+        if auth_timestamp <= 0:
+            raise ValueError
+        auth_date = datetime.fromtimestamp(auth_timestamp, tz=UTC)
+    except (TypeError, ValueError, OverflowError, OSError) as exc:
         raise ValueError("Invalid auth_date") from exc
 
-    if _utcnow() - auth_date > timedelta(hours=max_age_hours):
+    now = _utcnow()
+    # Telegram auth_date is issued by Telegram. Reject future timestamps as well
+    # as stale payloads; a small skew allowance avoids clock-boundary failures.
+    if auth_date > now + timedelta(seconds=30):
+        raise ValueError("init_data auth_date is in the future")
+    if now - auth_date > timedelta(hours=max_age_hours):
         raise ValueError("init_data is too old")
 
     data_check_string = "\n".join(f"{key}={value}" for key, value in sorted(items.items()))
@@ -127,7 +149,15 @@ def verify_telegram_init_data(
     user_raw = items.get("user")
     if not user_raw:
         raise ValueError("Missing user")
-    user_data = json.loads(user_raw)
+    try:
+        user_data = json.loads(user_raw)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Invalid Telegram user payload") from exc
+    if not isinstance(user_data, dict):
+        raise ValueError("Invalid Telegram user payload")
+    user_id = user_data.get("id")
+    if isinstance(user_id, bool) or not isinstance(user_id, int) or user_id <= 0:
+        raise ValueError("Invalid Telegram user id")
     return user_data, items
 
 
