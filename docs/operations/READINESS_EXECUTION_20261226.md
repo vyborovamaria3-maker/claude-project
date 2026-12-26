@@ -197,3 +197,26 @@ This is a completed **GitHub CI matrix for this exact SHA**, not release accepta
 Next gate: obtain an independent reviewer and repository-owner confirmation of effective governance, review/integrate parent PR #391 into its intended integration branch, reconcile PR #392's stacked base, and run exact-head CI again after any rebase. Then execute authorized staging-live and recovery checks with disposable/test accounts and recorded evidence. No production deployment or migration is authorized by this CI result.
 
 **Release decision remains NO-GO.**
+
+## Exact-head progress update — 2026-12-26 15:55 UTC
+
+Current implementation head: `e6d0bc494d329d950ef262e3ad29dcac2a23b12a`.
+
+Latest GitHub check-run snapshot for this exact SHA: **15 success / 12 in progress / 3 queued / 0 failure / 0 cancelled**. This is a live snapshot, not a completed CI matrix.
+
+Additional verified disposable-fixture evidence:
+- Admin PostgreSQL 17 preprovisioned DML-only runtime rehearsal: PASS (Admin Control Center CI job).
+- PostgreSQL 16/17 role isolation and backup restore rehearsal: PASS.
+- Large-object backup ACL refresh and restore: PASS; log marker `LARGE_OBJECT_BACKUP_GRANT_AND_RESTORE_OK`.
+- Port-aware SSH host-pin negative regressions: PASS.
+- PostgreSQL 16/17 + SQLite WAL full restore remains IN PROGRESS; the WAL-aware backup primitive and locked SQLite runtime setup passed, while complete backup/isolated restore/corruption rejection is still running.
+
+Other current jobs:
+- Production Compose validation and PostgreSQL provisioner SQL guards passed; least-privilege role rehearsal is running, followed by image build/scan/runtime checks.
+- Backend syntax and migration graph, including execution under isolated non-superuser migration role, passed; Twitter/KOL/migration regression tests remain running.
+- Control Center regression, PG17 DML-only startup, Compose validation and container/security jobs passed.
+- Backend security, legacy Mini App security, legacy user-upsert tests and secret scan passed; subscription security/outbox and frontend security remain in progress.
+
+Evidence is limited to exact-head CI and disposable/synthetic fixtures. It does not qualify target staging, real payment/provider flows, off-host recovery, host reboot/RPO/RTO, 24-hour soak, effective branch protection, or independent review. The 28 component reviewers remain UNASSIGNED and the release manifest still contains 64 required checks, including manual gates.
+
+PR #391 and #392 remain OPEN/DRAFT; #392 remains stacked on #391. No PR merge, production migration, live payment, external source login, or deployment was performed. **Release remains NO-GO.**
