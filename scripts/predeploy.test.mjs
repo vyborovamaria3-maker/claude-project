@@ -157,13 +157,22 @@ test('timeout stops the owned child process and records FAIL', async t => {
   assert.match(result.reason, /timed out/);
 });
 
-test('release GO requires every required result, clean source and the supported runtime', () => {
-  const ready = { dirty: false, supportedRuntime: true };
+test('release GO requires exact coverage of every required check, clean source and the supported runtime', () => {
+  const requiredCheckIds = ['backend-tests', 'payment-rehearsal'];
+  const ready = { dirty: false, supportedRuntime: true, requiredCheckIds };
+  const passed = [
+    { id: 'backend-tests', status: 'PASS' },
+    { id: 'payment-rehearsal', status: 'PASS' },
+  ];
   assert.equal(releaseDecision([], ready), 'NO-GO');
-  assert.equal(releaseDecision([{ status: 'PASS' }, { status: 'NOT RUN' }], ready), 'NO-GO');
-  assert.equal(releaseDecision([{ status: 'PASS' }], { ...ready, dirty: true }), 'NO-GO');
-  assert.equal(releaseDecision([{ status: 'PASS' }], { ...ready, supportedRuntime: false }), 'NO-GO');
-  assert.equal(releaseDecision([{ status: 'PASS' }], ready), 'GO');
+  assert.equal(releaseDecision([{ id: 'backend-tests', status: 'PASS' }], ready), 'NO-GO');
+  assert.equal(releaseDecision([...passed, passed[0]], ready), 'NO-GO');
+  assert.equal(releaseDecision([...passed, { id: 'unlisted-check', status: 'PASS' }], ready), 'NO-GO');
+  assert.equal(releaseDecision([{ id: 'backend-tests', status: 'PASS' }, { id: 'payment-rehearsal', status: 'NOT RUN' }], ready), 'NO-GO');
+  assert.equal(releaseDecision(passed, { ...ready, dirty: true }), 'NO-GO');
+  assert.equal(releaseDecision(passed, { ...ready, supportedRuntime: false }), 'NO-GO');
+  assert.equal(releaseDecision(passed, ready), 'GO');
+  assert.equal(releaseDecision(passed, { dirty: false, supportedRuntime: true }), 'NO-GO');
   assert.match(redact('postgresql://user:fixture-password@127.0.0.1/db'), /REDACTED/);
 });
 
