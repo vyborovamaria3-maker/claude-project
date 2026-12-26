@@ -151,3 +151,16 @@ Evidence sampled from completed jobs:
 Release manifest remains 28 components / 64 required checks. A green 30-check GitHub matrix is not evidence that all 64 release checks are accepted. Target staging/domain/TLS, provider/account live checks, real payment lifecycle, off-host recovery, host reboot/RPO/RTO, load/24h soak, production registry/digest policy and independent reviewer approval remain unqualified or blocked. No deployment, production migration, live payment or external provider login was performed.
 
 **Release decision: NO-GO.** Next gate is parent PR #391 review/merge into the intended integration branch, followed by reconciliation and a fresh exact-head CI on #392. Only then proceed with authorized isolated staging qualification; do not skip independent review or production safeguards.
+
+
+## Governance and current CI evidence — 2026-12-26 14:55 UTC
+
+Exact-head validation for candidate `8755b0746c608d135702550c8cd4c0105a97c8a0`:
+- GitHub check-runs: **25 success / 5 in progress / 0 failure / 0 cancelled** at 14:55 UTC. Remaining active jobs are frontend typecheck, production Compose/frontend image build, Subscription API non-root image smoke, PostgreSQL monitoring browser setup, and accessibility/performance browser smoke. This is not a completed matrix yet.
+- PR #392 remains OPEN/DRAFT, base `docs/full-software-predeploy-plan-20261226`; PR #391 remains OPEN/DRAFT, base `integration/release-candidate-20261217`. #392 is stacked on #391's head. Neither PR has submitted reviews; #391 has no issue comments at this check.
+- Main branch reports `protected=true` at SHA `3a77eebf2efb174e6ee885bc43071a02301f5ac9`. The branch metadata exposes seven required status contexts: `hygiene`, `secret-scan`, `frontend-security`, `backend-security`, `subscription-service-security`, `legacy-miniapp-security`, and `intelligence-tests`, enforced for non-admins. The direct branch-protection endpoint returned 403 to this integration; effective PR-review rules and bypass actors are therefore **not independently verified**. Do not claim a negative merge-gate test has passed.
+- Manifest remains 28 components / 64 required checks. T01/T02/T03/T05-T08 are IN PROGRESS; T04 is BLOCKED pending independent governance evidence; T09-T44 remain PLANNED or dependency-blocked. Local/disposable Docker and CI evidence does not establish a configured target staging host, TLS ingress, secrets ownership, provider accounts, real payment acceptance, off-host recovery, host reboot/RPO/RTO, load/24h soak, or independent reviewer approval.
+
+Next safe work: finish the five exact-head jobs, then request independent review for #391 and #392 and confirm effective branch rules with repository owner/admin access. Do not merge either stacked PR, deploy, run production migrations, or use live payment/provider accounts without the corresponding approval and isolated environment.
+
+**Release decision remains NO-GO.**
