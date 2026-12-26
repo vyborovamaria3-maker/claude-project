@@ -220,3 +220,18 @@ Other current jobs:
 Evidence is limited to exact-head CI and disposable/synthetic fixtures. It does not qualify target staging, real payment/provider flows, off-host recovery, host reboot/RPO/RTO, 24-hour soak, effective branch protection, or independent review. The 28 component reviewers remain UNASSIGNED and the release manifest still contains 64 required checks, including manual gates.
 
 PR #391 and #392 remain OPEN/DRAFT; #392 remains stacked on #391. No PR merge, production migration, live payment, external source login, or deployment was performed. **Release remains NO-GO.**
+
+## Exact-head continuation — 2026-12-26 15:59 UTC
+
+Current branch head remains `6711fdaccd1b558858e16863e407825515835472` (PR #392).
+
+Fresh check-run snapshot for this exact SHA: **5 success / 5 in progress / 20 queued / 0 failure / 0 cancelled**. Newly completed successes include Intelligence foundation, Shared DB adapters, Shared contracts, Runtime Contract, and repository hygiene. The transactional outbox adapters and verified-source-to-Intelligence integration workflows also completed successfully; these are workflow-level results, not a completed full release matrix.
+
+Recovery evidence clarification:
+- The earlier ARCH-02 run on the prior implementation SHA `e6d0bc494d329d950ef262e3ad29dcac2a23b12a` completed all four disposable jobs successfully: PG16/PG17 + SQLite WAL backup/restore and corruption rejection, role isolation, large-object ACL/restore, and port-aware SSH pin regressions.
+- The full-restore job explicitly logged `SQLITE_BACKUP_OK`, `BACKUP_RESTORE_VERIFIED isolated=true`, `SYNTHETIC_RESTORE_TEST_OK product_pg admin_pg blockchain_sqlite_wal intelligence_sqlite_wal`, plus rejection of corrupted archives, incomplete manifests, symlinked sources and missing databases.
+- The corresponding ARCH-02 workflow for the current SHA `6711fdaccd1b558858e16863e407825515835472` has been created but its jobs are queued at this snapshot. Therefore prior-SHA evidence is useful regression evidence, but exact-head recovery is **not yet re-confirmed**.
+
+PR #392 remains OPEN/DRAFT and stacked on #391. No review submissions or review threads are recorded for #392. The 28 manifest components still have `UNASSIGNED` reviewers. T09–T11 and T13–T28 remain unexecuted/planned in the master task register; real staging, payment/provider, off-host/host-reboot, RPO/RTO and soak evidence remain outstanding.
+
+No merge, production migration, live payment/provider operation or deployment was performed. **Release remains NO-GO.**
