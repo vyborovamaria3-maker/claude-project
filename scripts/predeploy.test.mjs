@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { withinRoot, validateManifest, cleanEnvironment, executeCheck, releaseDecision, skipCount, redact, main } from './predeploy.mjs';
+import { withinRoot, withinRootForCreate, validateManifest, cleanEnvironment, executeCheck, releaseDecision, skipCount, redact, main } from './predeploy.mjs';
 
 function fixture(t, script = 'console.log("fixture passed");') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'predeploy-regression-'));
@@ -19,6 +19,17 @@ function fixture(t, script = 'console.log("fixture passed");') {
   const manifest = { schemaVersion: 1, supportedNodeMajor: 22, profiles: ['offline'], components: [component], checks: [check] };
   return { root, output, component, check, manifest };
 }
+
+test('output directories cannot escape through traversal or an existing symlink ancestor', t => {
+  const { root } = fixture(t);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'predeploy-output-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  assert.throws(() => withinRootForCreate(root, '../outside/report'), /Path escapes repository/);
+  const link = path.join(root, 'external-output');
+  fs.symlinkSync(outside, link, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => withinRootForCreate(root, 'external-output/nested/report'), /symlink outside repository/);
+  assert.equal(withinRootForCreate(root, 'work/predeploy/report'), path.join(root, 'work', 'predeploy', 'report'));
+});
 
 test('manifest rejects an uncovered workspace, duplicate check and arbitrary command arguments', t => {
   const { root, manifest } = fixture(t);
