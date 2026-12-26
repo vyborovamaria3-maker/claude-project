@@ -6,6 +6,35 @@ type Context = { params: Promise<{ path: string[] }> };
 const PRIVATE_HEADERS = { "Cache-Control": "private, no-store" };
 const GET_PATHS = /^(telegram\/(session\/status|channels|calls|top-callers)|social\/token\/[1-9A-HJ-NP-Za-km-z]{32,44})$/;
 const POST_PATHS = /^(telegram\/(scan|monitor\/start|monitor\/stop|calls\/evaluate)|social\/x\/refresh\/[1-9A-HJ-NP-Za-km-z]{32,44})$/;
+const MAX_BODY_BYTES = 64_000;
+
+async function readPostBody(request: NextRequest): Promise<string | NextResponse> {
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) {
+    void request.body?.cancel().catch(() => undefined);
+    return NextResponse.json({ detail: "Request too large" }, { status: 413, headers: PRIVATE_HEADERS });
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        return NextResponse.json({ detail: "Request too large" }, { status: 413, headers: PRIVATE_HEADERS });
+      }
+      chunks.push(part.value);
+    }
+    return Buffer.concat(chunks, size).toString("utf8");
+  } catch {
+    return NextResponse.json({ detail: "Invalid request body" }, { status: 400, headers: PRIVATE_HEADERS });
+  } finally {
+    reader.releaseLock();
+  }
+}
 
 async function handle(request: NextRequest, context: Context) {
   const resource = (await context.params).path.join("/");
@@ -19,10 +48,8 @@ async function handle(request: NextRequest, context: Context) {
   const token = request.cookies.get("potapoff_access_token")?.value;
   if (!token) return NextResponse.json({ detail: "Authentication required" }, { status: 401, headers: PRIVATE_HEADERS });
 
-  const body = request.method === "POST" ? await request.text() : undefined;
-  if (body && Buffer.byteLength(body) > 64_000) {
-    return NextResponse.json({ detail: "Request too large" }, { status: 413, headers: PRIVATE_HEADERS });
-  }
+  const body = request.method === "POST" ? await readPostBody(request) : undefined;
+  if (body instanceof NextResponse) return body;
   try {
     const upstream = await fetch(
       `${getBackendBaseUrl().replace(/\/$/, "")}/api/v1/${resource}${request.nextUrl.search}`,

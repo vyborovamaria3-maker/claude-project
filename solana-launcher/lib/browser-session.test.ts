@@ -97,6 +97,16 @@ describe("browser server sessions", () => {
 });
 
 describe("same-origin social intelligence proxy", () => {
+  function streamedPost(stream: ReadableStream<Uint8Array>, headers: Record<string, string> = {}) {
+    const init = {
+      method: "POST",
+      headers: { origin, cookie: `potapoff_access_token=${session}`, ...headers },
+      body: stream, duplex: "half" as const,
+    };
+    const request = new NextRequest(`${origin}/api/social-intelligence/telegram/scan`, init);
+    return { request, context: { params: Promise.resolve({ path: ["telegram", "scan"] }) } };
+  }
+
   it("forwards the cookie as server-only authorization and retains query/status semantics", async () => {
     const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ items: [] }));
     const { request, context } = socialRequest("telegram/channels");
@@ -134,5 +144,71 @@ describe("same-origin social intelligence proxy", () => {
     const response = await socialGet(request, context);
     expect(response.status).toBe(503);
     expect(await response.text()).not.toContain(session);
+  });
+
+  const uploadHeaders: Record<string, string>[] = [{}, { "content-length": "2" }];
+  it.each(uploadHeaders)(
+    "stops an oversized stream without draining it or contacting the backend (%j)", async (headers) => {
+      const upstream = vi.spyOn(globalThis, "fetch");
+      const cancel = vi.fn();
+      let chunksRead = 0;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          chunksRead++;
+          if (chunksRead > 2) throw new Error("An oversized upload must not be drained");
+          controller.enqueue(new Uint8Array(32_001));
+        },
+        cancel,
+      }, { highWaterMark: 0 });
+      const { request, context } = streamedPost(stream, headers);
+      const response = await socialPost(request, context);
+      expect(response.status).toBe(413);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(chunksRead).toBe(2);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(upstream).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects an oversized declared length before reading any chunks", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch");
+    const pull = vi.fn();
+    const cancel = vi.fn();
+    const { request, context } = streamedPost(new ReadableStream<Uint8Array>({ pull, cancel }, {
+      highWaterMark: 0,
+    }), { "content-length": "64001" });
+    expect((await socialPost(request, context)).status).toBe(413);
+    expect(pull).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("preserves split UTF-8 at the exact byte limit", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ ok: true }));
+    const json = JSON.stringify({ message: "€".repeat(21_000) });
+    const body = json + " ".repeat(64_000 - Buffer.byteLength(json));
+    const encoded = new TextEncoder().encode(body);
+    const split = encoded.indexOf(0xe2) + 1;
+    const stream = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(encoded.slice(0, split));
+      controller.enqueue(encoded.slice(split));
+      controller.close();
+    } });
+    const { request, context } = streamedPost(stream);
+    expect((await socialPost(request, context)).status).toBe(200);
+    expect(upstream.mock.calls[0]![1]?.body).toBe(body);
+  });
+
+  it("rejects interrupted uploads without disclosing stream errors", async () => {
+    const upstream = vi.spyOn(globalThis, "fetch");
+    const stream = new ReadableStream<Uint8Array>({ start(controller) {
+      controller.error(new Error(`private transport detail ${session}`));
+    } });
+    const { request, context } = streamedPost(stream);
+    const response = await socialPost(request, context);
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain(session);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(upstream).not.toHaveBeenCalled();
   });
 });

@@ -101,11 +101,26 @@ try {
   assert.equal((await request("/api/social-intelligence/auth/register-password", { cookie })).status, 404);
   assert.equal(backendCalls, calls);
 
+  assert.equal((await request("/api/social-intelligence/telegram/scan", {
+    method: "POST", cookie, body: { message: "x".repeat(64_001) },
+  })).status, 413);
+  const chunked = await fetch(`${base}/api/social-intelligence/telegram/scan`, {
+    method: "POST", duplex: "half",
+    headers: { origin: base, "sec-fetch-site": "same-origin", cookie, "content-type": "application/json" },
+    body: new ReadableStream({ start(controller) {
+      controller.enqueue(new Uint8Array(32_001));
+      controller.enqueue(new Uint8Array(32_001));
+      controller.close();
+    } }),
+  });
+  assert.equal(chunked.status, 413);
+  assert.equal(backendCalls, calls, "Oversized uploads must not reach the backend");
+
   const logout = await request("/api/v1/auth/logout", { method: "POST", cookie });
   assert.equal(logout.status, 200);
   assert.match(logout.headers.get("set-cookie"), /Max-Age=0/i);
   assert.equal((await request("/api/social-intelligence/telegram/channels?limit=10")).status, 401);
-  console.log("SESSION_HTTP_SMOKE_OK login cookie, protected read, scope/origin checks and logout");
+  console.log("SESSION_HTTP_SMOKE_OK login cookie, protected read, scope/origin checks, upload bounds and logout");
 } catch (error) {
   console.error(logs);
   throw error;
