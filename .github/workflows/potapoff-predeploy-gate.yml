@@ -15,6 +15,8 @@ on:
       - "admin-site/**"
       - "memecoin-intelligence/**"
       - "solana-subscription-service/**"
+      - "x-collector/compose.reply.yml"
+      - "scripts/check-compose-logging.mjs"
       - ".github/scripts/test-readonly-source-roles.sh"
       - ".github/scripts/test-potapoff-role-provisioner.sh"
       - ".github/scripts/test-admin-deploy-sha.sh"
@@ -250,6 +252,8 @@ jobs:
           node-version: "22"
       - name: Verify Compose down preserves named volumes by default
         run: node --test solana-launcher/scripts/compose-command-safety.test.mjs
+      - name: Verify container log rotation in all Compose profiles
+        run: node scripts/check-compose-logging.mjs
       - name: Prepare non-secret Compose validation environment
         run: |
           cat > solana-launcher/.env.server <<'EOF'
