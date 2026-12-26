@@ -43,6 +43,8 @@ test('manifest rejects an uncovered workspace, duplicate check and arbitrary com
   injection.checks[0].args = undefined;
   injection.checks[0].operation = 'npm:db:reset';
   assert.throws(() => validateManifest(injection, root), /not allowlisted/);
+  injection.checks[0].operation = 'python:redis-auth';
+  assert.throws(() => validateManifest(injection, root), /owned database fixture/);
 });
 
 test('manifest rejects malformed profile, component and check dependency fields', t => {

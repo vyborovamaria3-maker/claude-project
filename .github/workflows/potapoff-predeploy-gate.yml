@@ -18,6 +18,7 @@ on:
       - ".github/scripts/test-readonly-source-roles.sh"
       - ".github/scripts/test-potapoff-role-provisioner.sh"
       - ".github/scripts/test-admin-deploy-sha.sh"
+      - ".github/scripts/test-shared-auth-redis.py"
       - ".github/workflows/potapoff-predeploy-gate.yml"
       - ".github/workflows/potapoff-production.yml"
       - ".github/workflows/potapoff-release-images.yml"
@@ -101,6 +102,10 @@ jobs:
           tests/test_subscriptions.py
           tests/test_subscription_settings_api.py
           tests/test_subscription_settings_update_schema.py
+      - name: Rehearse shared authentication quotas, process restart and Redis outage
+        run: |
+          docker pull redis:7-alpine
+          python .github/scripts/test-shared-auth-redis.py --run-disposable
 
   frontend:
     name: Frontend typecheck, regressions and build

@@ -27,6 +27,7 @@ const pythonOperations = {
   'admin-tests': ['-m', 'unittest', 'discover', '-s', 'admin-site/tests', '-v'],
   'intelligence-prepare': ['scripts/predeploy-python-fixtures.py'],
   'intelligence-tests': ['scripts/verify_intelligence.py'],
+  'redis-auth': ['.github/scripts/test-shared-auth-redis.py', '--run-disposable'],
 };
 
 export function withinRoot(root, relative) {
@@ -130,7 +131,7 @@ export function validateManifest(manifest, root, tracked = []) {
       throw new Error('Invalid check dependencies: ' + check.id);
     }
     if (check.args !== undefined) throw new Error('Arbitrary command arguments are not allowed');
-    if (['python:alembic-migrate', 'npm:prisma:deploy', 'python:intelligence-prepare'].includes(check.operation) && check.profile !== 'isolated-db') throw new Error('Migrations require an owned database fixture');
+    if (['python:alembic-migrate', 'npm:prisma:deploy', 'python:intelligence-prepare', 'python:redis-auth'].includes(check.operation) && check.profile !== 'isolated-db') throw new Error('Migrations require an owned database fixture');
     const component = manifest.components.find(item => item.id === check.component);
     const cwd = withinRoot(root, check.cwd ?? component.path);
     if (check.operation === 'manual') {
@@ -230,6 +231,15 @@ export async function executeCheck(check, component, { root, output, python = 'p
   const home = fs.mkdtempSync(path.join(root, 'work', 'pd-'));
   const env = { ...cleanEnvironment(parentEnv, home), ...(check.profile === 'isolated-db' ? fixture.envByComponent[component.id] : {}) };
   env.PYTHON = python;
+  if (check.operation === 'python:redis-auth') {
+    // Pass only the already verified local engine address, never its user
+    // config/credentials. The helper owns and checks its separate Redis fixture.
+    const context = JSON.parse(execFileSync('docker', ['context', 'inspect', fixture.context],
+      { encoding: 'utf8', windowsHide: true }))[0];
+    const endpoint = context.Endpoints?.docker?.Host ?? '';
+    if (!/^(npipe|unix):\/\//.test(endpoint)) throw new Error('Redis fixture requires the verified local Docker endpoint');
+    env.PREDEPLOY_DOCKER_ENDPOINT = endpoint;
+  }
   let text = '';
   let timedOut = false;
   let tooLarge = false;

@@ -53,7 +53,7 @@ PR #363/#369/#386/#387 расходятся с кандидатом; целик�
 
 ## Реализованный predeploy foundation
 
-`release-manifest.json`: 28 компонентов, 64 обязательные проверки. `scripts/predeploy.mjs`: фиксированный allowlist операций, чистый env и отдельный HOME/TEMP, защита от реального .env, прямой spawn без shell, timeout/остановка дочернего дерева, санитизация логов, учёт skipped, JSON/Markdown report с SHA/dirty/Node/manifest hash. Частичный PASS не означает release GO. Browser/live/recovery без соответствующего harness/evidence остаются BLOCKED; для disposable PostgreSQL добавлен отдельный guarded harness.
+`release-manifest.json`: 28 компонентов, 65 обязательных проверок. `scripts/predeploy.mjs`: фиксированный allowlist операций, чистый env и отдельный HOME/TEMP, защита от реального .env, прямой spawn без shell, timeout/остановка дочернего дерева, санитизация логов, учёт skipped, JSON/Markdown report с SHA/dirty/Node/manifest hash. Частичный PASS не означает release GO. Browser/live/recovery без соответствующего harness/evidence остаются BLOCKED; для disposable PostgreSQL добавлен отдельный guarded harness.
 
 Тринадцать проверок runner и fixture guard прошли, включая отказ от release GO, если успешная команда изменила исходники или HEAD. На Node 22.24 выполнены runtime contract, predeploy regressions, release policy и четыре shared-library check. Windows-сбой слишком длинного временного Git пути устранён коротким приватным scratch-каталогом и ограниченным process-local core.longpaths; для bash выбран Git for Windows. Новая CI foundation проверяет Windows/Linux и shared lockfiles; полный production gate ещё не завершён.
 
@@ -299,3 +299,16 @@ The release manifest still contains 28 components and 64 required checks; indepe
 - Admin backup/restore contract расширен до 9 таблиц и 24 critical columns; synthetic restore обязан вернуть TOTP и limiter rows. Fresh full-recovery CI требуется после изменения schema contract.
 
 Итог локально: **176 Admin tests PASS, 0 skipped**, включая HTTP/two-instance/concurrency/outage/cutover regressions; **17 runner/fixture tests PASS** после синхронизации remote improvements. Log: `work/predeploy/2026-12-26T16-59-57-125Z-8492/admin-tests.log`. Новая миграция production не запускалась. T14 остаётся IN PROGRESS; staging ingress, API Redis outage и процессы реального целевого окружения не квалифицированы. Общий release decision — **NO-GO**.
+
+
+## Реальный Redis shared-auth rehearsal
+
+Добавлен обязательный check `launcher-api-shared-redis`: manifest теперь **28 компонентов / 65 checks**. Он запускается только в isolated-db profile после проверки локального Docker fixture context. В отдельный процесс передаётся только local engine address; Docker config/ambient credentials не наследуются. Сам harness создаёт Redis из зафиксированного local image ID, с уникальными container/network labels, 128 MiB memory cap, read-only rootfs/tmpfs и портом только 127.0.0.1:55440. Удаляются только ресурсы с проверенным ownership; реальные dotenv files блокируют запуск.
+
+С настоящим Redis 7 прошли:
+
+- ровно 3 разрешения из 16 параллельных запросов двух API limiter instances, с действующим TTL;
+- отдельный новый Python process видит уже исчерпанный лимит (HTTP 429);
+- после реальной остановки своего Redis fixture оба limiter instances отказывают; production auth helper возвращает HTTP 503 + Retry-After, без memory fallback и без Redis credentials в response.
+
+Прогон через общий runner: PASS, log `work/predeploy/2026-12-26T17-10-58-735Z-18400/launcher-api-shared-redis.log`. Проверка добавлена в backend predeploy CI. Redis server restart/restore и host-level rollout не подтверждены этим тестом: restart phase относится к API process. Вместе с Admin PG replay/limiter tests это закрывает важную synthetic часть T14; staging acceptance и полный release GO остаются незакрытыми.

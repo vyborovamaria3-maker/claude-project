@@ -843,6 +843,15 @@
       ]
     },
     {
+      "id": "launcher-api-shared-redis",
+      "component": "launcher-api",
+      "cwd": ".",
+      "profile": "isolated-db",
+      "operation": "python:redis-auth",
+      "required": true,
+      "timeoutSeconds": 180
+    },
+    {
       "id": "x-collector-tests",
       "component": "x-collector",
       "profile": "browser",
