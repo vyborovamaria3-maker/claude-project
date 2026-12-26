@@ -44,6 +44,22 @@ export function withinRoot(root, relative) {
   return resolved;
 }
 
+export function withinRootForCreate(root, relative) {
+  const resolved = withinRoot(root, relative);
+  const realRoot = fs.realpathSync(root);
+  let ancestor = resolved;
+  while (!fs.existsSync(ancestor)) {
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) throw new Error('Output parent does not exist inside repository');
+    ancestor = parent;
+  }
+  const realAncestor = fs.realpathSync(ancestor);
+  if (realAncestor !== realRoot && !realAncestor.startsWith(realRoot + path.sep)) {
+    throw new Error('Output path traverses a symlink outside repository');
+  }
+  return resolved;
+}
+
 export function validateManifest(manifest, root, tracked = []) {
   if (manifest.schemaVersion !== 1 || manifest.supportedNodeMajor !== 22 ||
       !Array.isArray(manifest.components) || !manifest.components.length ||
@@ -237,8 +253,10 @@ export async function main(argv = process.argv.slice(2), { root = ROOT } = {}) {
   if (!['inventory', 'release', ...manifest.profiles].includes(profile)) throw new Error('Unknown profile');
   if (only?.some(id => !manifest.checks.some(check => check.id === id))) throw new Error('Unknown check ID');
   if (only?.some(id => profile !== 'release' && !manifest.checks.some(check => check.id === id && check.profile === profile))) throw new Error('Check is outside the selected profile');
-  output = path.resolve(root, output ?? path.join('work', 'predeploy', new Date().toISOString().replaceAll(/[:.]/g, '-') + '-' + process.pid));
-  if (output === root || fs.existsSync(output)) throw new Error('Output must be a new directory');
+  const requestedOutput = path.resolve(root, output ?? path.join('work', 'predeploy', new Date().toISOString().replaceAll(/[:.]/g, '-') + '-' + process.pid));
+  const relativeOutput = path.relative(root, requestedOutput).split(path.sep).join('/');
+  output = withinRootForCreate(root, relativeOutput);
+  if (output === path.resolve(root) || fs.existsSync(output)) throw new Error('Output must be a new directory');
   fs.mkdirSync(output, { recursive: true, mode: 0o700 });
   const gitOutput = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   const sha = gitOutput(['rev-parse', 'HEAD']);
