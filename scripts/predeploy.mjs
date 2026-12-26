@@ -62,15 +62,30 @@ export function withinRootForCreate(root, relative) {
 
 export function validateManifest(manifest, root, tracked = []) {
   if (manifest.schemaVersion !== 1 || manifest.supportedNodeMajor !== 22 ||
+      !Array.isArray(manifest.profiles) || !manifest.profiles.length ||
+      manifest.profiles.some(profile => typeof profile !== 'string' || !/^[a-z0-9-]+$/.test(profile)) ||
+      new Set(manifest.profiles).size !== manifest.profiles.length ||
       !Array.isArray(manifest.components) || !manifest.components.length ||
-      !Array.isArray(manifest.checks) || !manifest.checks.length) throw new Error('Invalid release manifest');
+      manifest.components.some(component => !component || typeof component !== 'object' || Array.isArray(component)) ||
+      !Array.isArray(manifest.checks) || !manifest.checks.length ||
+      manifest.checks.some(check => !check || typeof check !== 'object' || Array.isArray(check))) {
+    throw new Error('Invalid release manifest');
+  }
   const ids = new Set();
   const covered = new Set();
   for (const component of manifest.components) {
-    if (!/^[a-z0-9-]+$/.test(component.id) || ids.has(component.id)) throw new Error('Duplicate/invalid component');
+    if (typeof component.id !== 'string' || !/^[a-z0-9-]+$/.test(component.id) || ids.has(component.id)) throw new Error('Duplicate/invalid component');
     ids.add(component.id);
+    if (typeof component.path !== 'string' || !Array.isArray(component.manifests) ||
+        component.manifests.some(file => typeof file !== 'string') ||
+        (component.dependsOn !== undefined && (!Array.isArray(component.dependsOn) ||
+          component.dependsOn.some(id => typeof id !== 'string')))) {
+      throw new Error('Invalid component manifest fields: ' + component.id);
+    }
     withinRoot(root, component.path);
-    if (!component.required || !component.purpose || !component.owner || !component.reviewer) throw new Error('Incomplete component');
+    if (component.required !== true || typeof component.purpose !== 'string' || !component.purpose ||
+        typeof component.owner !== 'string' || !component.owner ||
+        typeof component.reviewer !== 'string' || !component.reviewer) throw new Error('Incomplete component');
     for (const file of component.manifests) {
       if (!fs.statSync(withinRoot(root, file)).isFile()) throw new Error(`Missing manifest: ${file}`);
       if (covered.has(file)) throw new Error(`Duplicate manifest ownership: ${file}`);
@@ -103,10 +118,16 @@ export function validateManifest(manifest, root, tracked = []) {
 
   const checkIds = new Set();
   for (const check of manifest.checks) {
-    if (!/^[a-z0-9-]+$/.test(check.id) || checkIds.has(check.id)) throw new Error('Duplicate/invalid check');
+    if (typeof check.id !== 'string' || !/^[a-z0-9-]+$/.test(check.id) || checkIds.has(check.id)) throw new Error('Duplicate/invalid check');
     checkIds.add(check.id);
-    if (!ids.has(check.component) || !manifest.profiles.includes(check.profile) || check.required !== true) throw new Error('Invalid check scope');
+    if (typeof check.component !== 'string' || !ids.has(check.component) ||
+        typeof check.profile !== 'string' || !manifest.profiles.includes(check.profile) || check.required !== true ||
+        typeof check.operation !== 'string') throw new Error('Invalid check scope');
     if (!Number.isInteger(check.timeoutSeconds) || check.timeoutSeconds < 1 || check.timeoutSeconds > 3600) throw new Error('Invalid timeout');
+    if (check.requires !== undefined && (!Array.isArray(check.requires) ||
+        check.requires.some(id => typeof id !== 'string') || new Set(check.requires).size !== check.requires.length)) {
+      throw new Error('Invalid check dependencies: ' + check.id);
+    }
     if (check.args !== undefined) throw new Error('Arbitrary command arguments are not allowed');
     if (['python:alembic-migrate', 'npm:prisma:deploy', 'python:intelligence-prepare'].includes(check.operation) && check.profile !== 'isolated-db') throw new Error('Migrations require an owned database fixture');
     const component = manifest.components.find(item => item.id === check.component);
