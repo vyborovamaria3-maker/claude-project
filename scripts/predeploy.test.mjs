@@ -45,6 +45,16 @@ test('manifest rejects an uncovered workspace, duplicate check and arbitrary com
   assert.throws(() => validateManifest(injection, root), /not allowlisted/);
 });
 
+test('manifest rejects unknown and malformed component dependencies before traversal', t => {
+  const { root, manifest } = fixture(t);
+  const unknown = structuredClone(manifest);
+  unknown.components[0].dependsOn = ['missing-component'];
+  assert.throws(() => validateManifest(unknown, root), /Unknown component dependency: fixture/);
+  const malformed = structuredClone(manifest);
+  malformed.components[0].dependsOn = 'fixture';
+  assert.throws(() => validateManifest(malformed, root), /Invalid component dependencies: fixture/);
+});
+
 test('manifest rejects cyclic component dependencies', t => {
   const { root, manifest } = fixture(t);
   const dependent = {
