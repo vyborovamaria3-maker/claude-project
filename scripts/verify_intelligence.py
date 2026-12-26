@@ -149,16 +149,20 @@ def _verify_secret_templates() -> None:
 def _verify_credential_files() -> None:
     forbidden_names = {".env"}
     forbidden_suffixes = {".pem", ".key"}
-    for path in INTELLIGENCE.rglob("*"):
-        if not path.is_file():
-            continue
-        lower = path.name.lower()
-        if (
-            path.name in forbidden_names
-            or path.suffix.lower() in forbidden_suffixes
-            or "cookies" in lower
-        ):
-            raise VerificationError(f"credential-like file found under intelligence/: {path.relative_to(ROOT)}")
+    for directory, subdirs, files in os.walk(INTELLIGENCE):
+        # Node Intelligence shares this directory with the Python worker.
+        # Installed dependency declarations such as undici's cookies.d.ts are
+        # not worker credential files. Keep the source/runtime check intact.
+        if Path(directory) == INTELLIGENCE and "node_modules" in subdirs:
+            subdirs.remove("node_modules")
+        for name in files:
+            path = Path(directory) / name
+            if not path.is_file():
+                continue
+            if (path.name in forbidden_names
+                    or path.suffix.lower() in forbidden_suffixes
+                    or "cookies" in path.name.lower()):
+                raise VerificationError(f"credential-like file found under intelligence/: {path.relative_to(ROOT)}")
 
 
 def _verify_postgres() -> None:

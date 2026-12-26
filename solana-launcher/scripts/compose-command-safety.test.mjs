@@ -55,7 +55,7 @@ function serviceSection(compose, name) {
 }
 
 test("ordinary Compose down never removes named volumes", () => {
-  assert.equal(pkg.scripts["compose:down"], "docker compose down");
+  assert.equal(pkg.scripts["compose:down"], "docker compose --file docker-compose.yml down");
   assert.doesNotMatch(pkg.scripts["compose:down"], /(^|\s)(-v|--volumes)(\s|$)/);
 });
 
@@ -63,7 +63,7 @@ test("volume deletion is separate and requires explicit confirmation", () => {
   assert.equal(pkg.scripts["compose:down:volumes"], "node scripts/compose-down-volumes.mjs");
   assert.match(destructive, /CONFIRM_DOCKER_VOLUME_DELETION/);
   assert.match(destructive, /I_UNDERSTAND/);
-  assert.match(destructive, /\["compose", "down", "--volumes"\]/);
+  assert.match(destructive, /\["compose", "--file", COMPOSE_FILE, "down", "--volumes"\]/);
 });
 
 test("admin runtime env is generated from the explicit allowlist and mode 0600", async () => {

@@ -5,7 +5,6 @@ import {
   realizedPnl,
   pnlChartData,
   masterWallet,
-  currentUser,
 } from "./mockData";
 
 export async function fetchTrending() {
@@ -33,10 +32,7 @@ export async function fetchMasterWallet() {
   return masterWallet;
 }
 
-export async function fetchCurrentUser() {
-  // TODO: return (await fetch("/api/me")).json();
-  return currentUser;
-}
+export { fetchCurrentUser } from "./clientAuth";
 
 // PumpPortal API for token creation with cashback option
 // Based on: https://pumpportal.fun/creation/

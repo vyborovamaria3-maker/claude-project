@@ -28,10 +28,42 @@ test("training outcomes observed after holdout starts are rejected",()=>{
   rows[70]={...rows[70],outcomeObservedAt:"2026-10-10T06:00:00.000Z"};
   assert.throws(()=>evaluateTemporalHoldout(rows),/holdout_train_outcomes_cross_split_boundary/);
 });
-test("repeated tokens are rejected as dependent samples",()=>{
+test("repeated tokens collapse into one dependence-aware episode per token",()=>{
   const rows=cohort();
   rows[100]={...rows[100],canonicalTokenId:rows[0].canonicalTokenId};
-  assert.throws(()=>evaluateTemporalHoldout(rows),/dependent_observations/);
+  const result=evaluateTemporalHoldout(rows);
+  assert.equal(result.inputRowCount,120);
+  assert.equal(result.uniqueTokenCount,119);
+  assert.equal(result.clusterCount,119);
+  assert.equal(result.effectiveSampleSize,119);
+});
+test("holdout uses UTC instants and days regardless of offset representation or input order",()=>{
+  const rows=cohort();
+  // The same instant crosses a date boundary in its source timezone.
+  const offset=stamp=>new Date(Date.parse(stamp)+14*3600000).toISOString().replace("Z","+14:00");
+  const represented=rows.map(row=>({...row,signalAt:offset(row.signalAt),
+    outcomeAt:offset(row.outcomeAt),outcomeObservedAt:offset(row.outcomeObservedAt)}));
+  // This later episode sorts before the original when compared as raw text.
+  represented.push({...rows[0],signalAt:"2026-10-01T11:30:00-01:00"});
+  const expected=evaluateTemporalHoldout([...rows, {...rows[0],signalAt:"2026-10-01T12:30:00Z"}]);
+  assert.deepEqual(evaluateTemporalHoldout(represented.reverse()),expected);
+});
+test("conflicting observations for the same token and instant fail closed in either input order",()=>{
+  const rows=cohort();
+  for(const field of ["score","selected","outcome","outcomeAt","outcomeObservedAt"]){
+    const conflicting={...rows[0],signalAt:"2026-10-01T14:00:00+02:00",
+      [field]:field==="score"?0.5:field==="selected"?false:field==="outcome"?false:
+        field==="outcomeAt"?"2026-10-01T13:30:00Z":"2026-10-01T15:00:00Z"};
+    for(const input of [[...rows,conflicting],[conflicting,...rows]])
+      assert.throws(()=>evaluateTemporalHoldout(input),/holdout_conflicting_observations/);
+  }
+});
+test("identical observations collapse but cannot manufacture an effective sample size",()=>{
+  const rows=cohort();
+  assert.deepEqual(evaluateTemporalHoldout([...rows, {...rows[0]}]).rows,
+    evaluateTemporalHoldout(rows).rows);
+  assert.throws(()=>evaluateTemporalHoldout(Array.from({length:40},()=>({...rows[0]}))),
+    /holdout_insufficient_effective_samples/);
 });
 test("insufficient controls cannot validate",()=>{
   const rows=cohort().map(row=>row.signalAt.startsWith("2026-10-1")?

@@ -1,5 +1,12 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-memecoin}
@@ -16,6 +23,7 @@ services:
       retries: 20
 
   redis:
+    logging: *default-logging
     image: redis:7-alpine
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
@@ -29,6 +37,7 @@ services:
       retries: 20
 
   api:
+    logging: *default-logging
     build: .
     command: npm run dev:api
     env_file: .env
@@ -43,6 +52,7 @@ services:
       redis: { condition: service_healthy }
 
   worker:
+    logging: *default-logging
     build: .
     command: npm run dev:worker
     env_file: .env
@@ -56,6 +66,7 @@ services:
       redis: { condition: service_healthy }
 
   web:
+    logging: *default-logging
     build: .
     command: npm run dev:web -- --host 0.0.0.0
     environment:
@@ -65,6 +76,7 @@ services:
     depends_on: [api]
 
   qwen:
+    logging: *default-logging
     profiles: ["ai"]
     build: ./ai/qwen-service
     environment:

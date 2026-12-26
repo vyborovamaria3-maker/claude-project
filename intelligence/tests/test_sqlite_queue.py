@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -52,7 +53,7 @@ class SQLiteJobQueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "runtime.sqlite3"
             with SQLiteJobQueue(path):
-                with sqlite3.connect(path) as reader:
+                with closing(sqlite3.connect(path)) as reader:
                     mode = reader.execute("PRAGMA journal_mode").fetchone()
                     self.assertIsNotNone(mode)
                     assert mode is not None

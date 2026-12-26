@@ -122,6 +122,7 @@ jobs:
             solana-launcher/scripts/backup-production.sh \
             solana-launcher/scripts/verify-backup-restore.sh \
             solana-launcher/scripts/postgres-role-restoration-fingerprint.sql \
+            solana-launcher/scripts/grant-postgres-large-object-backup-access.sql \
             solana-launcher/scripts/provision-postgres-roles.sql \
             solana-launcher/scripts/healthcheck-production.sh \
             solana-launcher/scripts/deploy-production.sh \
@@ -193,6 +194,7 @@ jobs:
           "${SSH[@]}" "set -euo pipefail
             docker manifest inspect 'ghcr.io/vyborovamaria3-maker/claude-project/backend:${RELEASE_SHA}' >/dev/null
             docker manifest inspect 'ghcr.io/vyborovamaria3-maker/claude-project/frontend:${RELEASE_SHA}' >/dev/null
+            docker manifest inspect 'ghcr.io/vyborovamaria3-maker/claude-project/telegram-bot:${RELEASE_SHA}' >/dev/null
             echo RELEASE_IMAGES_OK"
 
       - name: Stage admin Control Center release

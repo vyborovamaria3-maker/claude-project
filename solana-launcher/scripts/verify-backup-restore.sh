@@ -192,7 +192,7 @@ for source in postgres admin-postgres; do
   if [[ "$source" == postgres ]]; then
     required_data_tables=(alembic_version users tokens wallets)
   else
-    required_data_tables=(admin_audit feature_flags admin_background_tasks admin_security_sessions)
+    required_data_tables=(admin_audit feature_flags alerts analysis_parameter_overrides revoked_admin_sessions admin_background_tasks admin_security_sessions admin_totp_steps admin_auth_attempts)
   fi
   for table in "${required_data_tables[@]}"; do
     if ! grep -Fq "TABLE DATA public $table " <<< "$toc"; then
@@ -245,10 +245,15 @@ for source in postgres admin-postgres; do
        WHERE table_schema='public' AND (
         (table_name='admin_audit' AND column_name IN ('id','action')) OR
         (table_name='feature_flags' AND column_name IN ('name','enabled')) OR
+        (table_name='alerts' AND column_name IN ('id','level','status')) OR
+        (table_name='analysis_parameter_overrides' AND column_name IN ('domain','key','enabled','deleted')) OR
         (table_name='admin_background_tasks' AND column_name IN ('id','state')) OR
-        (table_name='admin_security_sessions' AND column_name IN ('nonce','username'))
+        (table_name='admin_security_sessions' AND column_name IN ('nonce','username')) OR
+        (table_name='revoked_admin_sessions' AND column_name IN ('nonce','expires_at','revoked_at')) OR
+        (table_name='admin_totp_steps' AND column_name IN ('username','last_step','accepted_at')) OR
+        (table_name='admin_auth_attempts' AND column_name IN ('key','attempts','expires_at'))
        )")"
-    [[ "$schema_contract" == 8 ]] || {
+    [[ "$schema_contract" == 24 ]] || {
       echo "Restored Admin database lacks critical application schema" >&2
       exit 1
     }
@@ -274,6 +279,26 @@ for source in postgres admin-postgres; do
       exit 1
     }
     echo "DISPOSABLE_PG_FIXTURE_ROW_OK source=$source"
+    if [[ "$source" == admin-postgres ]]; then
+      admin_state_rows="$(docker exec "$container" psql -h 127.0.0.1 -U postgres \
+        -d "$db" -X -Atq -v ON_ERROR_STOP=1 -c "
+        SELECT
+          (SELECT count(*) FROM public.alerts
+            WHERE level='info' AND status='open') +
+          (SELECT count(*) FROM public.analysis_parameter_overrides
+            WHERE domain='ci' AND key='fixture' AND enabled AND NOT deleted) +
+          (SELECT count(*) FROM public.revoked_admin_sessions
+            WHERE nonce='ci-revoked') +
+          (SELECT count(*) FROM public.admin_totp_steps
+            WHERE username='ci-admin' AND last_step=100) +
+          (SELECT count(*) FROM public.admin_auth_attempts
+            WHERE key='ci-auth' AND attempts=2)")"
+      [[ "$admin_state_rows" == 5 ]] || {
+        echo "Representative Admin PostgreSQL state rows were not restored" >&2
+        exit 1
+      }
+      echo "DISPOSABLE_ADMIN_STATE_ROWS_RESTORED_OK"
+    fi
   fi
 
   # Verify that every owned ascending ID sequence will generate a value above

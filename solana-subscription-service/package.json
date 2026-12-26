@@ -14,9 +14,11 @@
   ],
   "scripts": {
     "dev": "concurrently -n api,web,bot -c cyan,green,magenta \"npm run dev -w @solsub/api\" \"npm run dev -w @solsub/web\" \"npm run dev -w @solsub/bot\"",
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build -w @solsub/shared && npm run build -w @solsub/api && npm run build -w @solsub/web && npm run build -w @solsub/bot",
+    "pretypecheck": "npm run build -w @solsub/shared && npm run prisma:generate",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
+    "pretest": "npm run build -w @solsub/shared",
     "test": "npm run test --workspaces --if-present",
     "prisma:generate": "npm run prisma:generate -w @solsub/api",
     "prisma:migrate": "npm run prisma:migrate -w @solsub/api",

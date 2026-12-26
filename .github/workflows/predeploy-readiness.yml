@@ -1,0 +1,195 @@
+name: Predeploy readiness foundation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: predeploy-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workflow-lint:
+    name: predeploy-workflow-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Validate GitHub Actions semantics with a pinned tool
+        run: |
+          set -Eeuo pipefail
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl --fail --location --retry 3 --output "$archive" https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/actionlint"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/actionlint" actionlint
+          "$RUNNER_TEMP/actionlint/actionlint" -shellcheck= -pyflakes=
+
+  contract:
+    name: predeploy-contract (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.24.0'
+      - name: Test fail-closed execution and credential isolation
+        run: npm run predeploy:test
+      - name: Validate complete workspace inventory without external activity
+        run: node scripts/predeploy.mjs --profile inventory --output work/predeploy-inventory
+      - name: Verify primary UI routing and preserved legacy boundary
+        run: node scripts/predeploy.mjs --profile offline --only legacy-frontend-boundary --output work/predeploy-legacy
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: predeploy-inventory-${{ matrix.os }}
+          path: |
+            work/predeploy-inventory/report.*
+            work/predeploy-legacy/report.*
+            work/predeploy-legacy/*.log
+          if-no-files-found: error
+          retention-days: 7
+
+  foundation:
+    name: predeploy-foundation (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [contracts, db-common, shared-utils, ai-gateway]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: packages/${{ matrix.component }}/package-lock.json
+      - name: Install reviewed locked dependencies
+        run: npm ci --prefix packages/${{ matrix.component }} --ignore-scripts --no-audit --no-fund
+      - name: Execute the scoped check with a clean environment
+        run: node scripts/predeploy.mjs --profile offline --only ${{ matrix.component }}-check --output work/predeploy-foundation
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: predeploy-foundation-${{ matrix.component }}
+          path: |
+            work/predeploy-foundation/report.*
+            work/predeploy-foundation/*.log
+          if-no-files-found: error
+          retention-days: 7
+
+  miniapp:
+    name: predeploy-miniapp (${{ matrix.component }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: backend-new
+            checks: miniapp-backend-new-build,miniapp-upsert
+          - component: frontend
+            checks: miniapp-frontend-typecheck,miniapp-frontend-tests,miniapp-frontend-build
+          - component: bot
+            checks: miniapp-bot-build,miniapp-bot-tests
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.24.0'
+          cache: npm
+          cache-dependency-path: telegram-miniapp/${{ matrix.component }}/package-lock.json
+      - name: Install locked dependencies; generation is an explicit build step
+        run: npm ci --prefix telegram-miniapp/${{ matrix.component }} --ignore-scripts --no-audit --no-fund
+      - name: Check the complete Mini App component with no live credentials
+        run: node scripts/predeploy.mjs --profile offline --only ${{ matrix.checks }} --output work/predeploy-miniapp
+      - name: Audit production dependencies
+        run: npm audit --prefix telegram-miniapp/${{ matrix.component }} --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: predeploy-miniapp-${{ matrix.component }}
+          path: |
+            work/predeploy-miniapp/report.*
+            work/predeploy-miniapp/*.log
+          if-no-files-found: error
+          retention-days: 7
+
+  python-data:
+    name: predeploy-python-data
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22.24.0'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Install declared Admin and Python Intelligence dependencies
+        run: python -m pip install -r admin-site/requirements.txt -r intelligence/requirements.txt
+      - name: Create a separately labelled local PostgreSQL fixture
+        run: |
+          set -Eeuo pipefail
+          docker pull postgres:16-alpine
+          node scripts/predeploy-fixtures.mjs start
+          record="$(find work/predeploy-fixtures -maxdepth 1 -type f -name '*.json' -print -quit)"
+          test -n "$record"
+          echo "FIXTURE_RECORD=$record" >> "$GITHUB_ENV"
+      - name: Execute all Admin and Python Intelligence unit/PG regressions without credentials
+        run: node scripts/predeploy.mjs --profile isolated-db --fixture-env "$FIXTURE_RECORD" --python python --only admin-tests,python-intelligence-fixture-prepare,python-intelligence-tests --output work/predeploy-python
+      - name: Remove only the verified owned container and network
+        if: always() && env.FIXTURE_RECORD != ''
+        run: node scripts/predeploy-fixtures.mjs stop "$FIXTURE_RECORD"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: predeploy-python-data
+          path: |
+            work/predeploy-python/report.*
+            work/predeploy-python/*.log
+          if-no-files-found: error
+          retention-days: 7
+
+  foundation-gate:
+    name: predeploy-foundation-gate
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [workflow-lint, contract, foundation, miniapp, python-data]
+    steps:
+      - name: Require every foundation job; this is not production acceptance
+        env:
+          CONTRACT_RESULT: ${{ needs.contract.result }}
+          FOUNDATION_RESULT: ${{ needs.foundation.result }}
+          MINIAPP_RESULT: ${{ needs.miniapp.result }}
+          WORKFLOW_RESULT: ${{ needs.workflow-lint.result }}
+          PYTHON_RESULT: ${{ needs.python-data.result }}
+        run: |
+          test "$CONTRACT_RESULT" = success
+          test "$FOUNDATION_RESULT" = success
+          test "$MINIAPP_RESULT" = success
+          test "$WORKFLOW_RESULT" = success
+          test "$PYTHON_RESULT" = success
+          echo 'Foundation passed. Full release readiness still requires the complete release manifest and operator evidence.'

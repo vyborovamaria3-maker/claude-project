@@ -24,6 +24,8 @@ TABLES = (
     "analysis_parameter_overrides",
     "admin_background_tasks",
     "admin_security_sessions",
+    "admin_totp_steps",
+    "admin_auth_attempts",
 )
 INDEXES = (
     "ix_admin_audit_created",
@@ -37,6 +39,7 @@ INDEXES = (
     "ix_admin_tasks_owner_created",
     "ix_admin_security_sessions_expires",
     "ix_admin_security_sessions_user_expires",
+    "ix_admin_auth_attempts_expires",
 )
 
 
@@ -47,6 +50,12 @@ INDEXES = (
 # PostgreSQL format_type() uses 'timestamp with time zone' for TIMESTAMPTZ.
 _T = "timestamp with time zone"
 SCHEMA_COLUMNS = {
+    "admin_totp_steps": (
+        ("username", "text", True), ("last_step", "bigint", True), ("accepted_at", "bigint", True),
+    ),
+    "admin_auth_attempts": (
+        ("key", "text", True), ("attempts", "integer", True), ("expires_at", "bigint", True),
+    ),
     "admin_audit": (
         ("id", "bigint", True), ("created_at", _T, True),
         ("username", "text", False), ("ip_address", "text", False),
@@ -111,6 +120,8 @@ SCHEMA_DEFAULTS = {
 }
 
 PRIMARY_KEYS = {
+    "admin_totp_steps": ("username",),
+    "admin_auth_attempts": ("key",),
     "admin_audit": ("id",),
     "revoked_admin_sessions": ("nonce",),
     "feature_flags": ("name",),
@@ -121,6 +132,7 @@ PRIMARY_KEYS = {
 }
 # (owning table, index key expressions, optional partial predicate)
 INDEX_CONTRACT = {
+    "ix_admin_auth_attempts_expires": ("admin_auth_attempts", ("expires_at",), None),
     "ix_admin_audit_created": ("admin_audit", ("created_at DESC",), None),
     "ix_admin_audit_action_created": ("admin_audit", ("action", "created_at DESC"), None),
     "ix_revoked_admin_sessions_expires": ("revoked_admin_sessions", ("expires_at",), None),

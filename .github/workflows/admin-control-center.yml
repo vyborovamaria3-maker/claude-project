@@ -170,6 +170,25 @@ jobs:
 
       - name: Build Control Center image
         run: docker build --pull -t potapoff-control-center:${{ github.sha }} admin-site
+      - name: Verify the provisioner resolves application imports in the actual non-root image
+        run: |
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --entrypoint python potapoff-control-center:${{ github.sha }} -I -c '
+          import runpy
+          import psycopg
+          entry = runpy.run_path("/app/scripts/provision_admin_postgres.py", run_name="fixture_provisioner")
+          try:
+              entry["provision_schema"](
+                  migrator_dsn="invalid-connection-without-equals",
+                  runtime_dsn="invalid-connection-without-equals",
+                  app_user="fixture_app", migrator_user="fixture_migrator", backup_user="fixture_backup",
+              )
+          except psycopg.ProgrammingError:
+              print("PROVISIONER_IMAGE_IMPORT_OK")
+          else:
+              raise AssertionError("Invalid fixture conninfo was accepted")
+          '
 
       - name: Scan image for HIGH/CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

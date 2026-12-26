@@ -10,10 +10,15 @@ from __future__ import annotations
 
 import os
 import re
+import sys
+from pathlib import Path
 from typing import Any
 
 import psycopg
 from psycopg import sql
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 ROLE_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 PASSWORD_RE = re.compile(r"^[A-Fa-f0-9]{64}$")

@@ -130,9 +130,11 @@ Until that approval, merging release-workflow corrections can still publish imag
 ## 8. Unified recovery set and source-to-consumer rehearsal — 2026-10-31 (Draft PR #212)
 
 This section supersedes the historical statements above that the central
-POTAPoff backup omitted SQLite stores. The integrated Draft branch keeps the
-two independent SQLite databases distinct and includes both in one recovery
-set alongside the two PostgreSQL dumps.
+POTAPoff backup omitted SQLite stores. The candidate bundle keeps the
+Blockchain and Python Intelligence SQLite databases distinct. Admin operational
+state is authoritative in PostgreSQL for the checked-in production entrypoint;
+its legacy SQLite file is a conditional migration source, not a third live
+SQLite recovery artifact. See the Admin PostgreSQL recovery contract below.
 
 ### Central POTAPoff backup contents
 
@@ -161,8 +163,10 @@ is unique per backup and is cleaned on success or failure.
 
 `verify-backup-restore.sh` verifies the complete manifest, restores both
 PostgreSQL custom-format dumps into a network-isolated disposable container,
-and independently restores/checks copies of both SQLite files. The synthetic
-ARCH-02 rehearsal additionally:
+and independently restores/checks copies of the two SQLite files. The candidate
+extends the Admin PostgreSQL schema contract and representative fixture rows;
+it does not add an unconditional Admin SQLite backup. The synthetic ARCH-02
+rehearsal additionally:
 - keeps both the Blockchain SQLite writer and Python Intelligence SQLite
   writer open with committed rows still in WAL and confirms that both rows
   survive their respective Online Backup API snapshots;
@@ -175,7 +179,8 @@ ARCH-02 rehearsal additionally:
 
 These are disposable CI fixtures. They do not prove a real host backup,
 off-host encrypted copy, live production restore, retention, or measured
-RPO/RTO.
+RPO/RTO. The integrated changes require exact-head CI and normal repository
+review before merge; no production migration is established by these fixtures.
 
 ### Separate Node Intelligence PostgreSQL and producer integration
 
@@ -197,10 +202,17 @@ provenance, tombstone/retraction behavior, independent Blockchain evidence,
 destination commit/ACK ordering and replay behavior. It is not a live
 collection or sustained-load test.
 
-**Evidence boundary:** the combined recovery and integration work remains in
-Draft PR #212. No production server, live database, SSH secret, provider
+**Evidence boundary:** the original work was proposed in Draft PR #212; the
+current combined candidate is Draft PR #392. No production server, live database, SSH secret, provider
 account, off-host backup or deployment was accessed. Keep ARCH-02 and issue
 [#172](https://github.com/vyborovamaria3-maker/claude-project/issues/172)
 OPEN until a named operator inventories physical stores, verifies effective
 grants, creates an approved off-host backup, executes a real isolated restore,
 and records actual restore duration, RPO and RTO.
+
+
+## Admin PostgreSQL recovery contract
+
+The production Admin entrypoint uses `ADMIN_STATE_POSTGRES_DSN` and replaces the base-app SQLite audit/control stores with PostgreSQL-backed implementations. The Admin PostgreSQL dump is therefore the authoritative runtime recovery artifact when production Compose is configured as checked in. The Admin `audit.db` file is a conditional legacy/fallback migration source: deployment captures it locally before the one-time SQLite-to-PostgreSQL migration when it exists. It must not be treated as an independent live production database without host-side evidence.
+
+The recovery verifier checks the restored Admin PostgreSQL archive for the core state tables and critical columns used by audit, feature flags, alerts, analysis overrides, background tasks, security sessions and revoked sessions. The synthetic rehearsal seeds representative rows in these tables and verifies the restored schema contract. This is CI-only evidence; it does not prove that a production migration was completed or that an off-host backup exists.

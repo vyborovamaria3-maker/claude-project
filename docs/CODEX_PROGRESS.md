@@ -324,3 +324,53 @@ The social proxy now enforces its 64,000-byte upload limit while reading, reject
 ## 2026-12-26 — Full-software implementation and predeploy plan
 
 Added the [master implementation/predeploy plan](operations/MASTER_IMPLEMENTATION_PREDEPLOY_PLAN_20261226.md): 44 dependency-ordered tasks covering every application/tooling scope, a common release manifest/runner, isolated environments and migrations, auth/MFA/Redis, product-specific payment flows, source delivery, AI, browser acceptance, load/soak, off-host recovery and final GO/NO-GO. GitHub baseline rechecked: main protected at `3a77eebf`; candidate #305 at `3213586f` has 52 successful checks/one skip; separate #390 at `dc1497e7` has six successful checks. All plan tasks remain PLANNED; this documentation does not execute deployment, live verification or migrations.
+
+## 2026-12-26 — Deterministic X author-metric outbox regressions
+
+Continued from release candidate `3213586f` (52 successful GitHub checks, one conditional skip at inspection). Reproduced the reported social-metric failure with process timezone Europe/Moscow: PostgreSQL returned the correct UTC instant with a +03:00 offset, while the assertion required a +00:00 string. The test now compares instants and both UTC day boundaries across explicit database timezones UTC, America/Los_Angeles and Asia/Kathmandu. Midnight fixtures protect UTC grouping; fixed as-of dates prevent two fixtures from aging out of their windows. Nine focused source/metric outbox tests pass in each of three process timezones (UTC, Europe/Moscow, America/Los_Angeles), with no skips. Fresh locked dependencies, strict X TypeScript and targeted ESLint pass (three existing any warnings). Production collector/SQL behavior is unchanged; no live source or database was used. This follow-up requires its own CI and does not complete the release candidate's remaining review/staging/restore gates.
+
+## 2026-12-26 — Executing the full predeploy plan
+
+Started PR #391 execution in an isolated branch, carrying #390. Added a 28-component release manifest and a fail-closed scoped predeploy runner with clean child environments, guarded local Docker/PostgreSQL fixtures, migration prerequisites, sanitized evidence and explicit NO-GO for incomplete release acceptance. Added shared/Intelligence lockfiles and locked CI installs; fixed clean Mini App Prisma/Babel setup, SolSub shared build ordering, repeated PostgreSQL test isolation and explicit Python selection in XLSX smoke. Local evidence: backend 438/438, Intelligence 329/329, TG 126/126, event outbox 20/20 and SolSub 44/44 with zero skips; relevant strict checks/builds also pass. All 44 plan tasks are tracked honestly; independent review, live/staging/recovery/load/browser/desktop gates remain open. See [execution inventory and evidence](operations/READINESS_EXECUTION_20261226.md). No production deployment/migration, live login/provider/wallet operation or external message was performed.
+
+
+## 2026-12-26 — Recovery, Mini App and holdout qualification
+
+Continued #391 implementation in Draft #392 after all 40 checks passed on first head 54131a1. Integrated reviewed diffs from #363/#369/#386/#387, preserving Admin PostgreSQL authority and separate source stores. Local PG16 rehearsals verified refreshed large-object grants and exact bytes after restore, plus checksummed Memecoin/SolSub archives and negative guards. Fixed system-TOAST false nonempty detection and sidecars authorizing another filename. Temporal holdout now normalizes UTC before selecting the first token episode and rejects conflicting same-instant observations; newly failing regressions now pass, and the complete Intelligence suite is 332/332 with zero skips. Mini App bot uses an injectable ESM/native-fetch SDK, avoids import-time polling and sanitizes errors; build/3 tests and production audit (zero vulnerabilities) pass. Runner checks source/HEAD again after execution; 13 runner/fixture tests pass. Added Mini App CI and stacked-PR security gates, repaired SolSub ESLint CLI and session response ordering. Manifest now covers 28 components/61 checks. New head CI and remaining staging/recovery/review gates are still required; no production deployment or real provider/payment operation.
+
+
+## 2026-12-26 — Fail-closed CI feedback and Python fixtures
+
+Head 0913f94 passed 48 GitHub checks, including full synthetic PG16/PG17/SQLite WAL recovery, but the new Mini App audit and foundation aggregator failed on vulnerable Zod; two workflow definitions also required a context fix. Updated frontend Zod/resolver with 2 compatibility regressions, strict TS/build and zero-vulnerability production audit; corrected the invalid job env and added pinned/checksummed actionlint to validate every workflow. Admin 172 tests and Python Intelligence 217+16 tests / 4 backtest fixtures now pass locally with zero skips on guarded disposable PostgreSQL, including a separate SELECT-only reader. Fixed portable SQLite snapshot temp selection, explicit test-reader closure and a dependency-declaration false positive in the Python credential-file guard; source/runtime credential rejection remains tested. Runner recognizes unittest skipped=N. Manifest is 28 components/64 checks; new CI head remains required, release NO-GO.
+
+
+## 2026-12-26 — Primary UI scope and shared PostgreSQL MFA
+
+Repository owner selected the root Launcher UI and retained frontend/ as legacy. Preserve its client/source, rename historical Compose out of default discovery, pin ordinary and separately opt-in destructive Compose commands to the primary file, and cover the boundary with 7 passing tests. No Compose mutation executed. Synchronize remote #392 changes without dropping stricter release manifest validation or exact-coverage gating; 17 runner/fixture tests pass.
+
+Production-path PG/HTTP regressions exposed missing TOTP replay consumption in PostgresAdminSessionStore. Add an atomic persistent high-water mark and shared PostgreSQL attempt budget for login/MFA/reauth, fail closed with sanitized 503 on auth-state outage, preserve replay state during initial SQLite cutover, and expand preprovisioned restricted-role/recovery contracts. Before fix, three new PG/HTTP tests failed; after fix, 176 Admin tests pass with zero skips, including two app instances, concurrent requests, reopen, outage and migration rerun. Backup acceptance now requires 9 Admin tables / 24 critical columns and auth state rows. Fresh PG17/recovery CI is required; T14 remains IN PROGRESS and full release remains NO-GO. No deployment, production migration, real provider or payment operation.
+
+
+## 2026-12-26 — Real Redis authentication quota and outage rehearsal
+
+Add a guarded owned Redis harness and mandatory isolated-db check, bringing the release manifest to 28 components/65 checks. Real Redis Lua enforces exactly 3 of 16 concurrent attempts across two limiter instances, persists the quota into a new API Python process, and returns 429 through the actual production auth helper. Stop only the verified owned Redis container: both instances fail closed and the helper returns sanitized 503/Retry-After with no memory fallback. Local common-runner check PASS; wire the rehearsal into backend CI. No production Redis, credentials or other containers touched. T14 remains IN PROGRESS pending staging/host acceptance; release remains NO-GO.
+
+
+## 2026-12-26 — Localhost TLS staging and actual image entrypoint
+
+Owner selected localhost/test TLS for the local Docker target. Baseline 1e82474 passed all 65 GitHub checks; build three non-root production images from a clean Git archive with pinned image IDs, dedicated volumes/networks and loopback TLS ingress. First launch applied product roles/Alembic and reached API readiness, but Admin provisioner failed to import app when called as the image's standalone script. An isolated-Python/outside-cwd regression reproduced the failure; inserting the script's package root fixes it. Add a real non-root image import check to Admin CI. T02/T09 are now IN PROGRESS for the local Launcher/Admin profile; corrected images and HTTPS acceptance are pending. No production data, global certificate trust, external provider or payment operation changed.
+
+## 2026-12-26 — PR #392 local profile acceptance and storage
+
+The corrected Admin image on `1f44b72` passed loopback TLS, two-instance MFA,
+Redis outage, Chromium form and project restart checks. All 65 CI checks passed
+on that commit. See [local profile scope](operations/LOCALHOST_STAGING_20261226.md).
+The active engine uses separate storage from the offline legacy disk. Added a
+10m / three-file limit to 50 Compose services and checked ten configurations
+including the production override. Existing containers were left in place.
+
+The next changes correct the paid-login read model and use a server-verified
+session for the primary dashboard and navigation. The production build passed
+strict TypeScript, fixture HTTP and Chromium login, retry and expiry checks.
+The updated containers need a new TLS run. Verified personal analytics, other
+profiles, live integrations and independent recovery are still open. NO-GO.

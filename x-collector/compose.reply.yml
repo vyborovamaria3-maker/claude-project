@@ -10,8 +10,15 @@ x-service: &service
   depends_on:
     postgres:
       condition: service_healthy
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:16-bookworm
     restart: unless-stopped
     environment:
@@ -25,19 +32,23 @@ services:
       timeout: 3s
       retries: 20
   migrate:
+    logging: *default-logging
     <<: *service
     restart: "no"
     command: [node, dist/scripts/migrate.js]
     profiles: [setup, collector]
   api:
+    logging: *default-logging
     <<: *service
     ports: ["127.0.0.1:3002:3002"]
     command: [node, dist/scripts/reply/api.js]
   supervisor:
+    logging: *default-logging
     <<: *service
     command: [node, dist/scripts/reply/supervisor.js]
     stop_grace_period: 90s
   telegram:
+    logging: *default-logging
     <<: *service
     profiles: [telegram]
     network_mode: service:api
@@ -52,6 +63,7 @@ services:
     command: [node, dist/scripts/reply/telegram.js]
     stop_grace_period: 45s
   worker:
+    logging: *default-logging
     <<: *service
     profiles: [collector]
     command: [node, dist/scripts/worker.js]
@@ -66,6 +78,7 @@ services:
       timeout: 10s
       retries: 3
   scheduler:
+    logging: *default-logging
     <<: *service
     profiles: [collector]
     command: [node, dist/scripts/scheduler.js]
@@ -74,6 +87,7 @@ services:
       postgres: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
   dashboard:
+    logging: *default-logging
     <<: *service
     profiles: [collector]
     command: [node, dist/scripts/dashboard.js]

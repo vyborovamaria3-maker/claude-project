@@ -53,7 +53,10 @@ with zipfile.ZipFile(path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr(name, content)
 `;
 
-const candidates = process.platform === "win32" ? [["py", ["-3"]], ["python", []]] : [["python3", []], ["python", []]];
+const candidates = [
+  ...(process.env.PYTHON ? [[process.env.PYTHON, []]] : []),
+  ...(process.platform === "win32" ? [["py", ["-3"]], ["python", []]] : [["python3", []], ["python", []]]),
+];
 let created = false;
 for (const [command, prefix] of candidates) {
   const result = spawnSync(command, [...prefix, "-c", createFixture, workbookPath], { encoding: "utf8", shell: false });
