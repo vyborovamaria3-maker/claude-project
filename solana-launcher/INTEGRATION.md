@@ -1,5 +1,7 @@
 # AI Reply Guy - Интеграция с Solana Launcher
 
+> Историческое описание AI Reply Guy. Актуальный релиз использует основной Next.js UI в корне `solana-launcher` и `Dockerfile.frontend.prod`. Каталог `frontend/` и `docker-compose.legacy.yaml` сохранены как legacy; они не являются отдельным frontend текущего релиза. Локальные команды `npm run compose:up` / `compose:down` явно выбирают `docker-compose.yml`.
+
 ## 📋 Полная интеграция
 
 Этот проект полностью интегрируется в `solana-launcher` как система управления Twitter bots.
@@ -35,7 +37,7 @@
    - Real-time статус процессов
 
 6. **Docker Deployment**
-   - Полный docker-compose.yaml
+   - Полный docker-compose.legacy.yaml
    - Dockerfile для всех сервисов
    - Контейнеризация всего стека
 
@@ -50,7 +52,7 @@ solana-launcher/
 │   ├── telegram-bot/             # Telegram bot
 │   ├── frontend/                 # Next.js (встроен в launcher)
 │   ├── migrations/               # База данных
-│   ├── docker-compose.yaml       # Контейнеры
+│   ├── docker-compose.legacy.yaml       # Контейнеры
 │   └── deploy.sh                 # Запуск
 ├── app/
 │   └── settings/

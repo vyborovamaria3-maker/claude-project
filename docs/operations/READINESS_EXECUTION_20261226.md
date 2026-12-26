@@ -24,7 +24,7 @@
 | launcher-api | application | solana-launcher/backend | FastAPI, checkout and ETL | uvicorn app.main:app, celery worker, celery beat | product-pg, product-redis, rabbitmq |
 | blockchain | worker | solana-launcher/scripts | Solana evidence collectors, SQLite revisions and finality | blockchain-seed-collector.cjs, blockchain-finality-watch.cjs | chain-sqlite |
 | launcher-bot | worker | solana-launcher/telegram-bot | Launcher bot frontend | index.ts | — |
-| reply-frontend | application | solana-launcher/frontend | Separate AI reply frontend; deployment route needs confirmation | npm start | — |
+| reply-frontend | legacy | solana-launcher/frontend | Исторический API client/scaffold; пользователь подтвердил основной UI из корня Launcher | Нет release entrypoint | — |
 | wallet-tooling | tooling | solana-launcher/solana-wallet-warmup | Wallet tooling; build only, external transactions are excluded from checks | npm run build | — |
 | x-collector | application | x-collector | X observations, queue, archive, analytics and source outbox | npm run worker, npm run scheduler, npm run dashboard | x-pg |
 | tg-collector | application | tg-collector | MTProto source, history, revisions, analytics and outbox | npm run worker | tg-pg |
@@ -280,3 +280,22 @@ Other newly confirmed exact-head results include:
 ARCH-02 exact-head disposable recovery evidence remains successful for PG16/PG17 + SQLite WAL full restore/corruption rejection, role isolation, port-aware SSH host-pin regressions and large-object ACL/restore. This is not off-host target-host recovery, host reboot qualification, measured RPO/RTO, or post-restore application smoke. T12 remains IN PROGRESS.
 
 The release manifest still contains 28 components and 64 required checks; independent reviewers remain unassigned. Staging, target environment, shared MFA/Redis, live payment/provider acceptance, source live smoke, independent review, load/soak and final acceptance remain outstanding. PR #392 remains OPEN/DRAFT and stacked on #391. No merge, production deployment, live migration or real payment/provider operation was performed. **Release remains NO-GO.**
+
+
+## Primary UI и shared Admin authentication — 2026-12-26
+
+Пользователь подтвердил: в релиз входит основной UI из корня `solana-launcher`; `frontend/` остаётся legacy. Исходный API client и Dockerfile сохранены. Старый Compose переименован в `docker-compose.legacy.yaml`, поэтому default discovery не выбирает его вместо рабочего стека. npm compose up/down явно указывают текущий файл; отдельный opt-in volume-removal helper использует абсолютный путь к тому же файлу. Никаких Compose up/down или удаления volumes не выполнялось. Boundary + mocked volume-command tests: 7 PASS. Manifest по-прежнему учитывает legacy-компонент, но требует проверку границы вместо сборки отсутствующего UI.
+
+Общий offline-прогон до этого решения дал 38 PASS, 1 FAIL (неполный legacy frontend), 2 BLOCKED (manual vendor/submodule qualification). После решения legacy boundary PASS. Полный прогон был до синхронизации последних remote commits и не считается финальной сертификацией нового SHA. Логи: `work/predeploy/2026-12-26T13-48-34-909Z-6956/`; boundary: `work/predeploy/2026-12-26T13-51-08-520Z-26000/`.
+
+Прямой production-path тест Admin обнаружил отсутствие `consume_totp_step` у PostgreSQL session store: базовые SQLite MFA tests этого не покрывали. Три новые PG/HTTP regressions воспроизвели ошибки до исправления. Реализованы:
+
+- Atomic monotonic TOTP high-water mark в `admin_totp_steps`: один из восьми параллельных запросов принимается, повторный/более старый шаг отклоняется и после повторного создания store.
+- Shared atomic login/MFA/reauth attempt budget в `admin_auth_attempts`, с резервированием до проверки. Состояние переживает restart; истечение окна и очистка после успеха проверены. Используется существующая Admin PostgreSQL, отдельный Redis/broker для Admin не добавляется. Redis-backed API остаётся отдельной незакрытой частью T14.
+- PostgreSQL outage для replay/limiter даёт sanitized 503 без fallback к памяти и без DSN в ответе.
+- Два настоящих приложения Admin с отдельными локальными SQLite paths и общей PG отклоняют повтор того же MFA-кода через второй экземпляр.
+- Схема создаётся мигратором; preprovisioned DML-only contract расширен двумя таблицами/индексом. CI role rehearsal проверяет replay/limiter под restricted runtime без DDL. Нужен свежий PG17 CI на новом head; локальные unit/PG tests используют PG16.
+- Initial SQLite→PG cutover сохраняет TOTP high-water mark только монотонно; повторный deploy не перезаписывает живое PG состояние. Active sessions по-прежнему требуют нового MFA. Существующий cutover marker/fingerprint protocol сохранён.
+- Admin backup/restore contract расширен до 9 таблиц и 24 critical columns; synthetic restore обязан вернуть TOTP и limiter rows. Fresh full-recovery CI требуется после изменения schema contract.
+
+Итог локально: **176 Admin tests PASS, 0 skipped**, включая HTTP/two-instance/concurrency/outage/cutover regressions; **17 runner/fixture tests PASS** после синхронизации remote improvements. Log: `work/predeploy/2026-12-26T16-59-57-125Z-8492/admin-tests.log`. Новая миграция production не запускалась. T14 остаётся IN PROGRESS; staging ingress, API Redis outage и процессы реального целевого окружения не квалифицированы. Общий release decision — **NO-GO**.

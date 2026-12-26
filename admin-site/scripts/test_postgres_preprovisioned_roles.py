@@ -30,7 +30,7 @@ from app.postgres_schema_policy import (  # noqa: E402
     TABLES, INDEXES, require_admin_postgres_dsn,
     verify_backup_role_restricted, verify_preprovisioned_schema,
 )
-from app.postgres_security_store import PostgresAdminSessionStore  # noqa: E402
+from app.postgres_security_store import PostgresAdminSessionStore, PostgresLoginLimiter  # noqa: E402
 from app.postgres_task_queue import PostgresTaskQueue  # noqa: E402
 
 
@@ -1009,6 +1009,17 @@ def assert_runtime_restricted() -> None:
     assert any(x["name"] == "role.rehearsal" for x in control.flags())
     assert queue.metrics()["queued"] == 0
     assert security.is_revoked("nonexistent") is False
+    authenticator = "role-fixture-" + uuid.uuid4().hex
+    assert security.consume_totp_step(authenticator, 100)
+    assert not security.consume_totp_step(authenticator, 100)
+    assert not security.consume_totp_step(authenticator, 99)
+    limiter = PostgresLoginLimiter(RUNTIME, max_attempts=2)
+    assert limiter.allow(authenticator)
+    assert limiter.allow(authenticator)
+    assert not limiter.allow(authenticator)
+    limiter.clear(authenticator)
+    assert limiter.allow(authenticator)
+    assert before == schema_objects(MIGRATE), "Auth DML changed the restricted runtime schema"
 
     # A failed permission preflight must not quietly fall back to DDL.
     with psycopg.connect(MIGRATE) as db:

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { runComposeDownVolumes } from "./compose-down-volumes.mjs";
 
 test("ordinary compose:down keeps named volumes", async () => {
   const manifest = JSON.parse(
     await readFile(new URL("../package.json", import.meta.url), "utf8"),
   );
-  assert.equal(manifest.scripts["compose:down"], "docker compose down");
+  assert.equal(manifest.scripts["compose:down"], "docker compose --file docker-compose.yml down");
   assert.equal(
     manifest.scripts["compose:down:volumes"],
     "node scripts/compose-down-volumes.mjs",
@@ -48,7 +49,7 @@ test("exact opt-in runs only docker compose down --volumes", () => {
   });
   assert.equal(status, 0);
   assert.deepEqual(calls, [
-    ["docker", ["compose", "down", "--volumes"], { stdio: "inherit" }],
+    ["docker", ["compose", "--file", fileURLToPath(new URL("../docker-compose.yml", import.meta.url)), "down", "--volumes"], { stdio: "inherit" }],
   ]);
 });
 

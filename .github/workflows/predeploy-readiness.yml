@@ -51,11 +51,16 @@ jobs:
         run: npm run predeploy:test
       - name: Validate complete workspace inventory without external activity
         run: node scripts/predeploy.mjs --profile inventory --output work/predeploy-inventory
+      - name: Verify primary UI routing and preserved legacy boundary
+        run: node scripts/predeploy.mjs --profile offline --only legacy-frontend-boundary --output work/predeploy-legacy
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: predeploy-inventory-${{ matrix.os }}
-          path: work/predeploy-inventory/report.*
+          path: |
+            work/predeploy-inventory/report.*
+            work/predeploy-legacy/report.*
+            work/predeploy-legacy/*.log
           if-no-files-found: error
           retention-days: 7
 

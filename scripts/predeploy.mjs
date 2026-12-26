@@ -16,6 +16,7 @@ const nodeOperations = {
   'launcher-typecheck': ['node_modules/typescript/bin/tsc', '--noEmit'],
   'candle-syntax': ['--check', 'backend/candle-aggregator.js'],
   'session-http': ['tests/session-http-smoke.mjs'],
+  'legacy-frontend-boundary': ['--test', 'scripts/legacy-frontend-boundary.test.mjs', 'solana-launcher/scripts/compose-down-volumes.test.mjs'],
 };
 const pythonOperations = {
   'secret-scan': ['security/audit/secret-scan.py', '--mode', 'current'],

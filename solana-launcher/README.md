@@ -1,5 +1,7 @@
 # 🤖 AI Reply Guy - ПОЛНАЯ СИСТЕМА АВТОМАТИЧЕСКИХ ОТВЕТОВ В X (TWITTER)
 
+> Историческое описание AI Reply Guy. Актуальный релиз использует основной Next.js UI в корне `solana-launcher` и `Dockerfile.frontend.prod`. Каталог `frontend/` и `docker-compose.legacy.yaml` сохранены как legacy; они не являются отдельным frontend текущего релиза. Локальные команды `npm run compose:up` / `compose:down` явно выбирают `docker-compose.yml`.
+
 **2FA-ученик (2FA) - Для приложения GSD: Все, что нужно для запуска MVP**
 
 ## 📋 Обзор
@@ -99,7 +101,7 @@ ai-reply-guy/
 │   ├── app/
 │   ├── lib/
 │   └── Dockerfile
-├── docker-compose.yaml
+├── docker-compose.legacy.yaml
 └── deploy.sh
 ```
 

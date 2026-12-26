@@ -65,6 +65,13 @@ class PostgresAdminSessionStore:
                 )"""
             )
             cur.execute("CREATE INDEX IF NOT EXISTS ix_revoked_admin_sessions_expires ON revoked_admin_sessions(expires_at)")
+            cur.execute("""CREATE TABLE IF NOT EXISTS admin_totp_steps(
+                username TEXT PRIMARY KEY, last_step BIGINT NOT NULL, accepted_at BIGINT NOT NULL
+            )""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS admin_auth_attempts(
+                key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires_at BIGINT NOT NULL
+            )""")
+            cur.execute("CREATE INDEX IF NOT EXISTS ix_admin_auth_attempts_expires ON admin_auth_attempts(expires_at)")
             cur.execute("DELETE FROM admin_security_sessions WHERE expires_at<=%s", (now,))
             cur.execute("DELETE FROM revoked_admin_sessions WHERE expires_at<=%s", (now,))
 
@@ -155,6 +162,19 @@ class PostgresAdminSessionStore:
             if cur.rowcount != 1:
                 raise KeyError("Unknown admin session")
 
+    def consume_totp_step(self, username: str, step: int) -> bool:
+        """Persist one monotonic TOTP high-water mark across all instances."""
+        try:
+            with self._connect() as db, db.cursor() as cur:
+                cur.execute("""INSERT INTO admin_totp_steps(username,last_step,accepted_at)
+                    VALUES(%s,%s,%s) ON CONFLICT(username) DO UPDATE SET
+                      last_step=EXCLUDED.last_step, accepted_at=EXCLUDED.accepted_at
+                    WHERE admin_totp_steps.last_step < EXCLUDED.last_step
+                    RETURNING username""", (username, int(step), int(time.time())))
+                return cur.fetchone() is not None
+        except psycopg.Error:
+            raise HTTPException(status_code=503, detail="Admin authentication state unavailable") from None
+
     def mark_reauth(self, nonce: str, until: int) -> None:
         now = int(time.time())
         with self._connect() as db, db.cursor() as cur:
@@ -173,3 +193,47 @@ class PostgresAdminSessionStore:
                 return cur.fetchone() is not None
         except psycopg.Error:
             return False
+
+
+class PostgresLoginLimiter:
+    """Shared, atomic attempt budget using the existing Admin PostgreSQL store.
+
+    Schema is provisioned alongside PostgresAdminSessionStore. Reserve the
+    attempt in allow(), before verification, so concurrent processes cannot all
+    pass a read-only check. Success clears the bucket; failure is already counted.
+    """
+
+    def __init__(self, dsn: str, *, pool: ConnectionPool | None = None,
+                 max_attempts: int = 8, window_seconds: int = 900) -> None:
+        if max_attempts < 1 or window_seconds < 1:
+            raise ValueError("Invalid authentication attempt budget")
+        self.dsn, self.pool = dsn, pool
+        self.max_attempts, self.window_seconds = max_attempts, window_seconds
+
+    def _connect(self):
+        return pooled_connection(self.pool, self.dsn, row_factory=dict_row, connect_timeout=5)
+
+    def allow(self, key: str) -> bool:
+        now = int(time.time())
+        try:
+            with self._connect() as db, db.cursor() as cur:
+                cur.execute("DELETE FROM admin_auth_attempts WHERE expires_at<=%s", (now,))
+                cur.execute("""INSERT INTO admin_auth_attempts(key,attempts,expires_at)
+                    VALUES(%s,1,%s) ON CONFLICT(key) DO UPDATE SET
+                      attempts=admin_auth_attempts.attempts+1
+                    WHERE admin_auth_attempts.attempts < %s RETURNING key""",
+                    (key, now + self.window_seconds, self.max_attempts))
+                return cur.fetchone() is not None
+        except psycopg.Error:
+            raise HTTPException(status_code=503, detail="Admin authentication state unavailable") from None
+
+    def record_failure(self, key: str) -> None:
+        # allow() already reserved this request atomically.
+        pass
+
+    def clear(self, key: str) -> None:
+        try:
+            with self._connect() as db, db.cursor() as cur:
+                cur.execute("DELETE FROM admin_auth_attempts WHERE key=%s", (key,))
+        except psycopg.Error:
+            raise HTTPException(status_code=503, detail="Admin authentication state unavailable") from None

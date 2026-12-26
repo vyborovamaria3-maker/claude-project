@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const CONFIRMATION = "I_UNDERSTAND";
+const COMPOSE_FILE = fileURLToPath(new URL("../docker-compose.yml", import.meta.url));
 
 export function runComposeDownVolumes({
   env = process.env,
@@ -19,7 +20,7 @@ export function runComposeDownVolumes({
 
   const result = spawn(
     "docker",
-    ["compose", "down", "--volumes"],
+    ["compose", "--file", COMPOSE_FILE, "down", "--volumes"],
     { stdio: "inherit" },
   );
   if (result.error) {

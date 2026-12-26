@@ -201,11 +201,9 @@
     {
       "id": "reply-frontend",
       "path": "solana-launcher/frontend",
-      "kind": "application",
-      "purpose": "Separate AI reply frontend; deployment route needs confirmation",
-      "entrypoints": [
-        "npm start"
-      ],
+      "kind": "legacy",
+      "purpose": "Archived API client and incomplete historical UI scaffold; user confirmed primary UI is solana-launcher root",
+      "entrypoints": [],
       "stores": [],
       "dependsOn": [
         "launcher-api"
@@ -636,12 +634,13 @@
       "timeoutSeconds": 900
     },
     {
-      "id": "reply-frontend-build",
+      "id": "legacy-frontend-boundary",
       "component": "reply-frontend",
       "profile": "offline",
-      "operation": "npm:build",
+      "operation": "node:legacy-frontend-boundary",
       "required": true,
-      "timeoutSeconds": 900
+      "timeoutSeconds": 30,
+      "cwd": "."
     },
     {
       "id": "wallet-tooling-build",

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import os
 import sqlite3
 import subprocess
@@ -26,6 +28,24 @@ from app.postgres_task_queue import PostgresTaskQueue, TaskState
 
 
 class PgCompatConnectionTests(unittest.TestCase):
+    def test_auth_state_outage_fails_closed_without_private_connection_details(self) -> None:
+        from fastapi import HTTPException
+        from unittest.mock import Mock
+        from app.postgres_security_store import PostgresLoginLimiter
+        security = PostgresAdminSessionStore.__new__(PostgresAdminSessionStore)
+        limiter = PostgresLoginLimiter("postgresql://unused")
+        for store, method, args in (
+            (security, "consume_totp_step", ("fixture", 100)),
+            (limiter, "allow", ("fixture",)),
+            (limiter, "clear", ("fixture",)),
+        ):
+            with self.subTest(method=method):
+                store._connect = Mock(side_effect=psycopg.OperationalError("fixture-private-dsn"))
+                with self.assertRaises(HTTPException) as raised:
+                    getattr(store, method)(*args)
+                self.assertEqual(raised.exception.status_code, 503)
+                self.assertEqual(raised.exception.detail, "Admin authentication state unavailable")
+
     def test_close_rolls_back_before_pool_context_exit(self) -> None:
         from unittest.mock import patch
         from app import postgres_admin_state
@@ -64,6 +84,80 @@ DSN = os.getenv("ADMIN_STATE_TEST_DSN", "").strip()
 
 @unittest.skipUnless(DSN, "ADMIN_STATE_TEST_DSN is not configured")
 class PostgresSharedStateTests(unittest.TestCase):
+    def test_totp_step_is_consumed_once_across_instances_and_restart(self) -> None:
+        stores = [PostgresAdminSessionStore(DSN, ip_binding=lambda _: "", ua_binding=lambda _: "")
+                  for _ in range(2)]
+        username = "totp-" + uuid.uuid4().hex
+        try:
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                accepted = list(executor.map(
+                    lambda index: stores[index % 2].consume_totp_step(username, 100), range(8)))
+            self.assertEqual(sum(accepted), 1)
+            reopened = PostgresAdminSessionStore(DSN, ip_binding=lambda _: "", ua_binding=lambda _: "")
+            self.assertFalse(reopened.consume_totp_step(username, 100))
+            self.assertFalse(reopened.consume_totp_step(username, 99))
+            self.assertTrue(reopened.consume_totp_step(username, 101))
+        finally:
+            with psycopg.connect(DSN) as connection:
+                connection.execute("DELETE FROM admin_totp_steps WHERE username=%s", (username,))
+
+    def test_auth_attempt_budget_is_atomic_shared_and_survives_restart(self) -> None:
+        from app.postgres_security_store import PostgresLoginLimiter
+        PostgresAdminSessionStore(DSN, ip_binding=lambda _: "", ua_binding=lambda _: "")
+        limiters = [PostgresLoginLimiter(DSN, max_attempts=3, window_seconds=900) for _ in range(2)]
+        key = "auth-" + uuid.uuid4().hex
+        try:
+            with ThreadPoolExecutor(max_workers=8) as executor:
+                accepted = list(executor.map(lambda index: limiters[index % 2].allow(key), range(8)))
+            self.assertEqual(sum(accepted), 3)
+            reopened = PostgresLoginLimiter(DSN, max_attempts=3, window_seconds=900)
+            self.assertFalse(reopened.allow(key))
+            with psycopg.connect(DSN) as connection:
+                connection.execute("UPDATE admin_auth_attempts SET expires_at=0 WHERE key=%s", (key,))
+            self.assertTrue(reopened.allow(key))
+            reopened.clear(key)
+            self.assertTrue(limiters[0].allow(key))
+        finally:
+            limiters[0].clear(key)
+
+    def test_postgres_mfa_route_rejects_reuse_from_another_app(self) -> None:
+        from fastapi.testclient import TestClient
+        from unittest.mock import patch
+        from app.main_admin import create_app
+        from app.security_v2 import totp_code
+        with tempfile.TemporaryDirectory() as temporary, contextlib.ExitStack() as stack:
+            root = Path(temporary)
+            (root / "sources.json").write_text("[]", encoding="utf-8")
+            (root / "logs.json").write_text("[]", encoding="utf-8")
+            username = "mfa-" + uuid.uuid4().hex
+            secret = "JBSWY3DPEHPK3PXP"
+            stack.enter_context(patch.dict(os.environ, {
+                "ADMIN_ENVIRONMENT": "test", "ADMIN_STATE_POSTGRES_DSN": DSN,
+                "ADMIN_PG_SCHEMA_MODE": "legacy", "ADMIN_USERNAME": username,
+                "ADMIN_PASSWORD": "fixture-password", "ADMIN_SESSION_SECRET": "s" * 64,
+                "ADMIN_SECURE_COOKIE": "false", "ADMIN_REQUIRE_MFA": "true",
+                "ADMIN_TOTP_SECRET": secret, "ADMIN_REQUIRE_REAUTH": "true",
+                "ADMIN_REQUIRE_NETWORK_ALLOWLIST": "false", "ADMIN_SESSION_BIND_IP": "false",
+                "ADMIN_SESSION_BIND_USER_AGENT": "false", "SOLANA_RPC_URL": "http://localhost:8899",
+                "ADMIN_SOURCES_FILE": str(root / "sources.json"), "ADMIN_LOGS_FILE": str(root / "logs.json"),
+            }))
+            clients = []
+            for index in range(2):
+                os.environ["ADMIN_AUDIT_DB"] = str(root / f"local-{index}.db")
+                clients.append(stack.enter_context(TestClient(create_app())))
+            instant = int(time.time())
+            with patch("app.security_v2.time.time", return_value=instant):
+                for client in clients:
+                    response = client.post("/api/login", json={"username": username, "password": "fixture-password"})
+                    self.assertEqual(response.status_code, 200, response.text)
+                code = totp_code(secret, at=instant)
+                first = clients[0].post("/api/security/mfa/verify", json={"code": code})
+                self.assertEqual(first.status_code, 200, first.text)
+                second = clients[1].post("/api/security/mfa/verify", json={"code": code})
+                self.assertEqual(second.status_code, 401, second.text)
+                denied = clients[1].get("/api/me")
+                self.assertEqual(denied.status_code, 428, denied.text)
+
     def test_audit_control_and_analysis_are_cross_instance(self) -> None:
         suffix = uuid.uuid4().hex[:8]
         audit_a = PostgresAuditStore(DSN)
@@ -226,6 +320,7 @@ class PostgresSharedStateTests(unittest.TestCase):
                     CREATE TABLE analysis_parameter_overrides(domain TEXT NOT NULL,key TEXT NOT NULL,enabled INTEGER NOT NULL,threshold TEXT NOT NULL,label TEXT,source TEXT,value_type TEXT,scale TEXT,description TEXT,custom INTEGER NOT NULL,deleted INTEGER NOT NULL,updated_by TEXT,updated_at TEXT NOT NULL,PRIMARY KEY(domain,key));
                     CREATE TABLE admin_audit(id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL, username TEXT, ip_address TEXT, action TEXT NOT NULL, resource TEXT, success INTEGER NOT NULL, details_json TEXT);
                     CREATE TABLE revoked_admin_sessions(nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, revoked_at TEXT NOT NULL);
+                    CREATE TABLE admin_totp_steps(username TEXT PRIMARY KEY, last_step INTEGER NOT NULL, accepted_at INTEGER NOT NULL);
                     """
                 )
                 db.execute("INSERT INTO feature_flags VALUES(?,?,?,?,?)", (f"migration.{suffix}", 1, "migrated", "admin", "2026-08-16T09:00:00+00:00"))
@@ -235,6 +330,7 @@ class PostgresSharedStateTests(unittest.TestCase):
                 )
                 db.execute("INSERT INTO admin_audit(created_at,username,action,success,details_json) VALUES(?,?,?,?,?)", ("2026-08-16T09:00:00+00:00", "admin", f"migration_{suffix}", 1, '{"ok":true}'))
                 db.execute("INSERT INTO revoked_admin_sessions VALUES(?,?,?)", (nonce, now + 600, "2026-08-16T09:00:00+00:00"))
+                db.execute("INSERT INTO admin_totp_steps VALUES(?,?,?)", (f"migration.{suffix}", 100, now))
                 db.commit()
             finally:
                 db.close()
@@ -251,12 +347,17 @@ class PostgresSharedStateTests(unittest.TestCase):
                 capture_output=True, text=True, check=True,
             )
             self.assertIn("MIGRATION_OK", first.stdout)
+            migrated_security = PostgresAdminSessionStore(migrator_dsn, ip_binding=lambda _: "", ua_binding=lambda _: "")
+            self.assertFalse(migrated_security.consume_totp_step(f"migration.{suffix}", 100))
+            self.assertTrue(migrated_security.consume_totp_step(f"migration.{suffix}", 101))
 
             second = subprocess.run(
                 [sys.executable, str(script)], cwd=REPO_ROOT, env=env,
                 capture_output=True, text=True, check=True,
             )
             self.assertIn("SKIP admin-sqlite-to-postgres-v1: source fingerprint unchanged", second.stdout)
+            self.assertFalse(migrated_security.consume_totp_step(f"migration.{suffix}", 101),
+                             "rerun must not replace the live PostgreSQL replay high-water mark")
 
             # Removing the marker must not turn a stale SQLite snapshot into an
             # overwrite path. The target row remains authoritative on conflict.
