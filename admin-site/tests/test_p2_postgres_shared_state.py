@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 import os
 import sqlite3
 import subprocess
@@ -558,7 +559,7 @@ class AdminSQLiteSnapshotTests(unittest.TestCase):
                 self.assertTrue(result.stdout.startswith(b"SQLite format 3"))
                 snapshot_path = Path(tmp) / "snapshot.db"
                 snapshot_path.write_bytes(result.stdout)
-                with sqlite3.connect(snapshot_path) as snapshot:
+                with closing(sqlite3.connect(snapshot_path)) as snapshot:
                     self.assertEqual(
                         snapshot.execute("PRAGMA integrity_check").fetchone()[0],
                         "ok",

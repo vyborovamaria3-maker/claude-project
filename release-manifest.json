@@ -709,6 +709,22 @@
       "timeoutSeconds": 900
     },
     {
+      "id": "miniapp-frontend-typecheck",
+      "component": "miniapp-frontend",
+      "profile": "offline",
+      "operation": "npm:typecheck",
+      "required": true,
+      "timeoutSeconds": 120
+    },
+    {
+      "id": "miniapp-frontend-tests",
+      "component": "miniapp-frontend",
+      "profile": "offline",
+      "operation": "npm:test",
+      "required": true,
+      "timeoutSeconds": 120
+    },
+    {
       "id": "miniapp-frontend-build",
       "component": "miniapp-frontend",
       "profile": "offline",
@@ -926,19 +942,31 @@
       "id": "admin-tests",
       "component": "admin",
       "profile": "isolated-db",
-      "operation": "manual",
+      "operation": "python:admin-tests",
       "required": true,
       "timeoutSeconds": 900,
-      "reason": "Run admin-control-center and restricted-role rehearsals on disposable PostgreSQL; import reviewed evidence."
+      "cwd": "."
+    },
+    {
+      "id": "python-intelligence-fixture-prepare",
+      "component": "python-intelligence",
+      "cwd": ".",
+      "profile": "isolated-db",
+      "operation": "python:intelligence-prepare",
+      "required": true,
+      "timeoutSeconds": 120
     },
     {
       "id": "python-intelligence-tests",
       "component": "python-intelligence",
       "profile": "isolated-db",
-      "operation": "manual",
+      "operation": "python:intelligence-tests",
       "required": true,
       "timeoutSeconds": 900,
-      "reason": "Run scripts/verify_intelligence.py --full with disposable PostgreSQL and read-only fixture role."
+      "cwd": ".",
+      "requires": [
+        "python-intelligence-fixture-prepare"
+      ]
     },
     {
       "id": "blockchain-contracts",

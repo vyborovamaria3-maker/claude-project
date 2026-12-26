@@ -19,7 +19,7 @@ def main() -> None:
         raise SystemExit("Admin SQLite audit source must be a regular file")
 
     os.umask(0o077)
-    fd, snapshot_path = tempfile.mkstemp(prefix="admin-audit-", suffix=".sqlite", dir="/tmp")
+    fd, snapshot_path = tempfile.mkstemp(prefix="admin-audit-", suffix=".sqlite")
     os.close(fd)
     os.chmod(snapshot_path, 0o600)
     try:

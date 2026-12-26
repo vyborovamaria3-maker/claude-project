@@ -23,6 +23,9 @@ const pythonOperations = {
   mypy: ['-m', 'mypy', 'app'],
   pytest: ['-m', 'pytest', '-q'],
   'alembic-migrate': ['-m', 'alembic', 'upgrade', 'heads'],
+  'admin-tests': ['-m', 'unittest', 'discover', '-s', 'admin-site/tests', '-v'],
+  'intelligence-prepare': ['scripts/predeploy-python-fixtures.py'],
+  'intelligence-tests': ['scripts/verify_intelligence.py'],
 };
 
 export function withinRoot(root, relative) {
@@ -68,7 +71,7 @@ export function validateManifest(manifest, root, tracked = []) {
     if (!ids.has(check.component) || !manifest.profiles.includes(check.profile) || check.required !== true) throw new Error('Invalid check scope');
     if (!Number.isInteger(check.timeoutSeconds) || check.timeoutSeconds < 1 || check.timeoutSeconds > 3600) throw new Error('Invalid timeout');
     if (check.args !== undefined) throw new Error('Arbitrary command arguments are not allowed');
-    if (['python:alembic-migrate', 'npm:prisma:deploy'].includes(check.operation) && check.profile !== 'isolated-db') throw new Error('Migrations require an owned database fixture');
+    if (['python:alembic-migrate', 'npm:prisma:deploy', 'python:intelligence-prepare'].includes(check.operation) && check.profile !== 'isolated-db') throw new Error('Migrations require an owned database fixture');
     const component = manifest.components.find(item => item.id === check.component);
     const cwd = withinRoot(root, check.cwd ?? component.path);
     if (check.operation === 'manual') {
@@ -140,8 +143,8 @@ function npmCli() {
 }
 
 export function skipCount(output) {
-  const numbers = [...output.matchAll(/(?:#|ℹ)\s*skipped\s+(\d+)|\b(\d+)\s+skipped\b/gi)]
-    .map(match => Number(match[1] ?? match[2]));
+  const numbers = [...output.matchAll(/(?:#|ℹ)\s*skipped\s+(\d+)|\b(\d+)\s+skipped\b|\bskipped\s*[=:]\s*(\d+)/gi)]
+    .map(match => Number(match[1] ?? match[2] ?? match[3]));
   return numbers.length ? Math.max(...numbers) : 0;
 }
 

@@ -84,7 +84,9 @@ class CodespacesApiTests(unittest.TestCase):
         status, data = self.request("/v1/sentiment/predict", content=raw, token=SECRET)
         self.assertEqual(status, 400)
         self.assertNotIn(text, json.dumps(data))
-        status, _ = self.request("/v1/sentiment/predict", content=b"{}",
+        # Reject the declared length before upload starts. Unread body bytes
+        # can turn an early HTTP close into a TCP reset on Windows.
+        status, _ = self.request("/v1/sentiment/predict", content=b"",
                                  token=SECRET, headers={"Content-Length": "9999999999"})
         self.assertEqual(status, 413)
 

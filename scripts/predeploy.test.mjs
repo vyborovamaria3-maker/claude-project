@@ -79,6 +79,8 @@ test('skipped required tests never certify the check', async t => {
   assert.equal(result.status, 'NOT RUN');
   assert.equal(result.skipped, 1);
   assert.equal(skipCount('430 passed, 8 skipped in 4.5s'), 8);
+  assert.equal(skipCount('Ran 48 tests\nOK (skipped=7)'), 7);
+  assert.equal(skipCount('Ran 48 tests\nOK'), 0);
 });
 
 test('real dotenv files block execution but examples do not', async t => {

@@ -46,6 +46,8 @@ jobs:
         working-directory: solana-subscription-service
         run: npm install --package-lock-only --ignore-scripts
       - name: Commit refreshed lockfiles
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           git config user.name 'security-audit-bot'
           git config user.email 'security-audit-bot@users.noreply.github.com'
@@ -55,4 +57,4 @@ jobs:
             exit 0
           fi
           git commit -m 'security: refresh audited npm lockfiles'
-          git push origin HEAD:${{ github.head_ref }}
+          git push origin "HEAD:$HEAD_REF"

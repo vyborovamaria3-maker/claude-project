@@ -53,7 +53,7 @@ PR #363/#369/#386/#387 расходятся с кандидатом; целик�
 
 ## Реализованный predeploy foundation
 
-`release-manifest.json`: 28 компонентов, 61 обязательная проверка. `scripts/predeploy.mjs`: фиксированный allowlist операций, чистый env и отдельный HOME/TEMP, защита от реального .env, прямой spawn без shell, timeout/остановка дочернего дерева, санитизация логов, учёт skipped, JSON/Markdown report с SHA/dirty/Node/manifest hash. Частичный PASS не означает release GO. Browser/live/recovery без соответствующего harness/evidence остаются BLOCKED; для disposable PostgreSQL добавлен отдельный guarded harness.
+`release-manifest.json`: 28 компонентов, 64 обязательные проверки. `scripts/predeploy.mjs`: фиксированный allowlist операций, чистый env и отдельный HOME/TEMP, защита от реального .env, прямой spawn без shell, timeout/остановка дочернего дерева, санитизация логов, учёт skipped, JSON/Markdown report с SHA/dirty/Node/manifest hash. Частичный PASS не означает release GO. Browser/live/recovery без соответствующего harness/evidence остаются BLOCKED; для disposable PostgreSQL добавлен отдельный guarded harness.
 
 Тринадцать проверок runner и fixture guard прошли, включая отказ от release GO, если успешная команда изменила исходники или HEAD. На Node 22.24 выполнены runtime contract, predeploy regressions, release policy и четыре shared-library check. Windows-сбой слишком длинного временного Git пути устранён коротким приватным scratch-каталогом и ограниченным process-local core.longpaths; для bash выбран Git for Windows. Новая CI foundation проверяет Windows/Linux и shared lockfiles; полный production gate ещё не завершён.
 
@@ -105,3 +105,16 @@ PR #363/#369/#386/#387 расходятся с кандидатом; целик�
 - Для shell scripts закреплены LF line endings: Docker rehearsal воспроизвёл ошибку выполнения CRLF script, затем прошёл с LF.
 
 Локальные логи: `work/predeploy/2026-12-26T13-23-17-965Z-5124/node-intelligence-tests.log`, отдельные `work/backup-contract-memecoin.log` и `work/backup-contract-solsub.log` в каталоге задачи (вне Git). Evidence первого head не заменяет финальную заморозку SHA. Итог по всему релизу остаётся **NO-GO**.
+
+## CI feedback и Python data checks
+
+На head `0913f94` прошли 48 GitHub checks, включая все четыре ARCH-02 rehearsals: PG16/PG17 full restore + SQLite WAL, LO refresh, role isolation и SSH pin negatives. Новый Mini App frontend audit обнаружил Zod advisory GHSA-mrhx-c7xc-m3w5; aggregator корректно отказал. Ещё два workflow не стартовали из-за недопустимого runner context в job env. Оба дефекта исправлены в следующем наборе; прежние failed checks не скрываются.
+
+- Mini App frontend: Zod 4.6.7 и совместимый resolver 7.0.29; 2 validation/resolver regressions, strict TypeScript и Vite production build PASS; production audit 0 vulnerabilities. Функции валидации и пользовательское сообщение ошибки сохранены.
+- Все workflow прошли actionlint 1.7.12 локально; binary digest проверен по official release metadata. В CI добавлен pinned/checksummed semantic workflow lint. Устранена прямая интерполяция head_ref в shell; существующая owner-only fence сохранена.
+- Admin: 172 tests PASS, 0 skipped на disposable PostgreSQL. SQLite snapshot использует системный private temp вместо жёсткого /tmp; fixture readers явно закрываются перед удалением Windows temp directory.
+- Python Intelligence: 217 tests + 16 Admin read-model tests PASS, 0 skipped; 4 fixture backtest cases PASS. Writer и отдельный SELECT-only reader проверены настоящим PostgreSQL. В runner добавлена guarded preparation с точными fixture URLs. Это core + PG проверка, не --full image/provider qualification.
+- Исправлен ложный credential-file failure при совместной установке Node/Python Intelligence: dependency declaration cookies.d.ts под корневым node_modules не является Python worker cookie-файлом. Regression подтверждает, что .env, source keys и runtime cookies по-прежнему отклоняются.
+- unittest skipped=N теперь распознаётся runner так же, как Node/pytest skips. Это не допускает ложный PASS при пропусках новых Python checks.
+
+Логи: `work/predeploy/2026-12-26T13-43-11-467Z-12248/admin-tests.log` и `work/predeploy/2026-12-26T13-46-22-378Z-7960/python-intelligence-tests.log`. Manifest содержит 28 компонентов/64 checks; новый CI включает Python data fixtures и Mini App frontend typecheck/tests. Fresh head CI остаётся обязательным. Статус релиза **NO-GO**.

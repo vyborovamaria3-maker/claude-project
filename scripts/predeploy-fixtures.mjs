@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const label = 'codex.predeploy.run';
 const databaseNames = new Set(['outbox_predeploy', 'intelligence_predeploy', 'tg_predeploy', 'tg_predeploy_test', 'x_predeploy', 'python_predeploy', 'admin_predeploy', 'potapoff_ci', 'outbox_ci']);
-const userNames = new Set(['predeploy_admin', 'potapoff', 'outbox_ci']);
+const userNames = new Set(['predeploy_admin', 'potapoff', 'outbox_ci', 'predeploy_intelligence_reader']);
 const urlKeys = new Set(['DATABASE_URL', 'INTELLIGENCE_TEST_DB_URL', 'OUTBOX_TEST_PG_URL', 'TG_TEST_DATABASE_URL',
-  'RUNTIME_TEST_DATABASE_URL', 'REPLY_TEST_DATABASE_URL', 'POTAPOFF_TEST_POSTGRES_DSN', 'ADMIN_STATE_TEST_DSN']);
+  'RUNTIME_TEST_DATABASE_URL', 'REPLY_TEST_DATABASE_URL', 'POTAPOFF_TEST_POSTGRES_DSN', 'POTAPOFF_TEST_POSTGRES_READONLY_DSN', 'ADMIN_STATE_TEST_DSN']);
 const fixtureFlags = { GITHUB_ACTIONS: 'true', OUTBOX_PG_REHEARSAL: '1', ENVIRONMENT: 'test', TG_API_ID: '12345', TG_API_HASH: '00000000000000000000000000000000', SECRET_KEY: 'ci-signing-key-abcdefghijklmnopqrstuvwxyz-zyxwvutsrqponm' };
 
 function docker(context, args, options = {}) {
@@ -101,7 +101,8 @@ export async function startFixture() {
         'launcher-api': { DATABASE_URL: 'postgresql+asyncpg://potapoff:ci-postgres-password@127.0.0.1:55433/potapoff_ci', GITHUB_ACTIONS: 'true', ENVIRONMENT: 'test', SECRET_KEY: fixtureFlags.SECRET_KEY },
         solsub: { DATABASE_URL: 'postgresql://outbox_ci:ci-outbox-fixture@127.0.0.1:55439/outbox_ci', GITHUB_ACTIONS: 'true', OUTBOX_PG_REHEARSAL: '1' },
         admin: { ADMIN_STATE_TEST_DSN: url('admin_predeploy') },
-        'python-intelligence': { POTAPOFF_TEST_POSTGRES_DSN: url('python_predeploy') },
+        'python-intelligence': { POTAPOFF_TEST_POSTGRES_DSN: url('python_predeploy'),
+          POTAPOFF_TEST_POSTGRES_READONLY_DSN: `postgresql://predeploy_intelligence_reader:disposable-predeploy-reader@127.0.0.1:${port}/python_predeploy` },
       } };
     validateFixtureMetadata(record, () => inspected);
     const dir = path.join(root, 'work', 'predeploy-fixtures');
