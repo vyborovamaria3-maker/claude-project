@@ -80,6 +80,18 @@ export function validateManifest(manifest, root, tracked = []) {
   for (const file of tracked.filter(file => /(^|\/)(package\.json|pyproject\.toml|Cargo\.toml|go\.mod)$/.test(file))) {
     if (!covered.has(file)) throw new Error(`Uncovered workspace: ${file}`);
   }
+  const componentState = new Map();
+  const visitComponent = id => {
+    const state = componentState.get(id);
+    if (state === 'visiting') throw new Error(`Component dependency cycle: ${id}`);
+    if (state === 'visited') return;
+    componentState.set(id, 'visiting');
+    const component = manifest.components.find(item => item.id === id);
+    for (const dependency of component.dependsOn ?? []) visitComponent(dependency);
+    componentState.set(id, 'visited');
+  };
+  for (const component of manifest.components) visitComponent(component.id);
+
   const checkIds = new Set();
   for (const check of manifest.checks) {
     if (!/^[a-z0-9-]+$/.test(check.id) || checkIds.has(check.id)) throw new Error('Duplicate/invalid check');
