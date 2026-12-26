@@ -359,3 +359,18 @@ Add a guarded owned Redis harness and mandatory isolated-db check, bringing the 
 ## 2026-12-26 — Localhost TLS staging and actual image entrypoint
 
 Owner selected localhost/test TLS for the local Docker target. Baseline 1e82474 passed all 65 GitHub checks; build three non-root production images from a clean Git archive with pinned image IDs, dedicated volumes/networks and loopback TLS ingress. First launch applied product roles/Alembic and reached API readiness, but Admin provisioner failed to import app when called as the image's standalone script. An isolated-Python/outside-cwd regression reproduced the failure; inserting the script's package root fixes it. Add a real non-root image import check to Admin CI. T02/T09 are now IN PROGRESS for the local Launcher/Admin profile; corrected images and HTTPS acceptance are pending. No production data, global certificate trust, external provider or payment operation changed.
+
+## 2026-12-26 — PR #392 local profile acceptance and storage
+
+The corrected Admin image on `1f44b72` passed loopback TLS, two-instance MFA,
+Redis outage, Chromium form and project restart checks. All 65 CI checks passed
+on that commit. See [local profile scope](operations/LOCALHOST_STAGING_20261226.md).
+The active engine uses separate storage from the offline legacy disk. Added a
+10m / three-file limit to 50 Compose services and checked ten configurations
+including the production override. Existing containers were left in place.
+
+The next changes correct the paid-login read model and use a server-verified
+session for the primary dashboard and navigation. The production build passed
+strict TypeScript, fixture HTTP and Chromium login, retry and expiry checks.
+The updated containers need a new TLS run. Verified personal analytics, other
+profiles, live integrations and independent recovery are still open. NO-GO.

@@ -189,7 +189,9 @@
       "entrypoints": [
         "index.ts"
       ],
-      "stores": [],
+      "stores": [
+        "launcher-bot-sqlite"
+      ],
       "dependsOn": [
         "launcher-api"
       ],
@@ -410,7 +412,7 @@
         "npm run build"
       ],
       "stores": [
-        "miniapp-pg"
+        "miniapp-sqlite"
       ],
       "dependsOn": [],
       "manifests": [

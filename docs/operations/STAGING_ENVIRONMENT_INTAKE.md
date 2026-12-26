@@ -1,7 +1,9 @@
 # Staging Environment Intake
 
-Status: **BLOCKED — target environment not supplied**  
-Release candidate currently reviewed: `bc8883c8d7f96561b94a0bd607cbfb890a59e19a`  
+**T02 and T09 in progress.** The owner selected localhost with test TLS.
+See [local profile acceptance](LOCALHOST_STAGING_20261226.md) for the tested
+commit, OS, CPU, memory, image IDs, ports, storage boundaries and limitations.
+The following checklist tracks the outstanding full target.
 Related task: `T02` (target environment inventory), followed by `T09` (isolated staging deployment).
 
 This document is an intake and safety gate, not a deployment authorization. Do not deploy to production or an unknown host to fill these fields. Do not commit credentials, private keys, recovery codes, wallet seeds, payment secrets, or raw environment files.
@@ -75,13 +77,14 @@ Do not infer the number of databases from repository folders. Confirm actual Com
 - [ ] Devnet/test-provider configuration is verified; real payment and production provider calls are disabled.
 - [ ] Rollback operator, maintenance window, and stop conditions are approved.
 
-When complete, attach evidence references (run IDs, immutable image digests, configuration review IDs) and update T02. Only then may T09 proceed. A completed intake does not itself authorize production deployment.
+Attach evidence references and update T02 before extending T09 beyond the isolated
+profile. Completion of intake alone does not authorize production deployment.
 
 ## 6. Current blockers
 
-- No staging host/provider, region, capacity, domain, DNS/TLS owner, ingress policy, or secret-manager details have been supplied.
+- Full target hosting, region, capacity, DNS/TLS ownership, external ingress, registry, secrets and independent backup arrangements remain open.
 - No staging operator or independent reviewer is assigned.
 - The GitHub integration could not read main branch protection settings (API returned 403); branch governance must be verified by a repository administrator in GitHub Settings.
-- The successful 30-check CI run proves CI checks on its exact SHA only. It is not evidence of staging deployment, live payment acceptance, or off-host disaster recovery.
+- The 65 successful CI checks and loopback TLS acceptance on `1f44b72` cover only their documented scope. Live payments and off-host disaster recovery remain open.
 
-**Current decision: T02 BLOCKED; T09 NOT STARTED; release NO-GO.**
+**Release decision remains NO-GO.**
