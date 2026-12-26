@@ -65,7 +65,7 @@ test('manifest rejects unknown and malformed component dependencies before trave
   assert.throws(() => validateManifest(unknown, root), /Unknown component dependency: fixture/);
   const malformed = structuredClone(manifest);
   malformed.components[0].dependsOn = 'fixture';
-  assert.throws(() => validateManifest(malformed, root), /Invalid component dependencies: fixture/);
+  assert.throws(() => validateManifest(malformed, root), /Invalid component manifest fields: fixture/);
 });
 
 test('manifest rejects cyclic component dependencies', t => {
