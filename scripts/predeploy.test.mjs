@@ -45,6 +45,23 @@ test('manifest rejects an uncovered workspace, duplicate check and arbitrary com
   assert.throws(() => validateManifest(injection, root), /not allowlisted/);
 });
 
+test('manifest rejects cyclic component dependencies', t => {
+  const { root, manifest } = fixture(t);
+  const dependent = {
+    ...manifest.components[0],
+    id: 'dependent',
+    dependsOn: ['fixture'],
+  };
+  manifest.components[0].dependsOn = ['dependent'];
+  manifest.components.push(dependent);
+  manifest.checks.push({
+    ...manifest.checks[0],
+    id: 'dependent-check',
+    component: 'dependent',
+  });
+  assert.throws(() => validateManifest(manifest, root), /Component dependency cycle/);
+});
+
 test('paths cannot escape through traversal, absolute paths or a symlink', t => {
   const { root } = fixture(t);
   for (const value of ['../elsewhere', '/elsewhere', 'C:/elsewhere', '..\\elsewhere']) {
