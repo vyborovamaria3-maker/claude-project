@@ -89,6 +89,12 @@ env_value() {
   env_value_from_file .env.server "$key"
 }
 
+# Every HTTP probe, including HTML/build metadata, must relinquish rollout or
+# rollback if the listener accepts a connection but never sends a response.
+http_probe() {
+  curl --connect-timeout 3 --max-time 8 "$@"
+}
+
 check_telegram_webhook() {
   local webhook_url webhook_secret webhook_host webhook_path container_id state
   webhook_url="$(env_value TELEGRAM_WEBHOOK_URL)"
@@ -100,7 +106,7 @@ check_telegram_webhook() {
   webhook_path="/${webhook_path#*/}"
   [[ -n "$webhook_host" ]] || return 1
   [[ "$webhook_path" == /* ]] || return 1
-  curl --connect-timeout 3 --max-time 8 -fsS \
+  http_probe -fsS \
     -H "Host: $webhook_host" \
     -H "x-webhook-secret: $webhook_secret" \
     "http://127.0.0.1$webhook_path" \
@@ -227,13 +233,13 @@ check_services() {
 
 for attempt in $(seq 1 45); do
   endpoints_ok=0
-  build_info="$(curl -fsS http://127.0.0.1/api/build-info 2>/dev/null || true)"
-  miniapp_config="$(curl -fsS http://127.0.0.1/api/miniapp/config 2>/dev/null || true)"
-  wallet_summary_status="$(curl --connect-timeout 3 --max-time 8 -sS -o /dev/null -w '%{http_code}' \
+  build_info="$(http_probe -fsS http://127.0.0.1/api/build-info 2>/dev/null || true)"
+  miniapp_config="$(http_probe -fsS http://127.0.0.1/api/miniapp/config 2>/dev/null || true)"
+  wallet_summary_status="$(http_probe -sS -o /dev/null -w '%{http_code}' \
     -H "x-internal-service-key: $INTERNAL_SERVICE_API_KEY" \
     http://127.0.0.1/api/internal/health/wallet-summary 2>/dev/null || true)"
   admin_ok=0
-  if curl --connect-timeout 3 --max-time 8 -fsS -H 'Host: admin.potapoff.fun' http://127.0.0.1/ >/dev/null 2>&1; then
+  if http_probe -fsS -H 'Host: admin.potapoff.fun' http://127.0.0.1/ >/dev/null 2>&1; then
     admin_ok=1
   fi
   telegram_ok=1
@@ -243,11 +249,11 @@ for attempt in $(seq 1 45); do
     telegram_ok=0
   fi
 
-  if curl -fsS http://127.0.0.1/ >/dev/null \
-    && curl -fsS http://127.0.0.1/miniapp >/dev/null \
-    && curl -fsS http://127.0.0.1/trade/analysis >/dev/null \
-    && curl -fsS http://127.0.0.1/trade/analysis/social >/dev/null \
-    && curl -fsS http://127.0.0.1/fastapi/health >/dev/null \
+  if http_probe -fsS http://127.0.0.1/ >/dev/null \
+    && http_probe -fsS http://127.0.0.1/miniapp >/dev/null \
+    && http_probe -fsS http://127.0.0.1/trade/analysis >/dev/null \
+    && http_probe -fsS http://127.0.0.1/trade/analysis/social >/dev/null \
+    && http_probe -fsS http://127.0.0.1/fastapi/health >/dev/null \
     && [[ "$wallet_summary_status" == "200" ]] \
     && printf '%s' "$miniapp_config" | grep -Fq '"monthlyPriceSol"' \
     && [[ "$admin_ok" -eq 1 ]] \

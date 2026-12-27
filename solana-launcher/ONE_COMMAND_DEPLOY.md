@@ -28,7 +28,7 @@ Before it touches the running stack it:
 
 1. takes an exclusive deployment lock so two deploys cannot run concurrently;
 2. requires a clean production checkout;
-3. fetches the configured branch and updates with fast-forward only;
+3. fetches the configured branch and updates with fast-forward only; a clean checkout that is ahead or divergent is refused, including the no-change path;
 4. validates all deployment shell scripts with `bash -n`;
 5. validates the Nginx configuration;
 6. installs the reviewed Compose/Nginx/Prometheus/deploy files into `/opt/potapoff-deploy`;
@@ -42,6 +42,8 @@ Before it touches the running stack it:
 Only after those checks pass does it call the canonical `deploy-production.sh` with `POTAPOFF_LOCAL_IMAGES=1`.
 
 The canonical rollout then performs the production backup, stops background writers, runs Alembic with the new backend image, switches services, starts the Twitter discovery daemon, verifies the Control Center -> backend credential path, runs the full production healthcheck, and automatically rolls back on failure.
+
+If the rollout finds a leftover `.admin-site-rollback` directory, it stops without restoring or deleting either source copy. Reconcile the interrupted release using its deployment record and verified backups before retrying; do not blindly remove the directory.
 
 If the target SHA is already deployed, `deploy` does not rebuild or restart the stack; it runs the production healthcheck and exits with `NO_CHANGES`.
 

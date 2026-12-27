@@ -121,6 +121,7 @@ jobs:
           "${SCP[@]}" \
             solana-launcher/scripts/backup-production.sh \
             solana-launcher/scripts/verify-backup-restore.sh \
+            solana-launcher/scripts/check-postgres-migrator-ownership.sql \
             solana-launcher/scripts/postgres-role-restoration-fingerprint.sql \
             solana-launcher/scripts/grant-postgres-large-object-backup-access.sql \
             solana-launcher/scripts/provision-postgres-roles.sql \
