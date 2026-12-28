@@ -35,6 +35,7 @@ export default function SearchBar({ onSearch, isLoading, initialValue = "" }: Pr
   }, []);
 
   const submit = (mint: string) => {
+    if (isLoading) return;
     const trimmed = mint.trim();
     if (!trimmed) {
       setError("Поле пустое — введи mint адрес");
@@ -120,14 +121,20 @@ export default function SearchBar({ onSearch, isLoading, initialValue = "" }: Pr
               setError(null);
             }}
             onPaste={(e) => {
-              // Auto-submit on paste if valid mint
-              const pasted = e.clipboardData.getData('text');
-              if (MINT_RE.test(pasted.trim())) {
-                setTimeout(() => submit(pasted.trim()), 0);
+              // Commit a valid paste synchronously. A delayed second callback
+              // could race the Analyze button or Enter before loading renders.
+              const pasted = e.clipboardData.getData("text").trim();
+              if (MINT_RE.test(pasted)) {
+                e.preventDefault();
+                setValue(pasted);
+                submit(pasted);
               }
             }}
             onKeyDown={(e) => {
-              if (e.key === "Enter") submit(inputRef.current?.value ?? value);
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (!e.repeat) submit(inputRef.current?.value ?? value);
+              }
               if (e.key === "Escape") setShowHistory(false);
             }}
             onFocus={() => setShowHistory(history.length > 0)}

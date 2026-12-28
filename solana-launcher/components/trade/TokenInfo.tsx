@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Copy, CheckCheck, Globe, Twitter, Send, MessageCircle, Coins, TrendingUp, Droplet, Users, Calendar } from "lucide-react";
 
 interface TokenInfoProps {
@@ -12,7 +12,11 @@ interface TokenInfoProps {
     description?: string;
     isPumpFun?: boolean;
     isMigrated?: boolean;
-    marketCapUsd?: number;
+    priceUsd?: number | null;
+    marketCapUsd?: number | null;
+    marketVenue?: string | null;
+    totalSupply?: number | null;
+    coverage?: { market?: boolean; supply?: boolean; metadata?: boolean; holderCount?: string; origin?: string };
     volume24hUsd?: number;
     liquidityUsd?: number;
     holders?: number;
@@ -28,6 +32,17 @@ interface TokenInfoProps {
 
 export default function TokenInfo({ mint, info }: TokenInfoProps) {
   const [copied, setCopied] = useState(false);
+  const [fetched, setFetched] = useState<NonNullable<TokenInfoProps["info"]> | null>(null);
+  const [fetchState, setFetchState] = useState<"idle"|"loading"|"unavailable"|"ready">("idle");
+  useEffect(() => {
+    if (info || !mint) return;
+    const controller = new AbortController(); setFetched(null); setFetchState("loading");
+    fetch(`/api/trade/token-info?mint=${encodeURIComponent(mint)}`, {credentials:"include",cache:"no-store",signal:controller.signal})
+      .then(async r=>{if(!r.ok)throw new Error("token_evidence_unavailable");return await r.json()})
+      .then(value=>{if(value.mint!==mint||!value.socials||typeof value.socials!=="object")throw new Error("invalid_token_evidence");if(!controller.signal.aborted){setFetched(value);setFetchState("ready")}})
+      .catch(()=>{if(!controller.signal.aborted)setFetchState("unavailable")});
+    return ()=>controller.abort();
+  },[mint,info]);
 
   const copy = () => {
     navigator.clipboard.writeText(mint);
@@ -36,7 +51,7 @@ export default function TokenInfo({ mint, info }: TokenInfoProps) {
   };
 
   // Fallback if info is not provided
-  const safeInfo = info || {
+  const safeInfo: NonNullable<TokenInfoProps["info"]> = info ?? fetched ?? {
     name: "Unknown Token",
     symbol: "",
     socials: {}
@@ -63,6 +78,7 @@ export default function TokenInfo({ mint, info }: TokenInfoProps) {
                 Pump.fun
               </span>
             )}
+            {safeInfo.marketVenue && <span className="text-[10px] text-content-muted">DEX: {safeInfo.marketVenue}</span>}
             {safeInfo.isMigrated && (
               <span className="px-1.5 py-0.5 rounded text-[10px] bg-success/15 text-success border border-success/30">
                 Migrated
@@ -97,9 +113,13 @@ export default function TokenInfo({ mint, info }: TokenInfoProps) {
         </div>
       </div>
 
+      {!info && fetchState === "loading" && <p role="status" className="text-xs text-content-muted">Загрузка подтверждённых данных токена…</p>}
+      {!info && fetchState === "unavailable" && <p role="status" className="text-xs text-content-muted">Данные токена недоступны; неизвестные показатели не равны нулю.</p>}
+      {safeInfo.coverage && <p className="text-xs text-content-muted">Источник: {safeInfo.coverage.market?"рыночная пара DexScreener":"рыночная пара недоступна"}; предложение {safeInfo.coverage.supply?"подтверждено on-chain":"не подтверждено"}. Число владельцев и происхождение не установлены.</p>}
       {/* Stats grid */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
-        <Stat icon={<Coins className="w-3 h-3" />} label="Price" value={fmtUsd(safeInfo.marketCapUsd)} />
+        <Stat icon={<Coins className="w-3 h-3" />} label="Price" value={fmtUsd(safeInfo.priceUsd)} />
+        <Stat icon={<Coins className="w-3 h-3" />} label="Market cap" value={fmtUsd(safeInfo.marketCapUsd)} />
         <Stat icon={<TrendingUp className="w-3 h-3" />} label="Volume 24h" value={fmtUsd(safeInfo.volume24hUsd)} />
         <Stat icon={<Droplet className="w-3 h-3" />} label="Liquidity" value={fmtUsd(safeInfo.liquidityUsd)} />
         <Stat icon={<Users className="w-3 h-3" />} label="Holders" value={safeInfo.holders != null ? safeInfo.holders.toLocaleString() : "—"} />

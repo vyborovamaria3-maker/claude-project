@@ -1,3 +1,7 @@
+import {verifyTgReceipt} from "@/lib/trade/tg-observed-receipt.mjs";
+import {reservePrivateKeys, forBoundedQwen, onceArchiveRead} from "@/lib/trade/bounded-public-projection.mjs";
+import {readXArchiveForGraph} from "@/lib/trade/x-archive-ai-db";
+import {archiveModelFacts} from "@/lib/trade/x-archive-capsule.mjs";
 import { NextRequest, NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import {PublicKey} from "@solana/web3.js";
@@ -37,6 +41,8 @@ type TimelineItem = {
 };
 
 type RequestBody = {
+  telegramPublicReceipt?:string;
+  includeXArchiveMetadata?:boolean;
   mint?: string;
   symbol?: string;
   tokenName?: string;
@@ -123,8 +129,19 @@ function timelineMessages(timeline: TimelineItem[]) {
   }).filter((message) => message.text.trim().length > 0);
 }
 
-function snapshotMessages(snapshot: AnalysisSnapshot) {
-  return snapshot.evidence.slice(0, QWEN_SNAPSHOT_LIMITS.evidence).map((entry) => {
+function publicEvidenceUrl(entry: AnalysisSnapshot["evidence"][number]) {
+  if (!entry.url) return false;
+  try {
+    const url = new URL(entry.url);
+    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return false;
+    return entry.platform === "x"
+      ? ["x.com", "twitter.com", "www.x.com", "www.twitter.com"].includes(url.hostname) && /^\/[A-Za-z0-9_]{1,15}\/status\/\d+\/?$/.test(url.pathname)
+      : entry.platform === "telegram" && url.hostname === "t.me" && /^\/[A-Za-z][A-Za-z0-9_]{2,31}\/\d+\/?$/.test(url.pathname);
+  } catch { return false; }
+}
+
+function snapshotMessages(snapshot: AnalysisSnapshot, evidence: AnalysisSnapshot["evidence"]) {
+  return evidence.map((entry) => {
     const isX = entry.platform === "x";
     const sentAt = entry.timestamp && Number.isFinite(Date.parse(entry.timestamp)) ? new Date(entry.timestamp).toISOString() : snapshot.createdAt;
     return {
@@ -156,6 +173,22 @@ function validateSnapshot(body: RequestBody, mint: string) {
   if (!Array.isArray(snapshot.features) || !snapshot.graph || !Array.isArray(snapshot.graph.nodes) || !Array.isArray(snapshot.graph.edges) || !Array.isArray(snapshot.evidence)) throw new Error("invalid_snapshot");
   const size = snapshotSize(snapshot);
   if (size.features > SNAPSHOT_HARD_LIMITS.features || size.nodes > SNAPSHOT_HARD_LIMITS.nodes || size.edges > SNAPSHOT_HARD_LIMITS.edges || size.evidence > SNAPSHOT_HARD_LIMITS.evidence) throw new SnapshotLimitError(size);
+  if (!snapshot.rawSummary || !Number.isFinite(Date.parse(snapshot.createdAt))) throw new Error("invalid_snapshot");
+  const nodes = snapshot.graph.nodes;
+  const edges = snapshot.graph.edges;
+  const nodeIds = new Set(nodes.map(n => n?.id));
+  const evidenceIds = new Set(snapshot.evidence.map(e => e?.id));
+  if (nodeIds.size !== nodes.length || evidenceIds.size !== snapshot.evidence.length ||
+      nodes.some(n => !n || typeof n.id !== "string" || !n.id || !n.attributes || typeof n.label !== "string") ||
+      snapshot.evidence.some(e => !e || typeof e.id !== "string" || !e.id || typeof e.source !== "string" || typeof e.text !== "string" || !["x", "telegram"].includes(e.platform)) ||
+      edges.some(e => !e || typeof e.id !== "string" || !nodeIds.has(e.source) || !nodeIds.has(e.target) || !Array.isArray(e.evidenceIds) || e.evidenceIds.some(id => typeof id !== "string") || !Number.isFinite(e.confidence) || e.confidence < 0 || e.confidence > 1) ||
+      new Set(edges.map(e => e.id)).size !== edges.length ||
+      nodes.filter(n => n.type === "token" && n.attributes.mint === mint).length !== 1 ||
+      nodes.filter(n => n.type === "token").length !== 1) throw new Error("invalid_snapshot_graph");
+  if (snapshot.version === "partial-chain-ai-v1" &&
+      (snapshot.graphVersion !== "partial-token-only-v1" || snapshot.graph.version !== "partial-token-only-v1" ||
+       nodes.length !== 1 || edges.length !== 0 || snapshot.rawSummary.chainTruncated !== true ||
+       snapshot.rawSummary.marketAvailable !== false)) throw new Error("invalid_partial_snapshot_graph");
   return snapshot;
 }
 
@@ -179,12 +212,15 @@ function edgeScore(edge: GraphEdge, nodeById: Map<string, GraphNode>) {
   return (EDGE_PRIORITY[edge.type] || 0) + edge.confidence * 100 + Math.min(25, edge.evidenceIds.length * 5) + onChainSignal;
 }
 
-function compactGraphForQwen(graph: AnalysisSnapshot["graph"]): AnalysisSnapshot["graph"] {
-  if (graph.nodes.length <= QWEN_SNAPSHOT_LIMITS.nodes && graph.edges.length <= QWEN_SNAPSHOT_LIMITS.edges) return graph;
+function compactGraphForQwen(graph: AnalysisSnapshot["graph"], evidence: AnalysisSnapshot["evidence"], publicOnly: boolean): AnalysisSnapshot["graph"] {
+  const evidenceIds = new Set(evidence.map(row => row.id));
+  const groundedEdges = graph.edges.filter(edge =>
+    edge.evidenceIds.every(id => evidenceIds.has(id))
+    && (edge.evidenceIds.length > 0 || edge.type === "trades" || edge.type === "bundle_member"));
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const selectedNodeIds = new Set(graph.nodes.filter((node) => node.type === "token").map((node) => node.id));
   const selectedEdges: GraphEdge[] = [];
-  const rankedEdges = [...graph.edges].sort((left, right) => edgeScore(right, nodeById) - edgeScore(left, nodeById));
+  const rankedEdges = groundedEdges.sort((left, right) => edgeScore(right, nodeById) - edgeScore(left, nodeById));
   for (const edge of rankedEdges) {
     if (selectedEdges.length >= QWEN_SNAPSHOT_LIMITS.edges) break;
     const source = nodeById.get(edge.source);
@@ -199,7 +235,7 @@ function compactGraphForQwen(graph: AnalysisSnapshot["graph"]): AnalysisSnapshot
     selectedNodeIds.add(target.id);
   }
   const nodePriority: Record<GraphNode["type"], number> = { token: 100, tg_channel: 90, x_account: 85, wallet: 80, bundle: 75, url: 60 };
-  const remainingNodes = graph.nodes.filter((node) => !selectedNodeIds.has(node.id)).sort((left, right) => (nodePriority[right.type] || 0) - (nodePriority[left.type] || 0));
+  const remainingNodes = graph.nodes.filter((node) => !selectedNodeIds.has(node.id) && (!publicOnly || node.type === "wallet" || node.type === "bundle")).sort((left, right) => (nodePriority[right.type] || 0) - (nodePriority[left.type] || 0));
   for (const node of remainingNodes) {
     if (selectedNodeIds.size >= QWEN_SNAPSHOT_LIMITS.nodes) break;
     selectedNodeIds.add(node.id);
@@ -240,8 +276,12 @@ type QwenSnapshot = Omit<AnalysisSnapshot, "features" | "graph" | "evidence" | "
 function qwenSnapshot(snapshot: AnalysisSnapshot): QwenSnapshot {
   const { provenance: _provenance, ...baseSnapshot } = snapshot as AnalysisSnapshot & { provenance?: unknown };
   const originalSize = snapshotSize(snapshot);
-  const graph = compactGraphForQwen(snapshot.graph);
-  const evidence = snapshot.evidence.slice(0, QWEN_SNAPSHOT_LIMITS.evidence);
+  const publicOnly = process.env.LOCAL_AI_SINGLE_PASS === "true";
+  const evidence = snapshot.evidence
+    .filter(row => !publicOnly || publicEvidenceUrl(row))
+    .filter(row => row.text.trim().length > 0)
+    .slice(0, QWEN_SNAPSHOT_LIMITS.evidence);
+  const graph = compactGraphForQwen(snapshot.graph, evidence, publicOnly);
   const features = [...snapshot.features]
     .sort((left, right) => {
       const leftPriority = (left.key.startsWith("scores.") ? 2 : 0) + (left.key.startsWith("advanced.") ? 1 : 0);
@@ -285,7 +325,8 @@ function qwenSnapshot(snapshot: AnalysisSnapshot): QwenSnapshot {
 }
 
 function aiPayload(snapshot: AnalysisSnapshot | null, timeline: TimelineItem[], mint: string, body: RequestBody, options: { role?: "analyst" | "critic"; priorConclusion?: string } = {}) {
-  const messages = snapshot ? snapshotMessages(snapshot) : timelineMessages(timeline);
+  const packed = snapshot ? qwenSnapshot(snapshot) : null;
+  const messages = snapshot && packed ? snapshotMessages(snapshot, packed.evidence) : timelineMessages(timeline);
   if (!snapshot && !messages.length) return null;
   const times = messages.map((message) => Date.parse(message.sentAt)).filter(Number.isFinite).sort((a, b) => a - b);
   return {
@@ -299,26 +340,62 @@ function aiPayload(snapshot: AnalysisSnapshot | null, timeline: TimelineItem[], 
       analysisMode: snapshot ? "full_intelligence" : "telegram_only",
       analysisRole: options.role || "analyst",
       priorConclusion: options.priorConclusion?.slice(0, 6_000) || null,
-      ...(snapshot ? { intelligenceSnapshot: qwenSnapshot(snapshot) } : {}),
+      ...(packed ? { intelligenceSnapshot: packed } : {}),
     },
     persist: false,
   };
 }
 
-async function runQwen(payload: NonNullable<ReturnType<typeof aiPayload>>, timeoutMs: number): Promise<QwenEnvelope> {
+async function runQwen(payload: NonNullable<ReturnType<typeof aiPayload>>, timeoutMs: number, localReceipt?: string): Promise<QwenEnvelope> {
   const response = await fetch(`${AI_BASE}/api/telegram-ai/analyze`, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(API_KEY ? { "x-api-key": API_KEY, authorization: `Bearer ${API_KEY}` } : {}) },
+    headers: { "content-type": "application/json", ...(localReceipt ? { "x-local-ai-receipt": localReceipt } : {}), ...(API_KEY ? { "x-api-key": API_KEY, authorization: `Bearer ${API_KEY}` } : {}) },
     body: JSON.stringify(payload),
     cache: "no-store",
     signal: AbortSignal.timeout(Math.max(5_000, timeoutMs)),
   });
   const result = (await response.json().catch(() => ({}))) as QwenEnvelope;
   if (!response.ok) {
+    if (process.env.LOCAL_AI_SINGLE_PASS === "true") {
+      const code = result.code === "ai_response_validation_failed_no_automatic_retry" ? result.code : response.status === 504 ? "ai_request_timeout" : "ai_provider_unavailable";
+      throw Object.assign(new Error(code), { status: response.status, code });
+    }
     const message = String(result.message || result.error || result.detail || `Qwen HTTP ${response.status}`);
     throw Object.assign(new Error(message), { status: response.status });
   }
   return result;
+}
+
+// Local explicit-click mode: one result/attempt per authenticated request receipt.
+const LOCAL_AI_RECEIPT_TTL_MS = 120_000;
+const LOCAL_AI_RECEIPT_LIMIT = 128;
+type LocalAiReceipt = { fingerprint: string; promise: Promise<QwenEnvelope>; settledAt: number | null };
+const localAiReceipts = new Map<string, LocalAiReceipt>();
+
+function localAiReceiptKey(req: NextRequest): string | null {
+  const requestId = req.headers.get("x-analysis-request-id") || "";
+  const authorization = req.headers.get("authorization") || req.cookies.get("potapoff_access_token")?.value || "";
+  if (!authorization || !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId)) return null;
+  return createHash("sha256").update(authorization).update("\0").update(requestId).digest("hex");
+}
+
+function runLocalSinglePassQwen(payload: NonNullable<ReturnType<typeof aiPayload>>, timeoutMs: number, receipt: string): Promise<QwenEnvelope> {
+  const now = Date.now();
+  for (const [key, entry] of localAiReceipts) {
+    if (entry.settledAt !== null && now - entry.settledAt > LOCAL_AI_RECEIPT_TTL_MS) localAiReceipts.delete(key);
+  }
+  const fingerprint = createHash("sha256").update(JSON.stringify(payload)).digest("hex");
+  const existing = localAiReceipts.get(receipt);
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) throw Object.assign(new Error("ai_receipt_conflict"), { status: 409 });
+    return existing.promise;
+  }
+  if (localAiReceipts.size >= LOCAL_AI_RECEIPT_LIMIT) throw Object.assign(new Error("ai_receipt_capacity_exhausted"), { status: 429 });
+  const promise = runQwen(payload, timeoutMs, receipt);
+  const entry: LocalAiReceipt = { fingerprint, promise, settledAt: null };
+  localAiReceipts.set(receipt, entry);
+  void promise.then(() => { entry.settledAt = Date.now(); }, () => { entry.settledAt = Date.now(); });
+  return promise;
 }
 
 async function buildAdvancedReport(snapshot: AnalysisSnapshot, result: QwenEnvelope, options: { persist?: boolean; enrich?: boolean; role?: "analyst" | "critic"; timeoutMs?: number } = {}): Promise<AdvancedReport | null> {
@@ -402,8 +479,9 @@ function plannerCandidates(report: AdvancedReport | null) {
 
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
+  const localSinglePass = process.env.LOCAL_AI_SINGLE_PASS === "true";
+  const auth=await requireProdAuth(req);if(auth)return auth;
   if(process.env.INTELLIGENCE_AI_ON_DEMAND_ENABLED==='true'){
-    const auth=await requireProdAuth(req);if(auth)return auth;
     const rate=checkRateLimit('token-ai:'+getClientIp(req as unknown as Request),5,60);
     if(!rate.success)return NextResponse.json({error:'rate_limited'},{status:429});
     let mint: string;
@@ -431,18 +509,54 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "invalid_snapshot" }, { status: 400 });
   }
 
+  const receipt = localSinglePass ? localAiReceiptKey(req) : null;
+  if (localSinglePass && !receipt) return NextResponse.json({ error: "explicit_ai_request_required", available: false }, { status: 400 });
+
   try {
-    const initialMemory = snapshot ? await loadMemoryContext(snapshot) : null;
+    const initialMemory = !localSinglePass && snapshot ? await loadMemoryContext(snapshot) : null;
     let analysisSnapshot = snapshot ? enrichSnapshotWithMemory(snapshot, initialMemory) : null;
-    const firstPayload = aiPayload(analysisSnapshot, timeline, mint, body);
+    let firstPayload = aiPayload(analysisSnapshot, timeline, mint, body);
+    let localSourceObservations: Record<string,unknown>|null=null;
+    if(localSinglePass && analysisSnapshot?.version === "partial-chain-ai-v1" && firstPayload){
+      if(reservePrivateKeys(analysisSnapshot))return NextResponse.json({error:"untrusted_source_metadata",available:false},{status:400});
+      if(body.includeXArchiveMetadata!==undefined && typeof body.includeXArchiveMetadata!=="boolean")return NextResponse.json({error:"invalid_archive_selection",available:false},{status:400});
+      let tg=null;
+      if(body.telegramPublicReceipt!==undefined){
+        const subject=req.headers.get("authorization")||req.cookies.get("potapoff_access_token")?.value||"";
+        const key=process.env.TG_PUBLIC_RECEIPT_KEY||process.env.INTERNAL_API_KEY||process.env.BACKEND_API_KEY||"";
+        tg=verifyTgReceipt(key,subject,mint,body.telegramPublicReceipt);
+        if(!tg)return NextResponse.json({error:"telegram_check_expired_or_invalid",available:false,retryScheduled:false},{status:409});
+      }
+      let archive=null;
+      if(body.includeXArchiveMetadata===true){
+        // Only this explicit manual action can call the local, read-only archive.
+        try{if(new PublicKey(mint).toBase58()!==mint)throw Error();}catch{return NextResponse.json({error:"invalid_mint",available:false},{status:400});}
+        const age=Date.now()-Date.parse(analysisSnapshot.createdAt);
+        if(!Number.isFinite(age)||age < -3000 || age > 120000)return NextResponse.json({error:"expired_source_selection",available:false,retryScheduled:false},{status:409});
+        archive=await onceArchiveRead(receipt!,mint,readXArchiveForGraph);
+      }
+      if(tg||archive||firstPayload.messages.length){
+        const merged=forBoundedQwen(firstPayload,tg,archive?archiveModelFacts(archive):null);
+        firstPayload=merged.payload;
+        localSourceObservations={version:1,coverage:"partial",telegram:tg,xArchive:archive,linkedInView:merged.linkedInView,rawTextSentToModel:false};
+      }
+    }
     if (!firstPayload) return NextResponse.json({ error: analysisSnapshot ? "no_usable_snapshot_for_ai" : "no_telegram_text_for_ai" }, { status: 400 });
 
-    let result = await runQwen(firstPayload, Math.min(45_000, Math.max(12_000, remainingBudget(startedAt) - 15_000)));
+    if (localSinglePass && remainingBudget(startedAt) < 16_000) {
+      return NextResponse.json({ error: "ai_request_budget_exhausted", agent: "qwen", available: false }, { status: 503 });
+    }
+    const firstTimeout = localSinglePass
+      ? Math.min(80_000, Math.max(8_000, remainingBudget(startedAt) - 8_000))
+      : Math.min(45_000, Math.max(12_000, remainingBudget(startedAt) - 15_000));
+    let result = localSinglePass
+      ? await runLocalSinglePassQwen(firstPayload, firstTimeout, receipt!)
+      : await runQwen(firstPayload, firstTimeout);
     let researchRound = 0;
     const researchRuns: ResearchRun[] = [];
     const researched = new Set<string>();
 
-    if (analysisSnapshot && remainingBudget(startedAt) > 26_000) {
+    if (!localSinglePass && analysisSnapshot && remainingBudget(startedAt) > 26_000) {
       const candidates = researchCandidates(analysisSnapshot, result);
       if (candidates.length) {
         const before = analysisSnapshot.features.length;
@@ -461,10 +575,10 @@ export async function POST(req: NextRequest) {
     }
 
     let planningReport: AdvancedReport | null = null;
-    if (analysisSnapshot && remainingBudget(startedAt) > 10_000) planningReport = await buildAdvancedReport(analysisSnapshot, result, { persist: false, enrich: false, role: "analyst", timeoutMs: 6_000 });
-    const recommendedRounds = Math.max(1, Math.min(MAX_DYNAMIC_RESEARCH_ROUNDS, Number(planningReport?.layers?.dynamic_research_budget?.recommended_research_rounds || 1)));
+    if (!localSinglePass && analysisSnapshot && remainingBudget(startedAt) > 10_000) planningReport = await buildAdvancedReport(analysisSnapshot, result, { persist: false, enrich: false, role: "analyst", timeoutMs: 6_000 });
+    const recommendedRounds = localSinglePass ? 0 : Math.max(1, Math.min(MAX_DYNAMIC_RESEARCH_ROUNDS, Number(planningReport?.layers?.dynamic_research_budget?.recommended_research_rounds || 1)));
 
-    for (let round = researchRound + 1; analysisSnapshot && round <= recommendedRounds && round <= MAX_DYNAMIC_RESEARCH_ROUNDS; round++) {
+    for (let round = researchRound + 1; !localSinglePass && analysisSnapshot && round <= recommendedRounds && round <= MAX_DYNAMIC_RESEARCH_ROUNDS; round++) {
       if (remainingBudget(startedAt) < 25_000) break;
       const qwenCandidates = researchCandidates(analysisSnapshot, result);
       const deterministicCandidates = plannerCandidates(planningReport);
@@ -482,12 +596,12 @@ export async function POST(req: NextRequest) {
       researchRound = round;
     }
 
-    const memoryWrite = snapshot && analysisSnapshot && remainingBudget(startedAt) > 4_500 ? await persistMainMemory(snapshot, analysisSnapshot, result) : { status: "skipped_budget" };
+    const memoryWrite = localSinglePass ? { status: "skipped_single_pass" } : snapshot && analysisSnapshot && remainingBudget(startedAt) > 4_500 ? await persistMainMemory(snapshot, analysisSnapshot, result) : { status: "skipped_budget" };
     let advancedIntelligence: AdvancedReport | null = null;
     let critic: QwenEnvelope | null = null;
-    let criticAudit: Record<string, unknown> = { status: "not_run" };
+    let criticAudit: Record<string, unknown> = { status: localSinglePass ? "skipped_single_pass" : "not_run" };
 
-    if (analysisSnapshot && remainingBudget(startedAt) > 12_000) {
+    if (!localSinglePass && analysisSnapshot && remainingBudget(startedAt) > 12_000) {
       advancedIntelligence = await buildAdvancedReport(analysisSnapshot, result, { persist: true, enrich: true, role: "analyst", timeoutMs: Math.min(18_000, Math.max(8_000, remainingBudget(startedAt) - 7_000)) });
       const criticSnapshot = snapshotWithAdvancedReport(analysisSnapshot, advancedIntelligence);
       if (advancedIntelligence?.layers?.dedicated_critic?.required && remainingBudget(startedAt) > 14_000) {
@@ -508,7 +622,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       agent: "qwen",
       available: true,
-      analysisMode: analysisSnapshot ? "full_intelligence" : "telegram_only",
+      analysisMode: analysisSnapshot?.version === "partial-chain-ai-v1" ? "partial_chain_evidence" : analysisSnapshot ? "full_intelligence" : "telegram_only",
+      ...(localSourceObservations ? {localSourceObservations} : {}),
+      analysisExecution: { mode: localSinglePass ? "local_single_pass" : "research", followupResearchPerformed: !localSinglePass && researchRound > 0, criticPerformed: Boolean(critic), automaticModelRetryDisabled: localSinglePass },
       snapshotId: snapshot?.snapshotId || null,
       snapshotDiagnostics: snapshot && diagnosticSnapshot ? {
         received: snapshotSize(snapshot),
@@ -522,8 +638,16 @@ export async function POST(req: NextRequest) {
       ...result,
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    const rawStatus = (error as { status?: unknown }).status;
+    const failure = error as { status?: unknown; code?: unknown; name?: string };
+    if (localSinglePass) {
+      const code = failure.code === "ai_response_validation_failed_no_automatic_retry" ? failure.code : failure.code === "ai_request_timeout" || failure.name === "TimeoutError" ? "ai_request_timeout" : "ai_provider_unavailable";
+      const raw = typeof failure.status === "number" ? failure.status : 503;
+      const status = code === "ai_response_validation_failed_no_automatic_retry" ? 502 : code === "ai_request_timeout" ? 504 : [400,401,403,409,422,429,502,504].includes(raw) ? raw : 503;
+      const message = code === "ai_response_validation_failed_no_automatic_retry" ? "Ответ AI не прошёл проверку формата. Отчёт не создан. Повторный платный запрос не отправлен." : code === "ai_request_timeout" ? "AI не ответил вовремя. Повторный платный запрос не отправлен." : "AI недоступен. Повторный платный запрос не отправлен.";
+      return NextResponse.json({error:message,code,agent:"qwen",available:false,retryScheduled:false}, {status});
+    }
+    const rawStatus = failure.status;
     const status = typeof rawStatus === "number" ? rawStatus : 503;
-    return NextResponse.json({ error: error instanceof Error ? error.message : "qwen_unreachable", agent: "qwen", available: false }, { status: status === 401 || status === 403 ? status : 503 });
+    return NextResponse.json({ error: error instanceof Error ? error.message : "qwen_unreachable", agent: "qwen", available: false }, { status: status === 401 || status === 403 || (localSinglePass && [400, 409, 422, 429, 502].includes(status)) ? status : 503 });
   }
 }

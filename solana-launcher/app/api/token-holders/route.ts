@@ -1,4 +1,6 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { isLocalReadBridge, localHolders } from "@/scripts/local-token-evidence.cjs";
+import { PublicKey } from "@solana/web3.js";
 
 // data-tag: api.token_holders
 // Returns top holders via Helius RPC with Pump.fun fallback for bonding curve tokens
@@ -74,7 +76,7 @@ async function fetchGmgnHolders(mint: string): Promise<{ holders: Holder[]; tota
 
     // If no top_holders but have holder_count, return empty list with total
     if (!topHolders || topHolders.length === 0) {
-      return { holders: [], totalSupply: holderCount || totalSupply };
+      return { holders: [], totalSupply };
     }
 
     const holders: Holder[] = topHolders.slice(0, 20).map((h: any) => ({
@@ -226,6 +228,13 @@ export async function GET(req: NextRequest) {
   if (!mint) return NextResponse.json({ error: "mint required" }, { status: 400 });
 
 
+  if (isLocalReadBridge()) {
+    try { if (new PublicKey(mint).toBase58() !== mint) throw new Error(); }
+    catch { return NextResponse.json({ error: "invalid_mint" }, { status: 400 }); }
+    try { const evidence = await localHolders(mint); if (evidence) return NextResponse.json(evidence, { headers: { "Cache-Control": "no-store" } }); }
+    catch { /* no guessed supply/count or owner identity */ }
+    return NextResponse.json({ error: "holder_evidence_unavailable", available: false, complete: false, totalHolderCount: null }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   // 1. Try GMGN first (free, instant, works for all tokens including bonding curve)
   const gmgnData = await fetchGmgnHolders(mint);
   if (gmgnData) {
@@ -262,11 +271,7 @@ export async function GET(req: NextRequest) {
       const pair = dexData.pairs?.[0];
       if (pair?.holders) {
         // DexScreener doesn't give top holders list, just count
-        return {
-          holders: [], // No list available
-          totalSupply: pair.holders,
-          note: "holder_count_only",
-        } as any;
+        return NextResponse.json({ holders: [], totalSupply: null, totalHolderCount: pair.holders, note: "holder_count_only" });
       }
     }
   } catch (e) {

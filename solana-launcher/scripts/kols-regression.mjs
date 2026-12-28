@@ -39,8 +39,15 @@ assert(
   "KOL backtest must keep its strict rate limit",
 );
 assert(
-  siteDesign.includes('{ href: "/trade/kols-twitter", labelKey: "nav.xAnalysis", icon: "twitter", tag: "nav.kols_twitter" }'),
-  "KOL workspace must be registered in shared trade navigation",
+  !siteDesign.includes('href: "/trade/kols-twitter"') && !siteDesign.includes('tag: "nav.kols_twitter"'),
+  "KOL workspace must not reappear as a duplicate global X Analysis menu entry",
+);
+const unifiedModes = read("lib/trade/unified-analysis-state.ts");
+const unifiedPanels = read("app/trade/analysis/UnifiedAnalysisPanels.tsx");
+assert(
+  unifiedModes.includes('id: "twitter"') && unifiedModes.includes('id: "kols"') &&
+    unifiedPanels.includes("KolIntelligencePanel") && unifiedPanels.includes("SocialIntelligencePanel"),
+  "X/Twitter and KOL analysis must remain available inside unified analysis",
 );
 assert(!sidebar.includes("KOLS_TWITTER_NAV_ITEM"), "Sidebar must use shared navigation only");
 assert(

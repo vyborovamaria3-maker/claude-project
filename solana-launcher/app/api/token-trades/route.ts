@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isLocalReadBridge } from "@/scripts/local-token-evidence.cjs";
 import { PublicKey } from "@solana/web3.js";
 import { ReadCacheBusyError, ReadThroughCache } from "@/lib/read-through-cache.mjs";
 
@@ -42,6 +43,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "invalid Solana mint" }, { status: 400 });
   }
 
+  if (isLocalReadBridge()) {
+    // The old Pump.fun v2 live feed returned HTTP 410 on this local setup.
+    // Do not repeatedly poll a retired endpoint or masquerade a bounded
+    // historical sample as a live feed. Analysis displays verified history.
+    return NextResponse.json({ error: "live_trade_feed_unavailable", source: "pumpfun_legacy_endpoint_unavailable", live: false }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "60" } });
+  }
   const cacheKey = `${mint}:${limit}`;
   try {
     const normalized = await tradeCache.get(cacheKey, CACHE_TTL, async () => {

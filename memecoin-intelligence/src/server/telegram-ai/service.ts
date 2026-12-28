@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { env } from '@/server/config/env.js';
 import { telegramAiQueue } from '@/server/workers/queues.js';
 import { createTelegramAiRun, completeTelegramAiRun, failTelegramAiRun, getTelegramAiRun } from './repository.js';
-import { FULL_INTELLIGENCE_MIN_OUTPUT_TOKENS, qwenHealth, runTelegramAi, telegramAiInputHash } from './qwenClient.js';
+import { FULL_INTELLIGENCE_MIN_OUTPUT_TOKENS, qwenHealth, runTelegramAi, runManualTelegramAi, telegramAiInputHash } from './qwenClient.js';
 import { TELEGRAM_PROMPT_VERSION } from './prompts.js';
 import { telegramAnalyzeRequestV2Schema, telegramEnqueueRequestV2Schema } from './requestSchemas.js';
 import type { TelegramAnalysisContext, TelegramMessageInput } from './schemas.js';
@@ -52,7 +52,7 @@ export async function telegramAiStatus() {
   };
 }
 
-export async function analyzeTelegram(input: unknown) {
+export async function analyzeTelegram(input: unknown, manualReceipt?: string) {
   assertEnabled();
   const parsed = telegramAnalyzeRequestV2Schema.parse(input);
   const selected = selectMessages(parsed.messages);
@@ -61,6 +61,11 @@ export async function analyzeTelegram(input: unknown) {
     throw new Error('No message text remains after limits');
   }
   const inputHash = telegramAiInputHash(selected.messages, context);
+  if (process.env.LOCAL_AI_SINGLE_PASS === 'true') {
+    if (!manualReceipt || parsed.persist) throw Object.assign(new Error('explicit_ai_request_required'), {statusCode:403});
+    const completion=await runManualTelegramAi(selected.messages, context);
+    return {status:'ok' as const,runId:null,...completion,input:{receivedMessages:parsed.messages.length,analyzedMessages:selected.messages.length,snapshotOnly:selected.messages.length===0&&snapshotOnlyFullIntelligence(context),droppedMessages:selected.droppedMessages,droppedChars:selected.droppedChars}};
+  }
   let runId: string | null = null;
   if (parsed.persist) runId = await createTelegramAiRun(selected.messages, context, inputHash, 'running');
   try {
@@ -86,6 +91,7 @@ export async function analyzeTelegram(input: unknown) {
 
 export async function enqueueTelegramAi(input: unknown) {
   assertEnabled();
+  if (process.env.LOCAL_AI_SINGLE_PASS === 'true') throw Object.assign(new Error('explicit_ai_request_required'), {statusCode:403});
   const parsed = telegramEnqueueRequestV2Schema.parse(input);
   const selected = selectMessages(parsed.messages);
   const context = parsed.context ?? DEFAULT_CONTEXT;

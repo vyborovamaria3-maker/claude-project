@@ -1,0 +1,12 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";import path from "node:path";
+import {createRequire} from "node:module";
+import {fileURLToPath} from "node:url";
+const root=path.dirname(fileURLToPath(import.meta.url)),req=createRequire(import.meta.url),ts=req(process.env.TG_REGRESSION_TSC||"typescript"),site=path.resolve(root,"..");
+const read=f=>fs.readFileSync(path.join(site,f),"utf8");
+const route=read("app/api/trade/telegram-public-query/route.ts"),ui=read("components/trade/TelegramLivePublicPanel.tsx"),archive=read("components/trade/TelegramArchivePanel.tsx");
+test("Telegram live source route compiles and permits explicit POST only",()=>{for(const [f,s] of [["route.ts",route],["TelegramLivePublicPanel.tsx",ui],["TelegramArchivePanel.tsx",archive]]){const c=ts.transpileModule(s,{fileName:f,compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020},reportDiagnostics:true});assert.equal(c.diagnostics.length,0)}assert.match(route,/export async function POST/);assert.doesNotMatch(route,/export async function GET/)});
+test("Telegram bridge POST requires same origin and auth forwarding; no retries",()=>{assert.match(route,/same_origin_required/);assert.match(route,/forwardedSubscriberHeaders/);assert.match(route,/!headers.Authorization&&!headers.Cookie/);assert.match(route,/backendBaseCandidates\(\)\[0\]/);assert.match(route,/redirect:\"error\"/);assert.doesNotMatch(route,/for\s*\(.*base/) });
+test("live public read requires explicit UI action and preserves archive",()=>{assert.match(ui,/onClick=\{\(\)=>void query\(\)\}/);assert.match(ui,/method:\"POST\"/);assert.doesNotMatch(ui,/useEffect\(\(\)=>\s*(void )?query/);assert.match(archive,/readTelegramArchive/);assert.match(archive,/TelegramLivePublicPanel/);assert.match(ui,/running.current\?\.abort\(\)/)});
+test("public query never claims whole-network coverage or a saved archive",()=>{assert.match(ui,/full_telegram_coverage===false/);assert.match(ui,/archive_saved===false/);assert.match(ui,/publicPostUrl/);assert.match(ui,/r.sources.length<=4/);assert.match(ui,/r.rows.length<=20/)});

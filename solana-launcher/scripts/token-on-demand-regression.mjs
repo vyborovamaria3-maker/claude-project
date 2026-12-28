@@ -105,7 +105,7 @@ test('request-only panel does not depend on legacy sources and never analyzes on
  const start=panel.indexOf('      if(requestOnly){'),end=panel.indexOf('      const { x: xParams',start),branch=panel.slice(start,end);
  assert.ok(start>0);assert.match(branch,/body:JSON.stringify\(\{mint:contract\}\)/);assert.match(branch,/return;/);
  assert.ok(start<panel.indexOf('const chainPromise'));
- assert.match(panel,/if \(!requestOnly && initialMint/);assert.match(panel,/if\(requestOnly\)return;/);
+ assert.doesNotMatch(panel,/void run\(initialMint\)|if \(!requestOnly && initialMint/);assert.match(panel,/if\(requestOnly\)return;/);
  assert.match(panel,/requestOnly && <TokenRequestPanel/);assert.match(page,/requestOnly=\{process.env.INTELLIGENCE_AI_ON_DEMAND_ENABLED === "true"\}/);
 });
 

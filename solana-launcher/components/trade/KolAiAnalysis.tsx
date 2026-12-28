@@ -28,6 +28,9 @@ type KolsResponse = {
   kolTrades?: Trade[];
   smartMoneyTrades?: Trade[];
   errors?: string[];
+  stale?:boolean;
+  fetchedAt?:number;
+  mint?:string;
 };
 
 type Assessment = {
@@ -50,12 +53,15 @@ type KolsAiResponse = {
   error?: string;
 };
 
-export default function KolAiAnalysis({ mint }: { mint: string }) {
+export default function KolAiAnalysis({ mint, sourceOverride, requestId }: { mint: string; sourceOverride?: KolsResponse; requestId?:string }) {
   const [source, setSource] = useState<KolsResponse | null>(null);
   const [ai, setAi] = useState<KolsAiResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [manualId,setManualId]=useState<string|null>(null);
+  const activeReceipt=requestId||manualId;
 
   useEffect(() => {
+    if(!activeReceipt)return;
     const controller = new AbortController();
 
     async function run() {
@@ -63,12 +69,19 @@ export default function KolAiAnalysis({ mint }: { mint: string }) {
       setSource(null);
       setAi(null);
       try {
-        const response = await fetch(`/api/trade/kols?mint=${encodeURIComponent(mint)}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        const payload = (await response.json()) as KolsResponse;
-        if (!response.ok) throw new Error(`KOL source HTTP ${response.status}`);
+        let payload = sourceOverride;
+        if (!payload) {
+          const response = await fetch(`/api/trade/kols?mint=${encodeURIComponent(mint)}`, {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          payload = (await response.json()) as KolsResponse;
+          if (!response.ok) throw new Error(`KOL source HTTP ${response.status}`);
+        }
+        if (!payload.configured || !payload.available || payload.stale || !!payload.errors?.length || payload.mint!==mint || !Number.isSafeInteger(payload.fetchedAt)) {
+          setAi({ available: false, insufficient: true, summary: "Источник GMGN недоступен; выводы не рассчитаны." });
+          return;
+        }
         if (controller.signal.aborted) return;
         setSource(payload);
 
@@ -81,8 +94,8 @@ export default function KolAiAnalysis({ mint }: { mint: string }) {
 
         const aiResponse = await fetch("/api/trade/kols-ai", {
           method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ mint, kolTrades, smartMoneyTrades }),
+          headers: { "content-type": "application/json", "x-analysis-request-id":activeReceipt },
+          body: JSON.stringify({ mint, fetchedAt:payload.fetchedAt }),
           cache: "no-store",
           signal: controller.signal,
         });
@@ -104,13 +117,13 @@ export default function KolAiAnalysis({ mint }: { mint: string }) {
 
     void run();
     return () => controller.abort();
-  }, [mint]);
+  }, [mint, sourceOverride,activeReceipt]);
 
   const stats = useMemo(() => {
     const rows = [...(source?.kolTrades ?? []), ...(source?.smartMoneyTrades ?? [])];
     const buys = rows.filter((row) => row.side === "buy");
     const sells = rows.filter((row) => row.side === "sell");
-    const sum = (items: Trade[]) => items.reduce((total, row) => total + Number(row.amountUsd || 0), 0);
+    const sum = (items: Trade[]) => items.every(row=>typeof row.amountUsd==="number"&&Number.isFinite(row.amountUsd)) ? items.reduce((total,row)=>total+row.amountUsd!,0) : null;
     const tags = Array.from(new Set(rows.flatMap((row) => row.tags ?? [])));
     return {
       buys: buys.length,
@@ -147,7 +160,7 @@ export default function KolAiAnalysis({ mint }: { mint: string }) {
         </div>
       </div>
 
-      {loading ? (
+      {!activeReceipt ? <button type="button" className="mx-4 my-3 rounded-lg border px-3 py-2 text-xs" onClick={()=>setManualId(crypto.randomUUID())}>Запустить AI-анализ KOLs</button> : loading ? (
         <div className="flex min-h-36 items-center justify-center gap-2 px-4 py-8 text-xs text-content-faint">
           <Loader2 className="h-4 w-4 animate-spin text-primary" /> AI анализирует GMGN evidence…
         </div>
@@ -163,10 +176,10 @@ export default function KolAiAnalysis({ mint }: { mint: string }) {
       ) : (
         <div className="space-y-4 p-4">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <MiniEvidence label="Buys" value={`${stats.buys} · ${usd(stats.buyUsd)}`} icon={<TrendingUp />} />
-            <MiniEvidence label="Sells" value={`${stats.sells} · ${usd(stats.sellUsd)}`} icon={<TrendingUp />} />
-            <MiniEvidence label="Net flow" value={usd(stats.buyUsd - stats.sellUsd, true)} icon={<Sparkles />} />
-            <MiniEvidence label="Risk tags" value={stats.riskTags.length ? stats.riskTags.join(", ") : "none"} icon={<ShieldAlert />} />
+            <MiniEvidence label="Sample buys" value={`${stats.buys} · ${usd(stats.buyUsd)}`} icon={<TrendingUp />} />
+            <MiniEvidence label="Sample sells" value={`${stats.sells} · ${usd(stats.sellUsd)}`} icon={<TrendingUp />} />
+            <MiniEvidence label="Sample net flow" value={usd(stats.buyUsd!=null&&stats.sellUsd!=null?stats.buyUsd-stats.sellUsd:null, true)} icon={<Sparkles />} />
+            <MiniEvidence label="Risk tags" value={stats.riskTags.length ? stats.riskTags.join(", ") : "not observed"} icon={<ShieldAlert />} />
           </div>
 
           {assessment ? (
@@ -215,7 +228,8 @@ function Insight({ label, text }: { label: string; text?: string }) {
   );
 }
 
-function usd(value: number, signed = false) {
+function usd(value: number|null, signed = false) {
+  if(value==null)return "unknown";
   const sign = signed && value > 0 ? "+" : signed && value < 0 ? "-" : "";
   return `${sign}$${Math.abs(value).toLocaleString(undefined, { maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2 })}`;
 }

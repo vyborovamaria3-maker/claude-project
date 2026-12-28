@@ -55,6 +55,7 @@ interface Props {
   symbol?: string;
   tokenName?: string;
   intelligenceSignals?: PumpFunChartSignal[];
+  showBottomTabs?: boolean;
 }
 
 const TF_VIEWPORT: Record<Timeframe, { visibleBars: number; barSpacing: number; rightOffset: number }> = {
@@ -115,7 +116,7 @@ function markerColor(tone: PumpFunChartSignal["tone"]) {
   return "#a855f7";
 }
 
-export default function PumpFunChart({ mint, symbol, tokenName, intelligenceSignals = [] }: Props) {
+export default function PumpFunChart({ mint, symbol, tokenName, intelligenceSignals = [], showBottomTabs = true }: Props) {
   const [tf, setTf] = useState<Timeframe>("1m");
   const handleTfChange = useCallback((newTf: Timeframe) => {
     if (newTf === tf) return;
@@ -437,7 +438,7 @@ export default function PumpFunChart({ mint, symbol, tokenName, intelligenceSign
         </div>
       </div>
 
-      <BottomTabs mint={mint} />
+      {showBottomTabs && <BottomTabs mint={mint} />}
     </div>
   );
 }

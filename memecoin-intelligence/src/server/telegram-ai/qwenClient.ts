@@ -1,3 +1,4 @@
+import { HIGHLIGHT_MAX_OUTPUT, readChainFacts, makeHighlightPrompt, decodeHighlights, renderHighlights } from './partial-chain-highlights.js';
 import { createHash } from 'node:crypto';
 import { env } from '@/server/config/env.js';
 import { cacheGet, cacheSet } from '@/server/cache/redis.js';
@@ -22,6 +23,7 @@ export type TelegramAiCompletion = {
 type OpenAiMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 type OpenAiChoice = { message?: { content?: string | Array<{ type?: string; text?: string }> } };
 type OpenAiResponse = {
+  model?: string;
   choices?: OpenAiChoice[];
   usage?: { prompt_tokens?: number; completion_tokens?: number };
   error?: { message?: string };
@@ -66,6 +68,16 @@ function contentText(choice: OpenAiChoice | undefined): string {
 }
 
 function parseJsonObject(raw: string): unknown {
+    if(process.env.LOCAL_AI_SINGLE_PASS === 'true'){
+        if(typeof raw!=='string'||raw.length>262144)throw new Error('invalid_local_structured_output');
+        let s=raw.trim();
+        if(/^<think>/i.test(s)){const close=s.toLowerCase().indexOf('</think>');if(close<0)throw new Error('incomplete_local_reasoning_block');s=s.slice(close+8).trim();}
+        const fenced=s.match(/^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i);if(fenced)s=fenced[1].trim();
+        // Never leak provider reasoning or guess which of multiple JSON objects to trust.
+        if(/<\/?(?:think|reasoning)>/i.test(s))throw new Error('embedded_local_reasoning_block');
+        const obj=JSON.parse(s);if(!obj||typeof obj!=='object'||Array.isArray(obj))throw new Error('invalid_local_report_object');return obj;
+    }
+
   const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
   try { return JSON.parse(cleaned); } catch { /* extract the outermost object */ }
   const start = cleaned.indexOf('{');
@@ -183,16 +195,18 @@ async function requestCompletion(messages: OpenAiMessage[], options: CompletionO
       ...(env.TELEGRAM_AI_API_KEY ? { authorization: `Bearer ${env.TELEGRAM_AI_API_KEY}` } : {}),
     },
     body: JSON.stringify(body),
+    ...(process.env.LOCAL_AI_SINGLE_PASS === 'true' ? { redirect:'error' as const } : {}),
     signal: AbortSignal.timeout(env.TELEGRAM_AI_TIMEOUT_MS),
   });
   const payload = await response.json().catch(() => ({})) as OpenAiResponse;
   if (!response.ok) {
     const message = payload.error?.message || payload.detail || `Qwen inference failed (HTTP ${response.status})`;
-    if (options.jsonMode && response.status === 400 && /response[_ ]?format|json mode|unsupported/i.test(message)) {
+    if (process.env.LOCAL_AI_SINGLE_PASS !== 'true' && options.jsonMode && response.status === 400 && /response[_ ]?format|json mode|unsupported/i.test(message)) {
       return requestCompletion(messages, { ...options, jsonMode: false });
     }
     throw new Error(message);
   }
+  if (process.env.LOCAL_AI_SINGLE_PASS === 'true' && payload.model !== env.TELEGRAM_AI_MODEL) throw new Error('provider_model_mismatch');
   const raw = contentText(payload.choices?.[0]);
   if (!raw.trim()) throw new Error('Qwen returned an empty completion');
   return { raw, inputTokens: payload.usage?.prompt_tokens ?? null, outputTokens: payload.usage?.completion_tokens ?? null };
@@ -213,6 +227,7 @@ async function callOpenAiCompatible(messages: TelegramMessageInput[], context: T
   try {
     result = parseResult(first.raw, messages, context);
   } catch (error) {
+    if (process.env.LOCAL_AI_SINGLE_PASS === 'true') throw new Error('ai_response_validation_failed_no_automatic_retry');
     const validation = error instanceof Error ? error.message.slice(0, 2_000) : 'Invalid JSON schema';
     const repaired = await requestCompletion([
       ...baseMessages,
@@ -253,6 +268,7 @@ export async function runTelegramAi(
   options: { bypassCache?: boolean } = {},
 ): Promise<TelegramAiCompletion> {
   if (!env.TELEGRAM_AI_ENABLED) throw new Error('Telegram AI is disabled');
+  if (process.env.LOCAL_AI_SINGLE_PASS === 'true') throw new Error('explicit_ai_request_required');
   const hash = telegramAiInputHash(messages, context);
   const cacheKey = `telegram-ai:${TELEGRAM_PROMPT_VERSION}:${env.TELEGRAM_AI_MODEL}:${hash}`;
   if (!options.bypassCache) {
@@ -278,6 +294,20 @@ export async function runTelegramAi(
   } finally {
     inFlight.delete(cacheKey);
   }
+}
+
+// Called only by the authenticated, explicit local service entrypoint. No persistence,
+// worker enqueue, cache-dependent retry, raw fallback, or repair generation in this mode.
+export async function runManualTelegramAi(messages: TelegramMessageInput[], context: TelegramAnalysisContext) {
+  if (process.env.LOCAL_AI_SINGLE_PASS !== 'true' || !env.TELEGRAM_AI_ENABLED || env.TELEGRAM_AI_MODE !== 'openai-compatible') throw new Error('completion_disabled');
+  const facts = readChainFacts(messages, context);
+  if (context.intelligenceSnapshot?.version === 'partial-chain-ai-v1' && !facts) throw new Error('ai_partial_chain_input_invalid');
+  if (facts) {
+    const started = performance.now();
+    const response = await requestCompletion(makeHighlightPrompt(facts), { jsonMode:true, temperature:0, maxTokens:HIGHLIGHT_MAX_OUTPUT });
+    return { result:renderHighlights(facts, decodeHighlights(response.raw,facts.publicScope)), reportKind:'partial_chain_evidence' as const, provider:'openai-compatible' as const,model:env.TELEGRAM_AI_MODEL,latencyMs:performance.now()-started,inputTokens:response.inputTokens,outputTokens:response.outputTokens,cache:'miss' as const };
+  }
+  return { ...(await callOpenAiCompatible(messages,context)), cache:'miss' as const };
 }
 
 export async function qwenHealth(): Promise<{ configured: boolean; reachable: boolean | null; mode: string; model: string; baseUrl: string | null; error?: string }> {

@@ -1,9 +1,10 @@
-﻿// data-tag: api.trade.analyze-stream
+// data-tag: api.trade.analyze-stream
 // Streaming variant of /api/trade/analyze. Sends NDJSON events:
 //   {type:"progress", fetched, page}
 //   {type:"final", ...payload}
 //   {type:"error", message}
 import { NextRequest } from "next/server";
+import { localPreviewEnabled, localPreviewLimit, fetchLocalHeliusPreview } from "@/scripts/local-helius-preview.cjs";
 import {readTokenCampaigns} from "@/lib/trade/token-campaigns.mjs";
 import {requireProdAuth} from "@/lib/routeAuth";
 import { fetchSolBalances, getWalletFirstSeen } from "@/lib/trade/helius";
@@ -53,6 +54,8 @@ export async function GET(req: NextRequest) {
   }
 
   const campaignDenied=await requireProdAuth(req);
+  const localPreview = localPreviewEnabled();
+  if (localPreview && campaignDenied) return campaignDenied;
   const campaignAssessment=campaignDenied?{version:"token-campaign-v1",mint,status:"authentication_required",available:false}:await readTokenCampaigns(mint);
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -63,6 +66,15 @@ export async function GET(req: NextRequest) {
       };
 
       try {
+        if (localPreview) {
+          send({ type: "progress", phase: "fetching", fetched: 0, page: 0 });
+          // Do not read/write the full-analysis cache or persist classifications
+          // from this one-page sample. No additional Helius wallet calls.
+          const payload = await fetchLocalHeliusPreview(mint, { limit: localPreviewLimit(), signal: req.signal });
+          send({ type: "final", ...payload });
+          controller.close();
+          return;
+        }
         if (!skipCache) {
           const cached = getCache<unknown>("analysis_cache", mint);
           if (cached) {

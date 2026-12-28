@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import hmac
 import logging
+from urllib.parse import urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +36,7 @@ from app.services.telegram_collector.exports import encode_messages
 from app.services.telegram_intelligence import TelegramSessionError
 from app.services.telegram_parser import is_solana_address
 from app.services.telegram_public_web import TelegramPublicWebError
+from app.services.telegram_public_bridge import query_public_bridge, public_bridge_status
 from app.services.telegram_runtime import TelegramMonitorManager
 from app.services.telegram_signal_analysis import caller_reputation, telegram_token_intelligence
 
@@ -468,6 +470,27 @@ async def social_token(
         payload.setdefault("meta", {})["telegramCollector"] = _safe_collector_status(request)
         payload["telegramIntelligence"] = await telegram_token_intelligence(session, mint)
     return payload
+
+
+@social_router.get("/telegram/public-status")
+async def public_telegram_status(current_user=Depends(get_current_superuser)) -> Response:
+    return JSONResponse(await public_bridge_status(), headers={"Cache-Control": "private, no-store"})
+
+
+@social_router.post("/telegram/public-query/{mint}")
+async def public_telegram_query(mint: str, request: Request, current_user=Depends(get_current_subscriber)) -> Response:
+    # Explicit, authenticated action only. No joins, account login or DB mutation.
+    origin = request.headers.get("origin")
+    try:
+        cross_origin = bool(origin and urlsplit(origin).netloc != request.headers.get("host"))
+    except ValueError:
+        cross_origin = True
+    if request.headers.get("sec-fetch-site") == "cross-site" or cross_origin:
+        raise HTTPException(status_code=403, detail="Same-origin request required")
+    if not is_solana_address(mint):
+        raise HTTPException(status_code=400, detail="Invalid Solana mint address")
+    code, report = await query_public_bridge(mint)
+    return JSONResponse(report, status_code=code, headers={"Cache-Control": "private, no-store"})
 
 
 @social_router.post("/x/refresh/{mint}")

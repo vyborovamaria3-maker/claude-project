@@ -96,6 +96,7 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
   const abortControllerRef = useRef<AbortController | null>(null);
   const pollingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const candlesLoadedRef = useRef(false);
+  const historyGate = useRef<{ key: string; until: number; inFlight: symbol | null }>({ key: "", until: 0, inFlight: null });
 
   const agg = useMemo(() => getAggregator(mint), [mint]);
 
@@ -193,6 +194,13 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
       return true;
     }
     
+    const key = getCacheKey(mint, tf);
+    if (historyGate.current.key !== key) historyGate.current = { key, until: 0, inFlight: null };
+    const gate = historyGate.current;
+    if (gate.inFlight || Date.now() < gate.until || abortSignal?.aborted) return false;
+    const requestId = Symbol(key);
+    gate.inFlight = requestId;
+    let success = false;
     // Fetch the target TF directly from API (pump.fun supports 1m/5m/15m/1h/4h natively).
     // Only sub-second TFs need special handling.
     const apiTf = tf;
@@ -206,9 +214,10 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
         }
       );
       
-      if (abortSignal?.aborted) return false;
+      if (abortSignal?.aborted || historyGate.current !== gate) return false;
       
       const data = await r.json();
+      if (abortSignal?.aborted || historyGate.current !== gate) return false;
       if (!r.ok || !Array.isArray(data.candles) || data.candles.length === 0) {
         // No silent mock fallback — surface failure so user knows real data isn't available.
         return false;
@@ -267,10 +276,16 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
       if (!abortSignal?.aborted) {
         scheduleUpdate();
       }
+      success = true;
       return true;
     } catch (e) {
       if ((e as Error).name === "AbortError") return false;
       return false;
+    } finally {
+      if (historyGate.current === gate && gate.inFlight === requestId) {
+        gate.inFlight = null;
+        if (!abortSignal?.aborted) gate.until = success ? 0 : Date.now() + 30_000;
+      }
     }
   }, [mint, agg, scheduleUpdate]);
 
@@ -294,7 +309,9 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
         // If historical candles already loaded via setHistoricalCandles, skip — addTrade would clear cache.
         // Check only 1m base candles (all other timeframes are aggregated from 1m)
         const hasAnyCandles = agg.getCandles("1m").length > 0;
-        if (p.priceUsd && agg.tradeCount === 0 && !hasAnyCandles) {
+        if (data.meta?.source === "dexscreener-most-liquid-solana-base-pair") { 
+          if (typeof p.priceUsd === "number" && Number.isFinite(p.priceUsd) && p.priceUsd > 0) setStats(prev => ({ ...prev, lastPrice: p.priceUsd }));
+        } else if (p.priceUsd && agg.tradeCount === 0 && !hasAnyCandles) {
           const now = Date.now();
           agg.addTrade({
             mint,
@@ -387,7 +404,7 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
     const isSubSec = timeframe === "1s" || timeframe === "5s" || timeframe === "15s";
     if (isSubSec) return;
     const interval = setInterval(() => {
-      fetchHistory(timeframe, undefined, true);
+      fetchHistory(timeframe, abortControllerRef.current?.signal, true);
     }, POLLING_INTERVAL);
     return () => clearInterval(interval);
   }, [mint, timeframe, fetchHistory]);
@@ -412,7 +429,7 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
     const isSubMin = timeframe === "1s" || timeframe === "5s" || timeframe === "15s";
     if (!isSubMin) return;
     const interval = setInterval(() => {
-      fetchHistory(timeframe, undefined, true); // force=true: bypass client cache
+      fetchHistory(timeframe, abortControllerRef.current?.signal, true); // force=true: bypass client cache
     }, 250);
     return () => clearInterval(interval);
   }, [mint, timeframe, fetchHistory]);
@@ -420,11 +437,12 @@ export function useOHLCV(mint: string, timeframe: Timeframe): OHLCVState {
   const retry = useCallback(() => {
     setError(null);
     globalCache.delete(getCacheKey(mint, timeframe));
+    if (historyGate.current.key === getCacheKey(mint, timeframe)) historyGate.current.until = 0;
     if (pollingTimerRef.current) {
       clearInterval(pollingTimerRef.current);
       pollingTimerRef.current = null;
     }
-    fetchHistory(timeframe);
+    fetchHistory(timeframe, abortControllerRef.current?.signal);
     fetchSnapshot();
   }, [fetchHistory, fetchSnapshot, mint, timeframe]);
 
