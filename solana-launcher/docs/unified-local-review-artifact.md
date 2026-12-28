@@ -8,6 +8,10 @@ and runs strict Next Webpack compilation. No deploy, registry push, live provide
 credentials or paid requests are involved. A separate disposable DOM test image uses the
 integrity-pinned test fixture lock under `tools/unified-handoff-dom-fixture`; its
 jsdom dependency and package files are not included in the shipped application image.
+The fixture manifests have non-workspace names (`fixture.package.json` and
+`fixture.package-lock.json`) because this is build-test data, not a standalone
+deployable workspace; they are copied to canonical npm names only inside the
+disposable fixture image. The production workspace inventory remains exhaustive.
 
 The prior subscription entry, tariff and payment code remain intact. Automatic
 Telegram TEST website handoff still defaults OFF and returns no auth cookie when

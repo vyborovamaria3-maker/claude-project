@@ -58,7 +58,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          printf 'FROM local/unified-review-deps:%s\nWORKDIR /handoff-test-fixture\nCOPY package*.json ./\nRUN npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund && ln -s /handoff-test-fixture/node_modules/jsdom /app/node_modules/jsdom\n' "$REVIEW_SHA" > "$RUNNER_TEMP/Dockerfile.fixture"
+          printf 'FROM local/unified-review-deps:%s\nWORKDIR /handoff-test-fixture\nCOPY fixture.package.json ./package.json\nCOPY fixture.package-lock.json ./package-lock.json\nRUN npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund && ln -s /handoff-test-fixture/node_modules/jsdom /app/node_modules/jsdom\n' "$REVIEW_SHA" > "$RUNNER_TEMP/Dockerfile.fixture"
           docker build --platform linux/amd64 -t "local/unified-review-fixtures:$REVIEW_SHA" -f "$RUNNER_TEMP/Dockerfile.fixture" tools/unified-handoff-dom-fixture
 
       - name: Provider, browser state, subscription and handoff regressions (offline)
