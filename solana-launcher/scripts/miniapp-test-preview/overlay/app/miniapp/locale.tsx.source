@@ -1,0 +1,84 @@
+"use client";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { messages, type Locale } from "./messages";
+import styles from "./MiniApp.module.css";
+
+export type WebApp = {
+  initData?: string;
+  initDataUnsafe?: { user?: { language_code?: string } };
+  ready?: () => void; expand?: () => void;
+  setHeaderColor?: (v: string) => void; setBackgroundColor?: (v: string) => void;
+  onEvent?: (type: string, handler: () => void) => void;
+  offEvent?: (type: string, handler: () => void) => void;
+  openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
+};
+function getWebApp(): WebApp | undefined {
+  return (window as Window & { Telegram?: { WebApp?: WebApp } }).Telegram?.WebApp;
+}
+export const LOCALE_KEY = "potapoff.miniapp.language.v1"; // The only data persisted by this UI.
+function stored() {
+  try { const v = window.localStorage.getItem(LOCALE_KEY); return v === "en" || v === "ru" ? v : null; }
+  catch { return null; }
+}
+const Context = createContext<{
+  lang: Locale; choose: (v: Locale) => void; sdk: WebApp | null; init: string; waitingSdk: boolean; test: boolean; allowHandoff: boolean;
+} | null>(null);
+export function useMiniApp() {
+  const c = useContext(Context);
+  if (!c) throw new Error("Missing mini app context");
+  return { ...c, t: messages[c.lang] };
+}
+export function MiniAppProvider({ children, test, allowHandoff = false }: { children: ReactNode; test: boolean; allowHandoff?: boolean }) {
+  const [lang, setLang] = useState<Locale>("ru");
+  const [sdk, setSdk] = useState<WebApp | null>(null);
+  const [init, setInit] = useState("");
+  const [waitingSdk, setWaiting] = useState(true);
+  const chosen = useRef<Locale | null>(null);
+  const choose = useCallback((v: Locale) => {
+    chosen.current = v; setLang(v);
+    try { window.localStorage.setItem(LOCALE_KEY, v); } catch { /* private webview: memory only */ }
+  }, []);
+  useEffect(() => {
+    chosen.current = chosen.current || stored();
+    if (chosen.current) setLang(chosen.current);
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    let known: WebApp | undefined;
+    function inspect() {
+      const w = getWebApp();
+      if (!w) return false;
+      if (w !== known) {
+        known = w; setSdk(w);
+        for (const action of [() => w.ready?.(), () => w.expand?.(), () => w.setHeaderColor?.("#05070b"), () => w.setBackgroundColor?.("#05070b")])
+          try { action(); } catch { /* optional on older clients */ }
+      }
+      // Unsigned client language is presentation only, never identity or entitlement.
+      if (!chosen.current) setLang(/^en(?:[-_]|$)/i.test(w.initDataUnsafe?.user?.language_code || "") ? "en" : "ru");
+      setInit(w.initData || ""); setWaiting(false);
+      return true;
+    }
+    function boot() {
+      if (!inspect() && ++attempts < 30) timer = setTimeout(boot, 100);
+      else setWaiting(false);
+    }
+    const resume = () => { if (!document.hidden) inspect(); };
+    boot(); window.addEventListener("focus", resume); window.addEventListener("pageshow", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => { clearTimeout(timer); window.removeEventListener("focus", resume); window.removeEventListener("pageshow", resume); document.removeEventListener("visibilitychange", resume); };
+  }, []);
+  return <Context.Provider value={{ lang, choose, sdk, init, waitingSdk, test, allowHandoff }}>{children}</Context.Provider>;
+}
+export function LanguageSwitch() {
+  const { lang, choose, t } = useMiniApp();
+  return <div className={styles.langs} role="group" aria-label={t.langA11y}>
+    {(["ru", "en"] as const).map(v => <button key={v} type="button" lang={v}
+      aria-label={v === "ru" ? "Русский" : "English"} aria-pressed={lang === v}
+      onClick={() => choose(v)}>
+      <svg viewBox="0 0 60 30" className={styles.flag} aria-hidden="true" focusable="false">
+        {v === "ru" ? <><path fill="#fff" d="M0 0h60v10H0z"/><path fill="#2346a0" d="M0 10h60v10H0z"/><path fill="#d3353b" d="M0 20h60v10H0z"/></>
+          : <><path fill="#163371" d="M0 0h60v30H0z"/><path d="m0 0 60 30m0-30L0 30" fill="none" stroke="#fff" strokeWidth="6"/>
+          <path fill="#c63745" d="m0 0 20 10h4L4 0zM60 0 40 10h4l16-8zM0 30l20-10h-4L0 28zM60 30 40 20h-4l20 10z"/>
+          <path d="M30 0v30M0 15h60" fill="none" stroke="#fff" strokeWidth="10"/><path d="M30 0v30M0 15h60" fill="none" stroke="#c63745" strokeWidth="6"/></>}
+      </svg>{v.toUpperCase()}</button>)}
+  </div>;
+}

@@ -1,0 +1,40 @@
+"use client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { WebApp } from "./locale";
+import { makePolicyReader, type Phase } from "./policy";
+
+export function useAccessPolicy(sdk: WebApp | null) {
+  const ref = useRef<ReturnType<typeof makePolicyReader> | null>(null);
+  const wakeRef = useRef<(() => void) | null>(null);
+  const hideRef = useRef<(() => void) | null>(null);
+  const [phase,setPhase] = useState<Phase>({ state: "loading", data: null });
+  const refresh = useCallback(() => ref.current?.refresh() ?? Promise.resolve(null), []);
+  useEffect(() => {
+    const reader = makePolicyReader(setPhase); ref.current = reader;
+    let timer: ReturnType<typeof setTimeout>; let last = 0;
+    function wake() {
+      if (document.hidden) return;
+      clearTimeout(timer);
+      if (Date.now() - last < 240) return; // the paired visibility/focus/pageshow event
+      last = Date.now(); void reader.refresh();
+    }
+    function hide() { clearTimeout(timer); last = 0; reader.invalidate(); }
+    const onVisibility = () => document.hidden ? hide() : wake();
+    wakeRef.current = wake; hideRef.current = hide;
+    timer = setTimeout(wake, 0); // React StrictMode cleanup before the first request
+    window.addEventListener("focus",wake); window.addEventListener("pageshow",wake);
+    window.addEventListener("online",wake); window.addEventListener("pagehide",hide);
+    document.addEventListener("visibilitychange",onVisibility);
+    return () => { clearTimeout(timer); reader.dispose(); ref.current = null; wakeRef.current = null; hideRef.current = null;
+      window.removeEventListener("focus",wake);window.removeEventListener("pageshow",wake);
+      window.removeEventListener("online",wake);window.removeEventListener("pagehide",hide);
+      document.removeEventListener("visibilitychange",onVisibility); };
+  },[]);
+  useEffect(() => {
+    if (!sdk?.onEvent || !sdk.offEvent) return;
+    const wake = () => wakeRef.current?.(), hide = () => hideRef.current?.();
+    try { sdk.onEvent("activated",wake); sdk.onEvent("deactivated",hide); } catch { /* DOM fallbacks above */ }
+    return () => { try { sdk.offEvent?.("activated",wake); sdk.offEvent?.("deactivated",hide); } catch { /* optional */ } };
+  },[sdk]);
+  return { phase, refresh };
+}

@@ -1,0 +1,42 @@
+export type Policy = {
+  monthlyPriceSol: string; monthlyPriceUsdt: string; freeDemoEnabled: boolean; demoDays: number;
+  recipientConfigured: boolean; demoHandoffEnabled?: boolean;
+};
+export type Phase = { state: "loading" | "error"; data: null } | { state: "ready"; data: Policy };
+export function parsePolicy(value: unknown): Policy {
+  const d = value as Partial<Policy> | null;
+  const amount = (v: unknown) => typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) && Number(v) >= 0;
+  if (!d || typeof d.freeDemoEnabled !== "boolean" || !Number.isSafeInteger(d.demoDays) || (d.demoDays || 0) <= 0 ||
+      typeof d.recipientConfigured !== "boolean" || !amount(d.monthlyPriceSol) || !amount(d.monthlyPriceUsdt)) throw new Error("Invalid policy");
+  return d as Policy;
+}
+// Lives only for this WebView mount. Policy and credentials are never written to browser storage.
+export function makePolicyReader(emit: (p: Phase) => void, read = fetch) {
+  type Job = { controller: AbortController; promise: Promise<Policy | null> };
+  let active: Job | null = null, disposed = false;
+  function refresh(): Promise<Policy | null> {
+    if (disposed || document.hidden) return Promise.resolve(null);
+    if (active) return active.promise;
+    emit({ state: "loading", data: null }); // Old demo/price cannot remain actionable.
+    const controller = new AbortController();
+    const job: Job = { controller, promise: Promise.resolve(null) };
+    active = job;
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    job.promise = Promise.resolve().then(async () => {
+      if (active !== job || disposed || controller.signal.aborted) return null;
+      const response = await read("/api/miniapp/config", { cache: "no-store", credentials: "same-origin", signal: controller.signal });
+      if (!response.ok) throw new Error("Config unavailable");
+      const data = parsePolicy(await response.json());
+      if (active !== job || disposed || controller.signal.aborted || document.hidden) return null;
+      emit({ state: "ready", data }); return data;
+    }).catch(() => { if (active === job && !disposed) emit({ state: "error", data: null }); return null; })
+      .finally(() => { clearTimeout(timeout); if (active === job) active = null; });
+    return job.promise;
+  }
+  function invalidate() {
+    const prev = active; active = null; prev?.controller.abort();
+    if (!disposed) emit({ state: "loading", data: null });
+  }
+  function dispose() { disposed = true; invalidate(); }
+  return { refresh, invalidate, dispose };
+}
