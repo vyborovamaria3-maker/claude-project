@@ -73,7 +73,12 @@ Object.assign(uiEnv,{NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",POTAPOFF_
      if(u.origin==="https://telegram.org"&&u.pathname==="/js/telegram-web-app.js")return route.fulfill({contentType:"application/javascript",body:"/* fixture SDK already injected */"});
      return route.abort();
    });
-   const page=await context.newPage();const errors=[];page.on("pageerror",e=>errors.push(e.name));
+   const page=await context.newPage();const errors=[],staticResponses=[],geometry=[];
+   page.on("pageerror",e=>errors.push(e.name));
+   page.on("response",res=>{
+     const u=new URL(res.url());
+     if(u.origin===base&&u.pathname.startsWith("/_next/static/"))staticResponses.push({path:u.pathname,status:res.status()});
+   });
    await page.goto(base+"/miniapp",{waitUntil:"domcontentloaded"});
    await page.getByText("Telegram подключён",{exact:true}).waitFor();await page.getByRole("button",{name:"Попробовать бесплатно · 7 дней"}).waitFor();
    assert.match(await page.title(),/Solana Intelligence/);assert.equal(calls.config,1);assert.equal(calls.verify,1);
@@ -84,8 +89,23 @@ Object.assign(uiEnv,{NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",POTAPOFF_
    async function resize(){
      for(const [width,height] of [[320,640],[390,844],[430,820],[825,650],[1100,800],[825,400],[320,640]]){
        await page.setViewportSize({width,height});
-       const m=await page.locator("body").evaluate(b=>{const panel=b.querySelector('section[aria-label="POTAPoff"]');return {width:innerWidth,scroll:document.documentElement.scrollWidth,panel:panel.getBoundingClientRect().width};});
-       assert.equal(m.width,width);assert.equal(m.scroll,width);assert(m.panel>width*.90);
+       // Measure the settled visible CSS viewport (Windows can reserve a
+       // classic vertical scrollbar). Two animation frames allow media-query
+       // styles and actual layout to catch up with the browser viewport resize.
+       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+       const m=await page.locator("body").evaluate(b=>{
+         const panel=b.querySelector('section[aria-label="POTAPoff"]'),shell=panel.parentElement;
+         const style=getComputedStyle(shell),box=shell.getBoundingClientRect(),client=document.documentElement.clientWidth;
+         const usable=box.width-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+         return {width:innerWidth,height:innerHeight,client,scroll:document.documentElement.scrollWidth,panel:panel.getBoundingClientRect().width,shell:box.width,usable,display:style.display};
+       });
+       geometry.push(m);
+       console.log("Responsive geometry",JSON.stringify(m));
+       assert.equal(m.width,width);assert.equal(m.height,height);
+       assert(m.client<=width&&m.client>width-30,"unexpected visual viewport");
+       assert(m.scroll<=m.client+1,"horizontal overflow "+JSON.stringify(m));
+       assert.equal(m.display,"flex","responsive stylesheet not applied");
+       assert(m.panel>=m.client*.90&&Math.abs(m.panel-m.usable)<=2,"panel does not fill visible WebView "+JSON.stringify(m));
      }
    }
    await resize();
@@ -104,7 +124,10 @@ Object.assign(uiEnv,{NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",POTAPOFF_
    await page.getByText("Сохрани пароль",{exact:true}).waitFor();
    await resize();assert.equal(calls.issue,1);assert.equal(calls.invalid,0);assert.deepEqual(errors,[]);
    assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),["potapoff.miniapp.language.v1"]);
-   const result={verified:true,windows:true,standalone:true,relocated:true,lockNext:manifest.next_version,node:process.version,bothLanguages:true,responsive:true,testsOnly:true,zeroRealLogins:true,calls,noPageErrors:true};
+   assert(staticResponses.some(r=>r.path.endsWith(".css")),"no CSS fetched");
+   assert(staticResponses.some(r=>r.path.endsWith(".js")),"no JS fetched");
+   assert(staticResponses.every(r=>r.status===200),"compiled asset failed "+JSON.stringify(staticResponses));
+   const result={verified:true,windows:true,standalone:true,relocated:true,lockNext:manifest.next_version,node:process.version,bothLanguages:true,responsive:true,testsOnly:true,zeroRealLogins:true,calls,noPageErrors:true,geometry,staticResponses:staticResponses.length};
    fs.writeFileSync(path.join(artifact,"smoke-verified.json"),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
    await context.close();
  }finally{if(browser)await browser.close();if(ui&&ui.exitCode===null){ui.kill();await new Promise(r=>{const t=setTimeout(r,5000);ui.once("exit",()=>{clearTimeout(t);r()})})}await close(relay);await close(api);}
