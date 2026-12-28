@@ -44,12 +44,13 @@ type Snapshot = {
   live: LiveSignal[];
   errors: string[];
   stale: boolean;
+  feedFetchedAt: {kol:number|null; smart:number|null; live:number|null};
 };
 
 // Shared by Next route chunks in one process. No persistence or cross-process assumption.
-const stateKey=Symbol.for("potapoff.gmgn.local.snapshot.v2");
-const scope=globalThis as typeof globalThis & { [stateKey]?: { cache: Snapshot | null; refreshInFlight: Promise<Snapshot> | null } };
-const stored=scope[stateKey] ?? (scope[stateKey]={cache:null,refreshInFlight:null});
+const stateKey=Symbol.for("potapoff.gmgn.local.snapshot.v3");
+const scope=globalThis as typeof globalThis & { [stateKey]?: { cache: Snapshot | null; refreshInFlight: Promise<Snapshot> | null; lastAttemptAt:number } };
+const stored=scope[stateKey] ?? (scope[stateKey]={cache:null,refreshInFlight:null,lastAttemptAt:0});
 
 function asRecord(value: unknown): RawRecord {
   return value && typeof value === "object" && !Array.isArray(value) ? value as RawRecord : {};
@@ -74,6 +75,7 @@ function rowsFromPayload(value: unknown): RawRecord[] {
     return value.filter((item): item is RawRecord => Boolean(item) && typeof item === "object") as RawRecord[];
   }
   const root = asRecord(value);
+  if(root.error || root.success === false || (root.code != null && ![0, 200, "0", "200", "ok"].includes(root.code as string | number))) throw Error("GMGN rejected request");
   for (const key of ["list", "data", "items", "result"]) {
     const candidate = root[key];
     if (Array.isArray(candidate)) {
@@ -84,7 +86,7 @@ function rowsFromPayload(value: unknown): RawRecord[] {
       return nested.list.filter((item): item is RawRecord => Boolean(item) && typeof item === "object") as RawRecord[];
     }
   }
-  return [];
+  throw Error("GMGN invalid feed shape");
 }
 
 function parseJsonOutput(stdout: string): unknown {
@@ -113,9 +115,11 @@ export function runtimeGmgnApiKey(): string {
 function runCli(args: string[], timeoutMs = CLI_TIMEOUT_MS): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const apiKey = runtimeGmgnApiKey();
+    const env:NodeJS.ProcessEnv={NODE_ENV:"production",GMGN_API_KEY:apiKey};
+    for(const k of ["PATH","HOME","TMPDIR","TEMP","TMP","NODE_EXTRA_CA_CERTS","SSL_CERT_FILE","HTTPS_PROXY","HTTP_PROXY","NO_PROXY","SystemRoot"])if(process.env[k])env[k]=process.env[k];
     const child = spawn("gmgn-cli", args, {
       shell: false,
-      env: { ...process.env, GMGN_API_KEY: apiKey },
+      env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -196,10 +200,14 @@ function dedupeTrades(rows: NormalizedTrade[]): NormalizedTrade[] {
 
 async function refreshSnapshot(): Promise<Snapshot> {
   const previous = stored.cache;
+  const maxStaleAge=10*60_000;
+  function previousFeed(k:"kol"|"smart"|"live"):boolean {
+    const ts=previous?.feedFetchedAt[k];return !!ts && Date.now()-ts<=maxStaleAge;
+  }
   const results = await Promise.allSettled([
-    runCli(["track", "kol", "--chain", "sol", "--limit", "200", "--raw"]),
-    runCli(["track", "smartmoney", "--chain", "sol", "--limit", "200", "--raw"]),
-    runCli(["market", "signal", "--chain", "sol", "--signal-type", "9", "--raw"]),
+    runCli(["track", "kol", "--chain", "sol", "--limit", "200", "--raw"]).then(rowsFromPayload),
+    runCli(["track", "smartmoney", "--chain", "sol", "--limit", "200", "--raw"]).then(rowsFromPayload),
+    runCli(["market", "signal", "--chain", "sol", "--signal-type", "9", "--raw"]).then(rowsFromPayload),
   ]);
 
   const errors = results.flatMap((result, index) => result.status === "rejected"
@@ -214,26 +222,32 @@ async function refreshSnapshot(): Promise<Snapshot> {
   const smartOk = smartResult.status === "fulfilled";
   const liveOk = liveResult.status === "fulfilled";
 
-  if (!kolOk && !smartOk && !liveOk && previous) {
-    return { ...previous, errors, stale: true };
-  }
 
   const kol = kolResult.status === "fulfilled"
-    ? dedupeTrades(rowsFromPayload(kolResult.value).map((row) => normalizeTrade(row, "kol")))
-    : (previous?.kol || []);
+    ? dedupeTrades(kolResult.value.map((row) => normalizeTrade(row, "kol")))
+    : (previousFeed("kol") ? previous!.kol : []);
   const smart = smartResult.status === "fulfilled"
-    ? dedupeTrades(rowsFromPayload(smartResult.value).map((row) => normalizeTrade(row, "smartmoney")))
-    : (previous?.smart || []);
+    ? dedupeTrades(smartResult.value.map((row) => normalizeTrade(row, "smartmoney")))
+    : (previousFeed("smart") ? previous!.smart : []);
   const live = liveResult.status === "fulfilled"
-    ? rowsFromPayload(liveResult.value).map(normalizeLiveSignal)
-    : (previous?.live || []);
+    ? liveResult.value.map(normalizeLiveSignal)
+    : (previousFeed("live") ? previous!.live : []);
 
-  return { fetchedAt: Date.now(), kol, smart, live, errors, stale: false };
+  // A surviving previous feed must never be shown as completely fresh.
+  const now=Date.now();
+  const feedFetchedAt={kol:kolOk?now:previousFeed("kol")?previous!.feedFetchedAt.kol:null,smart:smartOk?now:previousFeed("smart")?previous!.feedFetchedAt.smart:null,live:liveOk?now:previousFeed("live")?previous!.feedFetchedAt.live:null};
+  return { fetchedAt: now, kol, smart, live, errors, feedFetchedAt, stale: Boolean((!kolOk&&previousFeed("kol"))||(!smartOk&&previousFeed("smart"))||(!liveOk&&previousFeed("live"))) };
 }
 
+// Getter never starts a subprocess, even when the most recent snapshot is missing.
+export function peekGmgnSnapshot(): Snapshot | null {
+  const item=stored.cache;
+  return item && Date.now()-item.fetchedAt<CACHE_TTL_MS?item:null;
+}
 export async function getSnapshot(): Promise<Snapshot> {
-  if (stored.cache && Date.now() - stored.cache.fetchedAt < CACHE_TTL_MS) return stored.cache;
+  if (stored.cache && (Date.now() - stored.cache.fetchedAt < CACHE_TTL_MS || Date.now()-stored.lastAttemptAt < CACHE_TTL_MS)) return stored.cache;
   if (stored.refreshInFlight) return stored.refreshInFlight;
+  stored.lastAttemptAt = Date.now();
   stored.refreshInFlight = refreshSnapshot()
     .then((snapshot) => {
       stored.cache = snapshot;

@@ -1,5 +1,5 @@
 export type TelegramPost = { key: string; url: string; channel: string; at: string | null };
-export type TelegramArchive = { kind: "records" | "empty" | "disconnected"; posts: TelegramPost[]; returned: number; total: number | null; session: boolean | null; running: boolean | null; configured: boolean | null; truncated: boolean };
+export type TelegramArchive = { kind: "records" | "empty" | "disconnected"; /* Legacy consumers may still check "disconnected"; a successful GET never returns it. */ posts: TelegramPost[]; returned: number; total: number | null; session: boolean | null; running: boolean | null; configured: boolean | null; truncated: boolean };
 const obj = (value: unknown): Record<string,unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string,unknown> : {};
 const bool = (v: unknown) => typeof v === "boolean" ? v : null;
 const count = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
@@ -28,7 +28,9 @@ export function normalizeTelegramArchive(payload: unknown, mint: string): Telegr
     posts.push({key:url,url,channel:new URL(url).pathname.split("/")[1],at:time});
   }
   const total=count(meta.matchedBeforeLimit);
-  return {kind:v.timeline.length?"records":configured===false?"disconnected":"empty",posts,returned:v.timeline.length,total:total!==null&&total>=v.timeline.length?total:null,session:bool(collector.session_configured),running:bool(collector.running),configured,truncated:meta.truncated===true};
+  // The host-side on-demand reader is independent of the archive writer. A
+  // successful GET with zero matching rows is an empty archive, not a dead reader.
+  return {kind:v.timeline.length?"records":"empty",posts,returned:v.timeline.length,total:total!==null&&total>=v.timeline.length?total:null,session:bool(collector.session_configured),running:bool(collector.running),configured,truncated:meta.truncated===true};
 }
 export async function readTelegramArchive(mint: string, signal: AbortSignal, get: typeof fetch = fetch): Promise<TelegramArchive> {
   const query = new URLSearchParams({mint,platform:"telegram",limit:"100"});

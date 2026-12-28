@@ -1,0 +1,129 @@
+name: POTAPoff unified local frontend review (no deploy)
+
+on:
+  pull_request:
+    branches:
+      - review/subscription-sol-usdt-demo-20261228
+    types: [opened, synchronize, reopened]
+    paths:
+      - "solana-launcher/**"
+      - ".github/workflows/potapoff-unified-local-review.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unified-local-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'review/unified-analysis-handoff-20261228'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+      NEXT_TELEMETRY_DISABLED: "1"
+      DOCKER_BUILDKIT: "1"
+    steps:
+      - name: Checkout exact review head (no retained credentials)
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Prepare offline-test and build recipe
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVIEW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$REVIEW_SHA"
+          test "$(uname -m)" = x86_64
+          mkdir -p "$RUNNER_TEMP/unified-bundle"
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          source = Path("solana-launcher/Dockerfile.frontend.prod").read_text()
+          for line in ("RUN python3 scripts/repair-landing-content.py", "RUN npm run build"):
+              assert source.count(line) == 1, line
+          source = source.replace("RUN python3 scripts/repair-landing-content.py", "RUN --network=none python3 scripts/repair-landing-content.py")
+          source = source.replace("RUN npm run build", "RUN --network=none npm run analysis:test && ./node_modules/.bin/next build --webpack")
+          Path(os.environ["RUNNER_TEMP"], "unified-bundle", "Dockerfile.review").write_text(source)
+          PY
+
+      - name: Install lockfile dependencies (public packages only)
+        run: docker build --target dependencies -f "$RUNNER_TEMP/unified-bundle/Dockerfile.review" -t "local/unified-review-deps:$REVIEW_SHA" solana-launcher
+
+      - name: Install isolated DOM test fixture from its own integrity-pinned lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'FROM local/unified-review-deps:%s\nWORKDIR /handoff-test-fixture\nCOPY fixture.package.json ./package.json\nCOPY fixture.package-lock.json ./package-lock.json\nRUN npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund && ln -s /handoff-test-fixture/node_modules/jsdom /app/node_modules/jsdom\n' "$REVIEW_SHA" > "$RUNNER_TEMP/Dockerfile.fixture"
+          docker build --platform linux/amd64 -t "local/unified-review-fixtures:$REVIEW_SHA" -f "$RUNNER_TEMP/Dockerfile.fixture" tools/unified-handoff-dom-fixture
+
+      - name: Provider, browser state, subscription and handoff regressions (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,size=192m \
+            --tmpfs /work:rw,size=600m -e HOME=/tmp -e CI=true -e NEXT_TELEMETRY_DISABLED=1 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher,target=/src,readonly" \
+            --entrypoint sh "local/unified-review-fixtures:$REVIEW_SHA" -ec '
+              cd /work
+              cp -R /src/. .
+              ln -s /app/node_modules node_modules
+              npm run test:source-spectrum
+              node --experimental-strip-types --test --test-concurrency=1 scripts/browser-state-guard-regression.mjs scripts/unified-main-sources-regression.mjs scripts/unified-trade-analysis.test.mjs tests/unified-x-kol.test.mjs
+              node scripts/local-helius-depth-regression.cjs
+              node scripts/local-helius-route-regression.cjs
+              node --experimental-strip-types scripts/display-number-regression.mjs
+              node --experimental-strip-types --input-type=module -e "import assert from \"node:assert/strict\"; import {testBotDestination,TEST_BOT_LINK} from \"./lib/telegram/local-test-launch.ts\"; assert.equal(TEST_BOT_LINK,\"tg://resolve?domain=testpotapoffbot\"); for(const h of [\"localhost\",\"127.0.0.1\",\"[::1]\"]) assert.equal(testBotDestination(h),TEST_BOT_LINK); assert.equal(testBotDestination(\"potapoff.example\"),null)"
+              ./node_modules/.bin/vitest run --config web-verifier.vitest.config.mjs
+              ./node_modules/.bin/vitest run --config local-handoff.vitest.config.mjs
+            '
+
+      - name: Compile strict Next.js production frontend in Linux Node 22
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -f "$RUNNER_TEMP/unified-bundle/Dockerfile.review" \
+            --build-arg NEXT_PUBLIC_APP_URL=https://localhost:28443 \
+            --build-arg NEXT_PUBLIC_FRONTEND_URL=https://localhost:28443 \
+            --build-arg NEXT_PUBLIC_BACKEND_URL= \
+            --build-arg NEXT_PUBLIC_TELEGRAM_BOT_URL=https://t.me/Soft777bot \
+            --build-arg "NEXT_PUBLIC_BUILD_SHA=$REVIEW_SHA" \
+            -t "local/potapoff-unified-review-frontend:$REVIEW_SHA" solana-launcher
+
+      - name: Verify native runtime and feature-off HTTP contract (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMG="local/potapoff-unified-review-frontend:$REVIEW_SHA"
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=96m --tmpfs /app/.next/cache:rw,size=32m,uid=999,gid=999 \
+            --cap-drop ALL --security-opt no-new-privileges --entrypoint sh "$IMG" -ec '
+              node -e "const fs=require(\"node:fs\"); if(!process.getuid()||!fs.existsSync(\"/app/scripts/read-provider-bridge/preload.cjs\")||!fs.existsSync(\"/app/server.js\")||!fs.existsSync(\"/app/.next/BUILD_ID\"))process.exit(1);const db=new (require(\"better-sqlite3\"))(\":memory:\");db.close()"
+              HOSTNAME=127.0.0.1 PORT=3000 node server.js >/tmp/review.log 2>&1 &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              node -e "const assert=require(\"node:assert/strict\"); (async()=>{const base=\"http://127.0.0.1:3000\";let r;for(let i=0;i<45;i++){try{r=await fetch(base+\"/login\");if(r.ok)break}catch{}await new Promise(r=>setTimeout(r,1000))}assert(r?.ok,\"login health\");r=await fetch(base+\"/api/auth/local-test-handoff/capability\");assert.equal(r.status,200);assert.deepEqual(await r.json(),{enabled:false});r=await fetch(base+\"/api/auth/local-test-handoff/redeem\",{method:\"POST\",headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({code:\"invalid\"})});assert.equal(r.status,404);assert.equal(r.headers.get(\"set-cookie\"),null); console.log(\"OFF contract and login verified\")})().catch(e=>{console.error(e.message);process.exit(1)})"
+            '
+
+      - name: Pack exact built image and source checksums (no registry or deploy)
+        shell: bash
+        run: |
+          set -euo pipefail
+          IMG="local/potapoff-unified-review-frontend:$REVIEW_SHA"
+          cd "$RUNNER_TEMP/unified-bundle"
+          printf 'source_commit=%s\narchitecture=linux/amd64\nsso_default=off\n' "$REVIEW_SHA" > BUILD-MANIFEST.txt
+          docker image inspect --format '{{index .RepoTags 0}} {{.Id}}' "$IMG" >> BUILD-MANIFEST.txt
+          docker save "$IMG" | gzip -1 > potapoff-unified-frontend-linux-amd64.tar.gz
+          sha256sum potapoff-unified-frontend-linux-amd64.tar.gz BUILD-MANIFEST.txt Dockerfile.review > SHA256SUMS
+
+      - name: Retain verified image for two days
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: potapoff-unified-frontend-linux-amd64-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/unified-bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

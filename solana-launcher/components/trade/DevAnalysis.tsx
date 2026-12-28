@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Loader2, UserCheck, Bookmark, Copy, ExternalLink, ArrowUpDown, ChevronDown, ChevronUp, Wallet, Coins } from "lucide-react";
 import dynamic from "next/dynamic";
 import { authHeaders } from "@/lib/clientAuth";
+import {finiteDisplayNumber, formatDisplayUsd, formatDisplayCount, formatDisplayRate} from "@/lib/trade/display-number";
 
 const DevForensicsPanel = dynamic(() => import("./DevForensicsPanel"), { ssr: false, loading: () => (
   <div className="flex items-center gap-2 text-xs text-white/40 py-2"><Loader2 className="w-3 h-3 animate-spin" />Загружаю forensics…</div>
@@ -59,15 +60,11 @@ const RISK_COLORS: Record<string, { bg: string; text: string; border: string; la
   critical: { bg: "bg-red-500/15",    text: "text-red-400",    border: "border-red-500/30",    label: "Критический" },
 };
 
-function fmtMcUsd(v: number | null | undefined): string {
-  if (v == null || v === 0) return "—";
-  if (v >= 1_000_000) return `$${(v / 1_000_000).toFixed(2)}M`;
-  if (v >= 1_000) return `$${(v / 1_000).toFixed(1)}K`;
-  return `$${v.toFixed(0)}`;
-}
+function fmtMcUsd(v: unknown): string { return formatDisplayUsd(v); }
 
-function fmtDuration(sec: number | null | undefined): string {
-  if (sec == null) return "—";
+function fmtDuration(value: unknown): string {
+  const sec = finiteDisplayNumber(value);
+  if (sec == null || sec < 0) return "—";
   if (sec < 60) return `${sec}с`;
   if (sec < 3600) return `${Math.floor(sec / 60)}м`;
   if (sec < 86400) return `${Math.floor(sec / 3600)}ч`;
@@ -385,11 +382,11 @@ export default function DevAnalysis({ mint }: { mint: string }) {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
           <StatBox
             label="Rug Rate"
-            value={data.rugRate !== undefined ? `${(data.rugRate * 100).toFixed(0)}%` : "—"}
+            value={formatDisplayRate(data.rugRate, 0)}
           />
           <StatBox
             label="Success Rate"
-            value={data.successRate !== undefined ? `${(data.successRate * 100).toFixed(0)}%` : "—"}
+            value={formatDisplayRate(data.successRate, 0)}
           />
           <StatBox label="Avg MC" value={fmtMcUsd(data.avgMcUsd)} />
           <StatBox label="Best MC" value={fmtMcUsd(data.maxMcUsd)} />
@@ -408,14 +405,14 @@ export default function DevAnalysis({ mint }: { mint: string }) {
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-xs">
-        <StatBox label="Tokens Created" value={data.totalTokensCreated.toString()} />
+        <StatBox label="Tokens Created" value={formatDisplayCount(data.totalTokensCreated, 0)} />
         <StatBox
           label="Migrated"
-          value={`${data.migratedCount} (${(normalizeRate(data.migrationRate) * 100).toFixed(1)}%)`}
+          value={`${formatDisplayCount(data.migratedCount, 0)} (${formatDisplayRate(data.migrationRate, 1, true)})`}
         />
         <StatBox
           label="≥ $300K MC"
-          value={`${data.reached300kCount} (${(normalizeRate(data.rate300k) * 100).toFixed(1)}%)`}
+          value={`${formatDisplayCount(data.reached300kCount, 0)} (${formatDisplayRate(data.rate300k, 1, true)})`}
         />
         <StatBox
           label="Best Launch Hour (UTC)"
@@ -613,8 +610,10 @@ function StatBox({ label, value }: { label: string; value: string }) {
   );
 }
 
-function formatNum(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+function formatNum(value: unknown): string {
+  const n = finiteDisplayNumber(value);
+  if (n === null) return "-";
+  if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + "M";
+  if (n >= 1_000) return (n / 1_000).toFixed(1) + "K";
   return n.toFixed(0);
 }

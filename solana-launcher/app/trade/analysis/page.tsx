@@ -11,10 +11,12 @@ import { DEFAULT_FILTERS, type TradeFilters } from "@/components/trade/FiltersPa
 import type { WalletRowData } from "@/components/trade/WalletRow";
 import type { CompactTrade } from "@/components/trade/WalletTradeDetail";
 import { loadPageState, savePageState } from "@/lib/pageState";
-import { beginAnalysisRequest, formatAnalysisFailure, isUsableAnalysisFinal, type AnalysisRequest } from "@/lib/trade/analysis-client-state";
+import { beginAnalysisRequest, formatAnalysisFailure, isUsableAnalysisFinal, sanitizeStoredAnalysisPage, type AnalysisRequest } from "@/lib/trade/analysis-client-state";
 
 import { ANALYSIS_TABS, normalizeAnalysisTab, unifiedAnalysisTarget, isValidAnalysisMint, shouldAutoAnalyze, type AnalysisTab } from "@/lib/trade/unified-analysis-state";
 import UnifiedAnalysisPanels from "./UnifiedAnalysisPanels";
+import {UnifiedSourceCoordinator, type SourceSnapshot} from "@/lib/trade/unified-source-coordinator";
+import {makeUnifiedLoaders, type UnifiedValues} from "@/lib/trade/unified-source-loaders";
 import { describeBoundedHistory } from "@/lib/trade/bounded-history-display";
 
 const FiltersPanel = dynamic(() => import("@/components/trade/FiltersPanel"), {
@@ -32,6 +34,11 @@ export interface LocalPreviewCoverage {
   version1Rows: number;
   verifiedPumpAmmSwaps: number;
   verifiedSolSwaps: number;
+  verifiedSwapsTotal?: number;
+  cacheState?: "miss"|"joined"|"hit";
+  evidenceScope?: "mint_address_activity_not_all_token_trades";
+  confirmedSwaps?: Array<{status:"verified_sol_swap"|"verified_other_quote_swap";signature:string;trader:string;timestamp:number;slot:number|null;side:"buy"|"sell";baseMint:string;baseAmount:number;quoteMint:string;quoteAmount:number;priceInQuote:number;source:"pump_amm_exact_event_settlement"|"pump_bonding_curve_settlement";baseAmountRaw?:string;baseDecimals?:number;quoteAmountRaw?:string;quoteDecimals?:number}>;
+
   verifiedOtherQuoteSwaps: number;
   unsupportedRows: number;
   malformedRows: number;
@@ -102,9 +109,29 @@ export default function TradeAnalysisPage() {
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [nowTick, setNowTick] = useState(0);
   const [hasRestoredState, setHasRestoredState] = useState(false);
+  const [sourceSnapshot,setSourceSnapshot] = useState<SourceSnapshot<UnifiedValues>|null>(null);
+  const sourceCoordinatorRef = useRef<UnifiedSourceCoordinator<UnifiedValues>|null>(null);
+  if (!sourceCoordinatorRef.current) sourceCoordinatorRef.current = new UnifiedSourceCoordinator(makeUnifiedLoaders(),setSourceSnapshot,{
+    ttlMs:90000,maxMints:4,timeoutMs:{telegramArchive:12000,telegramLive:45000,twitter:15000,kol:20000}
+  });
+  const sourceCoordinator = sourceCoordinatorRef.current;
+  const sharedSources = sourceSnapshot?.mint===mint ? sourceSnapshot : sourceCoordinator.cached(mint);
+  const sourcesBusy = Object.values(sharedSources.slots).some(slot=>slot.phase==="loading");
+  const mainBusy = isLoading || sourcesBusy;
+
+  const cancelMain = useCallback(()=>{
+    if(activeRequest.current){
+      activeRequest.current.controller.abort();
+      activeRequest.current=null;
+      setIsLoading(false);setProgress(null);setStartedAt(null);
+      setError("Запрос блокчейна отменён. Уже полученные данные других источников сохранены.");
+    }
+    sourceCoordinator.cancel();
+  },[sourceCoordinator]);
+
 
   useEffect(() => {
-    const restored = loadPageState<TradeAnalysisPageState | null>(ANALYSIS_PAGE_STATE_KEY, null);
+    const restored = sanitizeStoredAnalysisPage(loadPageState<unknown>(ANALYSIS_PAGE_STATE_KEY, null));
     if (restored && (!initialMint || restored.mint === initialMint)) {
       if (restored.mint && isValidAnalysisMint(restored.mint)) {
         mintRef.current = restored.mint;
@@ -113,7 +140,7 @@ export default function TradeAnalysisPage() {
           window.history.replaceState(null, "", unifiedAnalysisTarget(restored.mint, tabRef.current, window.location.search));
         }
       }
-      if (restored.data && isUsableAnalysisFinal(restored.data, restored.mint)) setData(restored.data);
+      if (restored.data && isUsableAnalysisFinal(restored.data, restored.mint)) setData(restored.data as AnalysisData);
       if (restored.error) setError(restored.error);
     }
     setHasRestoredState(true);
@@ -138,14 +165,21 @@ export default function TradeAnalysisPage() {
   useEffect(() => () => {
     activeRequest.current?.controller.abort();
     activeRequest.current = null;
-  }, []);
+    sourceCoordinator.cancel(false);
+  }, [sourceCoordinator]);
 
-  const runAnalysis = useCallback(async (m: string, refresh = false) => {
+  const runAnalysis = useCallback(async (m: string, refresh = false, explicit = false) => {
     m = m.trim();
     if (!isValidAnalysisMint(m)) return;
+    if (explicit && sourceCoordinator.isPending(m)) return;
     const current = beginAnalysisRequest(activeRequest.current, m);
     if (!current) return;
     activeRequest.current = current;
+    const requestId = crypto.randomUUID();
+    // Only the explicit primary Analyze/Refresh action starts bounded social
+    // sources. URL hydration/tab navigation never starts them or paid AI.
+    if (explicit) sourceCoordinator.start(m,requestId,refresh);
+    else { if (mintRef.current!==m) sourceCoordinator.cancel(false); setSourceSnapshot(sourceCoordinator.cached(m)); }
     const isCurrent = () => activeRequest.current === current && !current.controller.signal.aborted;
     mintRef.current = m;
     setMint(m);
@@ -180,7 +214,7 @@ export default function TradeAnalysisPage() {
     try {
       const r = await fetch(
         `/api/trade/analyze-stream?mint=${encodeURIComponent(m)}${refresh ? "&refresh=1" : ""}`,
-        { cache: "no-store", signal: current.controller.signal }
+        { cache: "no-store", signal: current.controller.signal, headers:{"x-analysis-request-id":requestId} }
       );
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       const reader = r.body.getReader();
@@ -215,11 +249,11 @@ export default function TradeAnalysisPage() {
       }
       current.controller.abort();
     }
-  }, []);
+  }, [sourceCoordinator]);
 
   useEffect(() => {
     if (!isValidAnalysisMint(initialMint) || !shouldAutoAnalyze(initialTab)) return;
-    const restored = loadPageState<TradeAnalysisPageState | null>(ANALYSIS_PAGE_STATE_KEY, null);
+    const restored = sanitizeStoredAnalysisPage(loadPageState<unknown>(ANALYSIS_PAGE_STATE_KEY, null));
     // Keep an explicit previous failure visible after reload; retry only when
     // the user clicks Analyze or Refresh, not on every equivalent URL hydration.
     const canReuseRestored = restored?.mint === initialMint &&
@@ -286,13 +320,13 @@ export default function TradeAnalysisPage() {
       {/* Search */}
       <div className="flex gap-2 items-stretch">
         <div className="min-w-0 flex-1">
-          <SearchBar onSearch={runAnalysis} isLoading={isLoading} initialValue={mint} />
+          <SearchBar onSearch={(value)=>void runAnalysis(value,false,true)} isLoading={mainBusy} initialValue={mint} />
         </div>
         {isValidAnalysisMint(mint) && (
           <button
             type="button"
-            onClick={() => runAnalysis(mint, true)}
-            disabled={isLoading}
+            onClick={() => runAnalysis(mint, true, true)}
+            disabled={mainBusy}
             title="Сбросить кеш и переанализировать"
             className="px-3 py-3 rounded-lg bg-white/5 border border-bg-border text-white/70 hover:text-white disabled:opacity-40 flex items-center"
             data-tag="trade.refresh"
@@ -301,6 +335,8 @@ export default function TradeAnalysisPage() {
           </button>
         )}
       </div>
+
+      {mainBusy && <button type="button" onClick={cancelMain} className="rounded-lg border border-bg-border px-3 py-2 text-xs text-content-muted" data-tag="trade.analysis.cancel">Отменить общий анализ</button>}
 
       <AnalysisTabs activeTab={activeTab} onChange={changeTab} disabled={!isValidAnalysisMint(mint)} />
 
@@ -312,7 +348,7 @@ export default function TradeAnalysisPage() {
               <p className="mt-1">Получено: <time dateTime={new Date(lastBoundedHistory.fetchedAt).toISOString()}>{new Date(lastBoundedHistory.fetchedAt).toLocaleString("ru-RU")}</time>. {lastBoundedHistory.hasMore ? "Есть следующая страница. " : ""}Подписи и подтверждённые сделки — в «Обзор» или «Блокчейн».</p>
             </> : <p>Выборка блокчейна для текущего токена ещё не получена. Данные не считаются нулевыми.</p>}
           </div>
-          <button type="button" className="rounded-lg border border-bg-border px-3 py-2 text-xs font-medium text-content hover:bg-white/5" onClick={() => runAnalysis(mint, true)} data-tag="trade.analysis.refresh-preview">
+          <button type="button" className="rounded-lg border border-bg-border px-3 py-2 text-xs font-medium text-content hover:bg-white/5" disabled={mainBusy} onClick={() => runAnalysis(mint, true, true)} data-tag="trade.analysis.refresh-preview">
             Обновить выборку
           </button>
         </section>
@@ -393,6 +429,7 @@ export default function TradeAnalysisPage() {
           activeTab={activeTab}
           analysisRevision={analysisRevision}
           analysisLoading={isLoading}
+          sources={sharedSources}
           data={data?.mint === mint ? data : null}
           results={data?.mint === mint && !isLoading ? (data.previewCoverage ? <BoundedAnalysisPreview key={mint} data={data} /> : <AnalysisResults key={mint} data={data} />) : null}
         />
@@ -400,6 +437,8 @@ export default function TradeAnalysisPage() {
     </div>
   );
 }
+
+function formatConfirmedPrice(value:number){return value>0&&value<0.000001?value.toPrecision(6):value.toLocaleString("ru-RU",{maximumFractionDigits:12});}
 
 function BoundedAnalysisPreview({data}: {data: AnalysisData}) {
   const coverage = data.previewCoverage!;
@@ -421,6 +460,17 @@ function BoundedAnalysisPreview({data}: {data: AnalysisData}) {
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
       {cards.map(([label,value]) => <div key={label} className="rounded-xl border border-bg-border bg-bg-elevated/35 p-3"><div className="text-[10px] text-content-faint">{label}</div><div className="mt-1 text-sm font-semibold text-content">{value}</div></div>)}
     </div>
+    {coverage.confirmedSwaps && <section className="overflow-x-auto rounded-xl border border-bg-border p-3" data-tag="trade.analysis.confirmed-swaps">
+      <h3 className="mb-2 text-sm font-semibold">Подтверждённые сделки — {coverage.verifiedSwapsTotal??coverage.confirmedSwaps.length}</h3>
+      {coverage.cacheState==="hit"&&<p className="text-xs text-content-muted">Свежая сохранённая выборка: повторный запрос RPC не потребовался.</p>}
+      {coverage.cacheState==="joined"&&<p className="text-xs text-content-muted">Выборка получена совместно с уже выполнявшимся запросом.</p>}
+      <p className="mb-2 text-xs text-content-muted">Количество относится только к проверенной странице. Цена и объём указаны в фактической quote-валюте, не в USD или условном SOL. PnL по этой выборке не рассчитан.</p>
+      {coverage.confirmedSwaps.length>0?<table className="w-full text-left text-xs"><thead className="text-content-faint"><tr><th className="p-2">Время</th><th className="p-2">Кошелёк / сделка</th><th className="p-2">Направление</th><th className="p-2">Токенов</th><th className="p-2">Quote</th><th className="p-2">Цена (quote)</th></tr></thead><tbody>
+      {coverage.confirmedSwaps.map(r=><tr key={r.signature} className="border-t border-bg-border">
+        <td className="p-2">{time(r.timestamp)}</td><td className="p-2 font-mono" title={r.trader}><a className="text-primary underline" href={"https://solscan.io/tx/"+r.signature} target="_blank" rel="noopener noreferrer">{r.trader.slice(0,8)}…</a></td><td className="p-2">{r.side==="buy"?"Buy":"Sell"}</td><td className="p-2" title={r.baseAmountRaw}>{fmt(r.baseAmount)}</td><td className="p-2" title={r.quoteMint+" / "+(r.quoteAmountRaw??"")}>{fmt(r.quoteAmount)} {r.status==="verified_sol_swap"?"SOL":r.quoteMint.slice(0,6)+"…"+r.quoteMint.slice(-4)}</td><td className="p-2">{formatConfirmedPrice(r.priceInQuote)}</td>
+      </tr>)}
+      </tbody></table>:<p className="text-xs text-content-muted">В этой ограниченной выборке нет подтверждённых сделок.</p>}
+    </section>}
     {coverage.observedTransactions.length > 0 && <div className="overflow-x-auto rounded-xl border border-bg-border p-3" data-tag="trade.analysis.helius-preview-observed">
       <h3 className="mb-2 text-sm font-semibold text-content">Наблюдаемые транзакции</h3>
       <table className="w-full text-left text-xs"><thead className="text-content-faint"><tr><th className="p-2">Время</th><th className="p-2">Подпись</th><th className="p-2">Версия</th><th className="p-2">Доказательство</th></tr></thead><tbody>
