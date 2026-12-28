@@ -1,5 +1,7 @@
 "use client";
 
+import WebsiteSubscriptionEntry from "@/components/WebsiteSubscriptionEntry";
+
 import { useState } from "react";
 import Link from "next/link";
 import { Settings2, UserPlus } from "lucide-react";
@@ -153,6 +155,7 @@ function AccountTab() {
         <h2 className="text-lg font-bold text-content">{t("settings.account.title")}</h2>
         <p className="text-sm text-content-muted mt-0.5">{t("settings.account.description")}</p>
       </div>
+      <WebsiteSubscriptionEntry />
       <MasterWalletCard />
     </div>
   );

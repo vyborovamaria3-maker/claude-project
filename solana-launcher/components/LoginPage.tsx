@@ -1,5 +1,9 @@
 "use client";
 
+import WebsiteSubscriptionEntry from "@/components/WebsiteSubscriptionEntry";
+
+import { launchLocalTestBot } from "@/lib/telegram/local-test-launch";
+
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight, CheckCircle2, Key, Lock, Send, ShieldCheck, Sparkles } from "lucide-react";
@@ -39,7 +43,7 @@ function getTelegramLaunchUrls(botUrl: string) {
   }
 }
 
-export default function LoginPage() {
+export default function LoginPage({ localTelegramTest = false }: { localTelegramTest?: boolean } = {}) {
   const { t } = useI18n();
   const [error, setError] = useState<string | null>(null);
 
@@ -51,7 +55,11 @@ export default function LoginPage() {
     setError(null);
 
     try {
-      if (!telegramBotUrl || telegramBotUrl.includes("your_bot_username")) {
+      if (localTelegramTest) {
+      launchLocalTestBot(setError);
+      return;
+    }
+    if (!telegramBotUrl || telegramBotUrl.includes("your_bot_username")) {
         throw new Error("Telegram bot URL is not configured");
       }
 
@@ -165,7 +173,7 @@ export default function LoginPage() {
 
                   <div className="space-y-1">
                     <p className="break-words text-xs leading-5 text-white/50">
-                      {t("login.telegramHint")}
+                      {localTelegramTest ? "Сначала выберите аккаунт Test Server в Telegram Desktop." : t("login.telegramHint")}
                     </p>
                     <button
                       type="button"
@@ -173,7 +181,7 @@ export default function LoginPage() {
                       className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#2aa9e0] px-4 py-3 text-center text-sm font-black text-black shadow-[0_18px_50px_-32px_rgba(42,169,224,0.95)] transition hover:scale-[1.01] sm:px-5 sm:py-3.5"
                     >
                       <Send className="h-4 w-4 shrink-0" />
-                      <span className="min-w-0 break-words">Авторизоваться в TG</span>
+                      <span className="min-w-0 break-words">{localTelegramTest ? "Открыть @testpotapoffbot" : "Авторизоваться в TG"}</span>
                     </button>
                   </div>
 
@@ -186,6 +194,8 @@ export default function LoginPage() {
                   <PasswordLoginForm />
                 </div>
               </div>
+
+              <div className="mt-4"><WebsiteSubscriptionEntry renew /></div>
 
               {error && (
                 <div className="mt-4 break-words rounded-2xl border border-danger-border bg-danger-soft px-4 py-3 text-sm text-danger">

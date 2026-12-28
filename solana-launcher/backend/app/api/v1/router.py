@@ -11,6 +11,7 @@ from app.api.v1 import (
     kols_coverage,
     kols_internal,
     subscriptions,
+    web_subscriptions,
     tasks,
     telegram_intelligence,
     teragram_invite,
@@ -27,6 +28,7 @@ api_router = APIRouter()
 api_router.include_router(analytics.router, prefix="/analytics", tags=["analytics"])
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(subscriptions.router, prefix="/subscriptions", tags=["subscriptions"])
+api_router.include_router(web_subscriptions.router, prefix="/web-subscriptions", tags=["web-subscriptions"])
 api_router.include_router(users.router, prefix="/users", tags=["users"])
 api_router.include_router(tasks.router, prefix="/tasks", tags=["tasks"])
 api_router.include_router(kols_internal.router, prefix="/kols", tags=["kol-intelligence-internal"])

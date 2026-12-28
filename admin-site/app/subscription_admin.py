@@ -10,6 +10,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
 from .auth import require_admin
+from .telegram_test_demo import router as build_test_demo_router
+from .test_website_prices_api import router as build_test_website_prices_router
 
 
 class SubscriptionSettingsBody(BaseModel):
@@ -132,6 +134,10 @@ def build_subscription_admin_router() -> APIRouter:
         request: Request,
         admin=Depends(require_admin),
     ) -> dict[str, Any]:
+        # A stale tab must never change production prices when this Admin is
+        # explicitly serving the isolated Telegram TEST demo controls.
+        if os.getenv("POTAPOFF_LOCAL_TELEGRAM_TEST_MODE") == "1":
+            raise HTTPException(409, "Use Telegram TEST demo settings; production pricing is unchanged")
         payload = body.model_dump(mode="json")
         try:
             updated = await _backend_request("PUT", payload)
@@ -162,4 +168,6 @@ def build_subscription_admin_router() -> APIRouter:
         )
         return updated
 
+    router.include_router(build_test_demo_router())
+    router.include_router(build_test_website_prices_router())
     return router

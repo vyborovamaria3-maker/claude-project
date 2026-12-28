@@ -16,6 +16,7 @@ from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
 from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
+from app.services.subscription_payment_claims import reserve_signature, SignatureConflict
 
 
 class SubscriptionConflictError(ValueError):
@@ -42,6 +43,14 @@ async def _lock_payment_signature(session: AsyncSession, signature: str) -> None
             {"signature": signature},
         )
 
+
+async def _claim_telegram_signature(session: AsyncSession, signature: str, payload: str):
+    try:
+        await reserve_signature(session, signature, "telegram", payload)
+    except SignatureConflict as exc:
+        await session.rollback()
+        # Keep legacy public error mapping.
+        raise SubscriptionConflictError("Solana payment signature is already linked to another order") from exc
 
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -350,6 +359,7 @@ async def record_subscription_payment_evidence(
             "Solana payment signature is already recorded for another order"
         )
 
+    await _claim_telegram_signature(session, payment_signature, payload)
     identity = (payload, payment_signature)
     evidence = await session.get(SubscriptionPaymentEvidence, identity)
     if evidence is None:
@@ -518,6 +528,9 @@ async def complete_subscription_order(
             raise SubscriptionConflictError(
                 "Solana payment signature is already recorded as evidence for another order"
             )
+
+    if completion.payment_signature:
+        await _claim_telegram_signature(session, completion.payment_signature, payload)
 
     login_owner = await _login_owner(session, order.login)
     if login_owner is not None and not login_owner.is_active:

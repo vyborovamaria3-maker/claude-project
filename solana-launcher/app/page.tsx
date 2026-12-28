@@ -24,6 +24,8 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
+export const dynamic = "force-dynamic";
+
 export default function HomePage() {
-  return <PublicLandingPage />;
+  return <PublicLandingPage localTelegramTest={process.env.POTAPOFF_LOCAL_TELEGRAM_TEST_MODE === "1"} />;
 }

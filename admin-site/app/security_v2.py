@@ -334,6 +334,17 @@ def _dangerous_mutation(request: Request) -> bool:
     path = request.url.path
     if path in {"/api/login", "/api/logout", "/api/security/mfa/verify", "/api/security/reauth"} or path.endswith("/backtest"):
         return False
+    # This route controls only the isolated Telegram TEST demo; the handler still
+    # checks local origin, JSON schema, admin identity, current revision and audit.
+    # Never make payment settings or other subscription mutations session-only.
+    if (
+        path == "/api/subscription-settings/telegram-test"
+        and request.method == "PUT"
+        and os.environ.get("POTAPOFF_LOCAL_TELEGRAM_TEST_MODE") == "1"
+        and request.app.state.security_policy.require_mfa
+        and (getattr(request.state, "admin_security_row", None) or {}).get("mfa_verified_at")
+    ):
+        return False
     return path.startswith("/api/")
 
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { launchLocalTestBot } from "@/lib/telegram/local-test-launch";
+
 import {
   Activity,
   ArrowRight,
@@ -258,7 +260,7 @@ const proof = [
   { icon: Globe2, title: "Telegram-доступ", text: "Mini App выдаёт доступ и держит подписку рядом с рабочим процессом." },
 ];
 
-export default function PublicLandingPage() {
+export default function PublicLandingPage({ localTelegramTest = false }: { localTelegramTest?: boolean } = {}) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [login, setLogin] = useState("");
@@ -589,6 +591,10 @@ export default function PublicLandingPage() {
     setAuthMessage("");
     setAuthSuccess(false);
 
+    if (localTelegramTest) {
+      launchLocalTestBot(setAuthMessage);
+      return;
+    }
     if (!TELEGRAM_BOT_URL || TELEGRAM_BOT_URL.includes("your_bot_username")) {
       setAuthMessage("Telegram bot URL не настроен.");
       return;
@@ -982,12 +988,12 @@ export default function PublicLandingPage() {
         >
           <div ref={dialogRef} className={styles.loginCard} role="dialog" aria-modal="true" aria-labelledby="login-title">
             <div className={styles.loginTop}>
-              <div><h2 id="login-title">Войти в POTAPoff</h2><p>Через Telegram Mini App или по выданному 32-символьному паролю.</p></div>
+              <div><h2 id="login-title">Войти в POTAPoff</h2><p>{localTelegramTest ? "Сначала выберите аккаунт Test Server в Telegram Desktop." : "Через Telegram Mini App или по выданному 32-символьному паролю."}</p></div>
               <button type="button" className={styles.closeButton} onClick={closeLogin} aria-label="Закрыть"><X size={17} /></button>
             </div>
             <button type="button" className={styles.telegramLoginButton} onClick={openTelegramAuth}>
               <Send size={17} />
-              Авторизоваться в Telegram
+              {localTelegramTest ? "Открыть @testpotapoffbot" : "Авторизоваться в Telegram"}
             </button>
             <div className={styles.loginDivider}><span>или войти по паролю</span></div>
             <form className={styles.loginForm} onSubmit={submitLogin}>

@@ -1,5 +1,6 @@
 import {
   Connection,
+  type FetchFn,
   Keypair,
   ParsedInstruction,
   PartiallyDecodedInstruction,
@@ -317,6 +318,7 @@ export async function findVerifiedSolanaPayment(input: {
   currency: SolanaPaymentCurrency;
   totalAmount: number;
   createdAt: string;
+  budget?: { maxPages: number; maxTransactions: number; timeoutMs: number; requireGenesisHash: string };
 }): Promise<VerifiedSolanaPayment | null> {
   const reference = new PublicKey(input.reference);
   const recipient = new PublicKey(input.recipient).toBase58();
@@ -329,9 +331,31 @@ export async function findVerifiedSolanaPayment(input: {
     throw new Error("Subscription order timestamp is invalid");
   }
 
-  const connection = new Connection(input.rpcUrl, "finalized");
+  const budget = input.budget;
+  if (budget && (!Number.isInteger(budget.maxPages) || budget.maxPages < 1 || budget.maxPages > 20 ||
+      !Number.isInteger(budget.maxTransactions) || budget.maxTransactions < 1 || budget.maxTransactions > 40 ||
+      !Number.isInteger(budget.timeoutMs) || budget.timeoutMs < 1 || budget.timeoutMs > 15000)) {
+    throw new Error("Invalid verifier budget");
+  }
+  const deadline = budget && AbortSignal.timeout(budget.timeoutMs);
+  const connection = new Connection(input.rpcUrl, budget ? {
+    commitment: "finalized",
+    disableRetryOnRateLimit: true,
+    fetch: (async (url, opts) => {
+      deadline?.throwIfAborted();
+      // Never forward the configured RPC key to a redirected endpoint.
+      const response = await globalThis.fetch(url as unknown as string, {
+        ...(opts as unknown as RequestInit), signal: deadline, redirect: "error",
+      });
+      return response as unknown as Awaited<ReturnType<FetchFn>>;
+    }) as FetchFn,
+  } : "finalized");
+  if (budget && await connection.getGenesisHash() !== budget.requireGenesisHash) {
+    throw new Error("Unexpected payment network");
+  }
   const pageSize = 100;
-  const maxPages = 20;
+  const maxPages = budget?.maxPages ?? 20;
+  let transactionCount = 0;
   const seenCursors = new Set<string>();
   let before: string | undefined;
 
@@ -352,6 +376,10 @@ export async function findVerifiedSolanaPayment(input: {
       }
       if (signatureInfo.err || signatureInfo.confirmationStatus !== "finalized") continue;
 
+      if (budget && ++transactionCount > budget.maxTransactions) {
+        throw new Error("Verifier scan budget exceeded");
+      }
+      deadline?.throwIfAborted();
       const rawTransaction = await connection.getTransaction(signatureInfo.signature, {
         commitment: "finalized",
         maxSupportedTransactionVersion: 0,
@@ -402,5 +430,6 @@ export async function findVerifiedSolanaPayment(input: {
 
   // Bound RPC work if a reference account has an unusually large history.
   // Never claim a payment was absent merely because the newest page was full.
+  if (budget) throw new Error("Verifier scan budget exceeded");
   return null;
 }
