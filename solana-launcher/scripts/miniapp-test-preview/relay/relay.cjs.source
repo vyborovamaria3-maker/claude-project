@@ -1,0 +1,168 @@
+"use strict";
+// A loopback-only side-by-side TEST UI. No token, shared secret, cookie, or
+// production API is needed or accepted by this relay. Canonical verification
+// and DEMO issuance remain exclusively inside the unchanged 3311 MiniApp.
+const http = require("node:http");
+const MAX_JSON = 20 * 1024;
+const MAX_API_REPLY = 256 * 1024;
+const API_PORT = 3311;
+const UI_PORT = 3398;
+const LISTEN_PORT = 3312;
+const HANDOFF_PATH = "/api/miniapp/demo-handoff";
+const address = "127.0.0.1";
+const allowedApis = Object.freeze({
+  "/api/miniapp/config": "GET",
+  "/api/miniapp/verify-session": "POST",
+  "/api/miniapp/create-invoice": "POST",
+});
+const staticPath = /^\/_next\/static\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.(?:js|css|woff2?|ttf|svg|png|jpe?g|gif|webp|avif|ico)$/;
+const isStatic = (p) => staticPath.test(p) && !p.split("/").some(part => part === "." || part === "..");
+const addr = port => address + ":" + port;
+const origin = port => "http://" + addr(port);
+function reply(res, status, code) {
+  if (res.headersSent) return res.destroy();
+  res.writeHead(status, {"Content-Type":"application/json; charset=utf-8",
+    "Cache-Control":"no-store", "X-Content-Type-Options":"nosniff", "Connection":"close"});
+  res.end(JSON.stringify({error:code}));
+}
+function unique(req, key) {
+  let n=0;
+  for(let i=0;i<req.rawHeaders.length;i+=2)if(req.rawHeaders[i].toLowerCase()===key)++n;
+  return n<=1;
+}
+function jsonBody(req) {
+  return new Promise((resolve,reject)=>{
+    const parts=[];let size=0;
+    req.on("data", chunk=>{
+      size+=chunk.length;
+      if(size>MAX_JSON){ reject({status:413,code:"REQUEST_TOO_LARGE"});return; }
+      parts.push(chunk);
+    });
+    req.on("end",()=>{ if(size<=MAX_JSON)resolve(Buffer.concat(parts)); });
+    req.on("aborted",()=>reject({status:400,code:"REQUEST_ABORTED"}));
+    req.on("error",()=>reject({status:400,code:"BAD_REQUEST"}));
+  });
+}
+function validateBody(path, body) {
+  try {
+    const x=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(body));
+    if(!x || Array.isArray(x) || typeof x!=="object" || typeof x.initData!=="string" ||
+      !x.initData.trim() || x.initData.length>MAX_JSON)return false;
+    const keys=Object.keys(x).sort().join(",");
+    if(path==="/api/miniapp/verify-session")return keys==="initData";
+    if(path===HANDOFF_PATH)return keys==="initData,payload" &&
+      typeof x.payload==="string" && /^sub:[a-f0-9]{64}$/.test(x.payload);
+    // Exactly the canonical DEMO shape only. Never allow invoice/wallet/price
+    // fields, paid settlement, method aliases or arbitrary backend inputs.
+    return keys==="initData,login,method" && x.method==="DEMO" &&
+      typeof x.login==="string" && /^[A-Za-z0-9_]{4,32}$/.test(x.login);
+  }catch{return false;}
+}
+const responseHeaders = ["content-type","content-security-policy","x-frame-options","x-content-type-options",
+ "referrer-policy","permissions-policy","strict-transport-security","retry-after","content-encoding","content-length"];
+function proxy(req,res,targetPort,path,body,api,deadline,preserveOrigin=false) {
+  // Construct all request headers. No supplied Authorization/Cookie/Host,
+  // forwarding headers, connection tokens or proxy keys survive this hop.
+  const headers={host:addr(targetPort),accept:api?"application/json":(req.headers.accept||"*/*"),
+    "accept-encoding":"identity"};
+  if(api && req.method==="POST"){
+    headers["content-type"]="application/json";
+    headers["content-length"]=String(body.length);
+    // Translate only the already verified exact local first-party origin
+    // to the single canonical origin expected by Next's unchanged guard.
+    headers.origin=preserveOrigin?req.headers.origin:origin(targetPort);
+    headers["sec-fetch-site"]=req.headers["sec-fetch-site"];
+    headers["sec-fetch-mode"]=req.headers["sec-fetch-mode"];
+    headers["sec-fetch-dest"]="empty";
+  }
+  let pending;
+  pending=http.request({hostname:address,port:targetPort,path,method:req.method,headers,agent:false,timeout:deadline},up=>{
+    const status=up.statusCode||502;
+    // Do not follow, pass through or rewrite upstream redirects.
+    if(status>=300&&status<400){up.destroy();return reply(res,502,"UPSTREAM_REDIRECT");}
+    if(api){
+      const type=up.headers["content-type"]||"";
+      if(!/^application\/json(?:;|$)/i.test(type)){
+        up.destroy();return reply(res,502,"UPSTREAM_INVALID_RESPONSE");
+      }
+      const chunks=[];let bytes=0;
+      up.on("data",chunk=>{bytes+=chunk.length;if(bytes>MAX_API_REPLY){up.destroy();return reply(res,502,"UPSTREAM_TOO_LARGE");}chunks.push(chunk);});
+      up.on("end",()=>{
+        if(res.destroyed||res.headersSent)return;
+        // The signed session result/status (including the password) goes
+        // untouched to the client. Never log, cache or store these bytes.
+        const h={"Content-Type":type,"Cache-Control":"private, no-store, max-age=0","X-Content-Type-Options":"nosniff"};
+        if(up.headers["content-encoding"])h["Content-Encoding"]=up.headers["content-encoding"];
+        if(up.headers["retry-after"])h["Retry-After"]=up.headers["retry-after"];
+        res.writeHead(status,h);res.end(Buffer.concat(chunks));
+      });
+      up.on("error",()=>reply(res,502,"UPSTREAM_INTERRUPTED"));
+      return;
+    }
+    const h={"Cache-Control":isStatic(path)&&status===200?"private, max-age=31536000, immutable":"private, no-store",
+      "X-Content-Type-Options":"nosniff", "Referrer-Policy":"no-referrer"};
+    for(const k of responseHeaders)if(up.headers[k]!==undefined&&k!=="referrer-policy")h[k]=up.headers[k];
+    res.writeHead(status,h);up.pipe(res);
+    up.on("error",()=>res.destroy());
+  });
+  const absolute=setTimeout(()=>pending.destroy(new Error("deadline")),deadline);
+  pending.once("close",()=>clearTimeout(absolute));
+  pending.once("timeout",()=>pending.destroy(new Error("timeout")));
+  pending.once("error",()=>reply(res,502,"UPSTREAM_UNAVAILABLE"));
+  res.once("close",()=>pending.destroy());
+  pending.end(body);
+}
+function makeServer({listenPort=LISTEN_PORT,apiPort=API_PORT,uiPort=UI_PORT,handoff=false}={}){
+  // Optional numeric parameters exist solely for ephemeral loopback fixtures.
+  // The actual CLI ignores all arguments/env and uses the immutable ports.
+  const expectedHost=addr(listenPort), expectedOrigin=origin(listenPort);
+  const srv=http.createServer({maxHeaderSize:8192,requestTimeout:12000,headersTimeout:10000},async(req,res)=>{
+    const fail=(status,code)=>{req.resume();reply(res,status,code);};
+    if(req.socket.remoteAddress!==address||req.headers.host!==expectedHost||!unique(req,"host")||
+      !unique(req,"origin")||!unique(req,"sec-fetch-site")||!unique(req,"sec-fetch-mode")||!unique(req,"sec-fetch-dest"))
+      return fail(403,"LOCAL_ORIGIN_REQUIRED");
+    const path=req.url||"";
+    const newHandoff=handoff===true&&path===HANDOFF_PATH;
+    const newConfig=handoff===true&&path==="/api/miniapp/config";
+    const api=Object.hasOwn(allowedApis,path)||newHandoff;
+    if(!api && path!=="/miniapp"&&!isStatic(path))return fail(404,"ROUTE_DISABLED");
+    const method=newHandoff?"POST":api?allowedApis[path]:"GET";
+    if(req.method!==method)return fail(405,"METHOD_DISABLED");
+    if(req.headers.origin!==undefined&&req.headers.origin!==expectedOrigin)return fail(403,"LOCAL_ORIGIN_REQUIRED");
+    const site=req.headers["sec-fetch-site"];
+    if(api && site!==undefined && site!=="same-origin")return fail(403,"SAME_ORIGIN_REQUIRED");
+    if(req.method==="POST"){
+      // Fail closed on older WebViews omitting the trusted Fetch Metadata.
+      if(req.headers.origin!==expectedOrigin||site!=="same-origin"||
+        !["cors","same-origin"].includes(req.headers["sec-fetch-mode"])||
+        req.headers["sec-fetch-dest"]!=="empty")return fail(403,"SAME_ORIGIN_REQUIRED");
+      if(!/^application\/json(?:\s*;\s*charset\s*=\s*utf-8)?$/i.test(req.headers["content-type"]||"")||
+        req.headers["content-encoding"]!==undefined)return fail(415,"JSON_REQUIRED");
+      const len=req.headers["content-length"];
+      if(len!==undefined&&(!/^\d+$/.test(len)||Number(len)>MAX_JSON))return fail(413,"REQUEST_TOO_LARGE");
+      try{
+        const body=await jsonBody(req);
+        if(!validateBody(path,body))return fail(400,"DEMO_OR_SESSION_REQUIRED");
+        // The new issuer BFF lives only in the candidate and validates the real
+        // public ingress origin; never fabricate the actual browser headers.
+        return proxy(req,res,newHandoff?uiPort:apiPort,path,body,true,28000,newHandoff);
+      }catch(e){return fail(e.status||400,e.code||"BAD_REQUEST");}
+    }
+    if(req.headers["transfer-encoding"]!==undefined || Number(req.headers["content-length"]||0)>0)
+      return fail(400,"BODY_NOT_ALLOWED");
+    return proxy(req,res,newConfig?uiPort:api?apiPort:uiPort,path,undefined,api,12000);
+  });
+  srv.maxConnections=32;
+  // No upgrade/websocket/tunnel/CONNECT or automatic 100-continue handling.
+  srv.on("upgrade",(_,sock)=>sock.destroy());srv.on("connect",(_,sock)=>sock.destroy());
+  srv.on("checkContinue",(req,res)=>{req.resume();reply(res,417,"EXPECTATION_DISABLED");});
+  srv.on("checkExpectation",(req,res)=>{req.resume();reply(res,417,"EXPECTATION_DISABLED");});
+  return srv;
+}
+module.exports={makeServer, API_PORT, UI_PORT, LISTEN_PORT};
+if(require.main===module){
+  const handoff=process.argv.length===3&&process.argv[2]==="--local-test-handoff";
+  if(process.argv.length!==2&&!handoff){console.error("Unknown relay mode.");process.exitCode=2;}
+  else makeServer({handoff}).listen(LISTEN_PORT,address,()=>console.log("TEST relay listening on http://127.0.0.1:3312/miniapp"));
+}
+
