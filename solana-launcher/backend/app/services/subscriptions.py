@@ -16,7 +16,7 @@ from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
 from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
-from app.services.subscription_payment_claims import reserve_signature, SignatureConflict
+from app.services.subscription_payment_claims import SignatureConflict, reserve_signature
 
 
 class SubscriptionConflictError(ValueError):
@@ -50,7 +50,10 @@ async def _claim_telegram_signature(session: AsyncSession, signature: str, paylo
     except SignatureConflict as exc:
         await session.rollback()
         # Keep legacy public error mapping.
-        raise SubscriptionConflictError("Solana payment signature is already linked to another order") from exc
+        raise SubscriptionConflictError(
+            "Solana payment signature is already linked to another order"
+        ) from exc
+
 
 def _as_utc(value: datetime | None) -> datetime | None:
     if value is None:
@@ -318,9 +321,7 @@ async def record_subscription_payment_evidence(
 ) -> tuple[SubscriptionPaymentEvidence, SubscriptionOrder]:
     """Persist trusted on-chain evidence once without granting subscription access."""
     order_result = await session.execute(
-        select(SubscriptionOrder)
-        .where(SubscriptionOrder.payload == payload)
-        .with_for_update()
+        select(SubscriptionOrder).where(SubscriptionOrder.payload == payload).with_for_update()
     )
     order = order_result.scalar_one_or_none()
     if order is None:
@@ -455,9 +456,7 @@ async def complete_subscription_order(
 
     if allow_expired_verified_evidence and order.status != "expired":
         raise SubscriptionConflictError("Only expired checkouts can use payment recovery")
-    recovering_expired_order = (
-        allow_expired_verified_evidence and order.status == "expired"
-    )
+    recovering_expired_order = allow_expired_verified_evidence and order.status == "expired"
     if order.status != "pending" and not recovering_expired_order:
         raise SubscriptionConflictError("Subscription order is not payable")
 
@@ -517,10 +516,7 @@ async def complete_subscription_order(
 
         evidence_result = await session.execute(
             select(SubscriptionPaymentEvidence.order_payload)
-            .where(
-                SubscriptionPaymentEvidence.payment_signature
-                == completion.payment_signature
-            )
+            .where(SubscriptionPaymentEvidence.payment_signature == completion.payment_signature)
             .where(SubscriptionPaymentEvidence.order_payload != payload)
             .limit(1)
         )
