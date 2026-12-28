@@ -64,7 +64,7 @@ export default function KolAiAnalysis({ mint, sourceOverride, requestId }: { min
     if(!activeReceipt)return;
     const controller = new AbortController();
 
-    async function run() {
+    async function run(receipt: string) {
       setLoading(true);
       setSource(null);
       setAi(null);
@@ -94,7 +94,7 @@ export default function KolAiAnalysis({ mint, sourceOverride, requestId }: { min
 
         const aiResponse = await fetch("/api/trade/kols-ai", {
           method: "POST",
-          headers: { "content-type": "application/json", "x-analysis-request-id":activeReceipt },
+          headers: { "content-type": "application/json", "x-analysis-request-id": receipt },
           body: JSON.stringify({ mint, fetchedAt:payload.fetchedAt }),
           cache: "no-store",
           signal: controller.signal,
@@ -115,7 +115,7 @@ export default function KolAiAnalysis({ mint, sourceOverride, requestId }: { min
       }
     }
 
-    void run();
+    void run(activeReceipt);
     return () => controller.abort();
   }, [mint, sourceOverride,activeReceipt]);
 
