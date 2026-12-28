@@ -37,6 +37,32 @@ function usablePreview(value: unknown): boolean {
         /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(row.signature) && finite(row.timestamp) &&
         (row.slot === null || finite(row.slot)) && [null,"legacy",0,1].includes(row.version as null | string | number) &&
         ["unclassified","verified_sol_swap","verified_other_quote_swap"].includes(String(row.status)))) return false;
+  if (value.cacheState!==undefined&&!["miss","joined","hit"].includes(String(value.cacheState))) return false;
+  if (value.evidenceScope!==undefined&&value.evidenceScope!=="mint_address_activity_not_all_token_trades")return false;
+  if (value.confirmedSwaps !== undefined || value.verifiedSwapsTotal !== undefined) {
+    const swaps=value.confirmedSwaps;
+    if(!Array.isArray(swaps)||!Number.isSafeInteger(value.verifiedSwapsTotal)||value.verifiedSwapsTotal!==swaps.length||
+      swaps.length!==(value.verifiedSolSwaps as number)+(value.verifiedOtherQuoteSwaps as number)||swaps.length>read)return false;
+    const seen=new Set<string>();
+    const validUnits=(raw:unknown,dec:unknown,n:unknown)=>typeof raw==="string"&&/^[1-9]\d{0,19}$/.test(raw)&&BigInt(raw)<=18446744073709551615n&&
+      typeof dec==="number"&&Number.isSafeInteger(dec)&&dec>=0&&dec<=18&&finite(n)&&n===Number(raw)/10**dec;
+    const sol="So11111111111111111111111111111111111111112";
+    for(const row of swaps){
+      if(!record(row)||(row.status!=="verified_sol_swap"&&row.status!=="verified_other_quote_swap")||
+        typeof row.signature!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(row.signature)||seen.has(row.signature)||
+        typeof row.trader!=="string"||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(row.trader)||
+        typeof row.baseMint!=="string"||typeof row.quoteMint!=="string"||
+        !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(row.baseMint)||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(row.quoteMint)||
+        !finite(row.timestamp)||(row.slot!==null&&!finite(row.slot))||!finite(row.baseAmount)||row.baseAmount<=0||
+        !finite(row.quoteAmount)||row.quoteAmount<=0||!finite(row.priceInQuote)||row.priceInQuote<=0||
+        (row.side!=="buy"&&row.side!=="sell")||(row.source!=="pump_amm_exact_event_settlement"&&row.source!=="pump_bonding_curve_settlement")||
+        !validUnits(row.baseAmountRaw,row.baseDecimals,row.baseAmount)||!validUnits(row.quoteAmountRaw,row.quoteDecimals,row.quoteAmount)||
+        row.baseMint===row.quoteMint||(row.status==="verified_sol_swap")!==(row.quoteMint===sol)||
+        row.priceInQuote!==row.quoteAmount/row.baseAmount)return false;
+      seen.add(row.signature);
+    }
+    if(swaps.filter(r=>r.status==="verified_sol_swap").length!==value.verifiedSolSwaps)return false;
+  }
   return (value.sampleStart == null || finite(value.sampleStart)) && (value.sampleEnd == null || finite(value.sampleEnd));
 }
 // The renderer assumes numeric wallet/trade/summary fields. Reject malformed or
@@ -47,6 +73,7 @@ export function isUsableAnalysisFinal(value: unknown, mint: string): boolean {
       !Array.isArray(value.wallets) || !Array.isArray(value.bundles) ||
       !Array.isArray(value.timeline) || !Array.isArray(value.trades) ||
       (value.previewCoverage !== undefined && !usablePreview(value.previewCoverage))) return false;
+  if (record(value.previewCoverage)&&Array.isArray(value.previewCoverage.confirmedSwaps)&&value.previewCoverage.confirmedSwaps.some(r=>!record(r)||r.baseMint!==mint))return false;
   if (record(value.previewCoverage) && (value.summary.totalTrades !== value.previewCoverage.verifiedSolSwaps || value.trades.length !== value.previewCoverage.verifiedSolSwaps || value.wallets.length !== 0 || value.bundles.length !== 0 || value.truncated !== true)) return false;
   return value.wallets.every((wallet) => record(wallet) &&
     typeof wallet.address === "string" &&
@@ -75,4 +102,28 @@ export function formatAnalysisFailure(error: unknown): string {
     return "Источник истории трейдов вернул ошибку. Повторите после проверки подключения.";
   }
   return message.length <= 300 ? message : "Источник истории трейдов вернул ошибку.";
+}
+
+/** Restore only validated primitive, mint-scoped state from prior deployments. */
+export function sanitizeStoredAnalysisPage(value: unknown): {mint: string; data: unknown | null; error: string | null} | null {
+  if (!record(value) || typeof value.mint !== "string" ||
+      !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value.mint)) return null;
+  const data = isUsableAnalysisFinal(value.data, value.mint) ? value.data : null;
+  const error = !data && typeof value.error === "string" && value.error.trim()
+    ? formatAnalysisFailure(new Error(value.error)) : null;
+  return {mint: value.mint, data, error};
+}
+
+/** Persisted history is untrusted JSON; never render arbitrary objects. */
+export function sanitizeAnalysisSearchHistory(value: unknown, limit: number): string[] {
+  if (!Array.isArray(value) || !Number.isSafeInteger(limit) || limit < 1) return [];
+  const output: string[] = [];
+  for (const entry of value.slice(0, 1000)) {
+    if (typeof entry !== "string") continue;
+    const mint = entry.trim();
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint) || output.includes(mint)) continue;
+    output.push(mint);
+    if (output.length >= limit) break;
+  }
+  return output;
 }

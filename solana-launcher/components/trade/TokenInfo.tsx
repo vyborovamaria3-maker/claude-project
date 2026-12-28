@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {formatDisplayUsd, formatDisplayCount, formatDisplayDate} from "@/lib/trade/display-number";
 import { Copy, CheckCheck, Globe, Twitter, Send, MessageCircle, Coins, TrendingUp, Droplet, Users, Calendar } from "lucide-react";
 
 interface TokenInfoProps {
@@ -122,8 +123,8 @@ export default function TokenInfo({ mint, info }: TokenInfoProps) {
         <Stat icon={<Coins className="w-3 h-3" />} label="Market cap" value={fmtUsd(safeInfo.marketCapUsd)} />
         <Stat icon={<TrendingUp className="w-3 h-3" />} label="Volume 24h" value={fmtUsd(safeInfo.volume24hUsd)} />
         <Stat icon={<Droplet className="w-3 h-3" />} label="Liquidity" value={fmtUsd(safeInfo.liquidityUsd)} />
-        <Stat icon={<Users className="w-3 h-3" />} label="Holders" value={safeInfo.holders != null ? safeInfo.holders.toLocaleString() : "—"} />
-        <Stat icon={<Calendar className="w-3 h-3" />} label="Created" value={safeInfo.createdAt ? fmtDate(safeInfo.createdAt) : "—"} />
+        <Stat icon={<Users className="w-3 h-3" />} label="Holders" value={formatDisplayCount(safeInfo.holders, 0)} />
+        <Stat icon={<Calendar className="w-3 h-3" />} label="Created" value={formatDisplayDate(safeInfo.createdAt)} />
       </div>
     </div>
   );
@@ -154,14 +155,5 @@ function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; va
   );
 }
 
-function fmtUsd(n?: number | null): string {
-  if (n == null || !isFinite(n)) return "—";
-  if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
-  if (n >= 1e6) return `$${(n / 1e6).toFixed(2)}M`;
-  if (n >= 1e3) return `$${(n / 1e3).toFixed(2)}K`;
-  return `$${n.toFixed(2)}`;
-}
+function fmtUsd(n: unknown): string { return formatDisplayUsd(n); }
 
-function fmtDate(ms: number): string {
-  return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}

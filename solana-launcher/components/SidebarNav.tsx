@@ -25,7 +25,8 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { useI18n } from "@/components/providers/I18nProvider";
-import { currentUser } from "@/lib/mockData";
+import { useSessionDisplay } from "@/lib/useSessionDisplay";
+import { announceSessionChange } from "@/lib/test-handoff-client";
 import { clearLegacyAuthStorage } from "@/lib/clientAuth";
 import { siteDesign, type SiteIconKey, type SiteNavMode } from "@/lib/siteDesign";
 
@@ -58,6 +59,7 @@ export default function SidebarNav() {
   const prefetchRoute = (href: string) => router.prefetch(href);
   const [logoutError, setLogoutError] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const sessionDisplay = useSessionDisplay(pathname, loggingOut);
   useEffect(() => clearLegacyAuthStorage(), []);
 
   const activeTab: SiteNavMode = useMemo(
@@ -91,6 +93,7 @@ export default function SidebarNav() {
       });
       if (!response.ok) throw new Error("Logout failed");
       clearLegacyAuthStorage();
+      announceSessionChange();
       window.location.assign("/auth");
     } catch {
       setLogoutError(true);
@@ -155,9 +158,9 @@ export default function SidebarNav() {
 
       <div className={siteDesign.sidebar.sessionClassName} data-tag="user.session">
         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[color-mix(in_srgb,var(--theme-secondary)_40%,transparent)] bg-[color-mix(in_srgb,var(--theme-secondary)_22%,transparent)] text-xs font-bold text-[color:var(--theme-secondary)]">
-          U
+          {sessionDisplay?.[0]?.toUpperCase() ?? "—"}
         </div>
-        <div className="flex-1 truncate text-xs text-content-soft">{currentUser.username}</div>
+        <div className="flex-1 truncate text-xs text-content-soft">{sessionDisplay || translate("login.account")}</div>
         <button
           type="button"
           onClick={() => void logout()}

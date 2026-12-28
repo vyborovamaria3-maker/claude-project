@@ -1,14 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { Activity, BrainCircuit, Database, RefreshCw, Users } from "lucide-react";
+import { Activity, BrainCircuit, Database, Users } from "lucide-react";
 import TokenInfo from "@/components/trade/TokenInfo";
-import type { KolResponse } from "@/components/trade/KolIntelligencePanel";
-import type { SocialAnalysisView } from "@/components/trade/SocialIntelligencePanel";
+import {sourceStatusText,type SourceSnapshot} from "@/lib/trade/unified-source-coordinator";
+import type {UnifiedValues,UnifiedKolResponse} from "@/lib/trade/unified-source-loaders";
 import { summarizeKolRows, type AnalysisTab } from "@/lib/trade/unified-analysis-state";
 import type { AnalysisData } from "./page";
-import { useAnalysisRequestOnly } from "./AnalysisRuntime";
+import {finiteDisplayNumber, formatDisplayCount} from "@/lib/trade/display-number";
+import AnalysisPanelBoundary from "./AnalysisPanelBoundary";
 
 function Loading() {
   return <div className="glass rounded-2xl border border-bg-border p-6 text-sm text-content-muted">Загружаю раздел…</div>;
@@ -32,11 +33,11 @@ type Props = {
   activeTab: AnalysisTab;
   analysisRevision: number;
   analysisLoading: boolean;
+  sources:SourceSnapshot<UnifiedValues>;
   data: AnalysisData | null;
   results: ReactNode;
 };
-type KolState = { data: KolResponse | null; loading: boolean; error: string | null };
-const EMPTY_KOL: KolState = { data: null, loading: false, error: null };
+type KolState = { data: UnifiedKolResponse | null; loading: boolean; error: string | null };
 
 function RequestPanel({ title, children }: { title: string; children: ReactNode }) {
   const [requested, setRequested] = useState(false);
@@ -48,10 +49,11 @@ function RequestPanel({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-function display(value: number | null, usd = false) {
-  return value == null ? "—" : (usd ? "\u0024" : "") + value.toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+function display(value: unknown, usd = false) {
+  const n = finiteDisplayNumber(value);
+  return n === null ? "-" : (usd ? "$" : "") + formatDisplayCount(n);
 }
-function KolOverviewCard({ state, onLoad, allowLoad }: { state: KolState; onLoad: () => void; allowLoad: boolean }) {
+function KolOverviewCard({ state }: { state: KolState }) {
   const data = state.data;
   const isComplete = !!data?.configured && !!data.available && !data.stale && !data.errors?.length;
   const k = summarizeKolRows(data?.kolTrades ?? [], isComplete);
@@ -60,10 +62,6 @@ function KolOverviewCard({ state, onLoad, allowLoad }: { state: KolState; onLoad
     <section className="min-w-0 overflow-hidden rounded-2xl border border-bg-border bg-bg-card/60" data-tag="trade.analysis.overview.kols">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bg-border px-4 py-3">
         <div className="flex items-center gap-2"><Users className="h-4 w-4 text-primary" /><h2 className="text-sm font-semibold text-content">KOLs / Smart Money</h2></div>
-        {allowLoad && <button type="button" onClick={onLoad} disabled={state.loading}
-          className="inline-flex items-center gap-2 rounded-lg border border-bg-border px-3 py-2 text-xs text-content-muted disabled:opacity-40">
-          <RefreshCw className="h-3.5 w-3.5" />{state.loading ? "Загрузка…" : data ? "Обновить" : "Загрузить GMGN"}
-        </button>}
       </div>
       <div className="grid grid-cols-2 gap-2 p-4 md:grid-cols-4">
         {[["KOL trades", k.count], ["KOL wallets", k.wallets], ["Smart trades", smart.count], ["Smart wallets", smart.wallets], ["KOL net", k.net], ["Smart Money net", smart.net]].map(([label, value], index) =>
@@ -73,9 +71,17 @@ function KolOverviewCard({ state, onLoad, allowLoad }: { state: KolState; onLoad
           </div>
         )}
       </div>
+      {data?.localKol && <div className="border-t border-bg-border p-3 text-xs space-y-2" data-tag="trade.analysis.kol-local">
+        <h3 className="font-semibold">Локальные KOL-сведения</h3>
+        <p className="text-content-muted">Источник: локальный архив событий KOL. {data.localKol.status==="evidence"?"Есть подтверждённая архивная выборка.":data.localKol.status==="historical"?"Найдена только историческая активность.":data.localKol.status==="empty"?"В доступной выборке нет событий. Это не отсутствие KOL на рынке.":"Источник недоступен."} Полный охват рынка, PnL и принадлежность кошельков не подтверждены.</p>
+        <p>Исторических событий: {display(data.localKol.historicalEventCount)}.</p>
+        {Object.entries(data.localKol.windows).map(([window,v])=><p key={window}>{window}: покупатели {display(v.buyers)} · продавцы {display(v.sellers)} · событий Buy {display(v.buy_event_count)} / Sell {display(v.sell_event_count)}</p>)}
+        {data.localKol.actors.length>0&&<ul className="divide-y divide-bg-border">{data.localKol.actors.map(a=><li key={a.handle} className="py-2"><strong>{a.handle}</strong> · событий {display(a.trades)} · {a.verified?"профиль подтверждён":"профиль не подтверждён"}{a.lastActivityAt&&<span className="text-content-muted"> · {new Date(a.lastActivityAt).toLocaleString("ru-RU")}</span>}</li>)}</ul>}
+      </div>}
+      {data?.gmgnStatus&&<p className="px-4 pb-2 text-xs text-content-muted">GMGN / Smart Money: {data.gmgnStatus==="not_configured"?"не подключён":data.gmgnStatus==="cache_miss"?"нет сохранённой выборки":data.gmgnStatus==="unavailable"?"недоступен":"ограниченная выборка"}.</p>}
       <p className="px-4 pb-4 text-[11px] text-content-faint" role="status">
         {state.error ?? (state.loading ? "Проверяю источник…" :
-          !data ? "Нажмите «Загрузить GMGN», чтобы получить данные по этому токену." :
+          !data ? "Запустите общий анализ." :
           !data.configured || !data.available ? "Источник GMGN недоступен. Это не отсутствие активности." :
           !isComplete ? "Данные частичные или устарели; показаны только полученные записи." :
           "Последняя выборка GMGN, не вся история рынка.")}
@@ -88,58 +94,37 @@ function KolOverviewCard({ state, onLoad, allowLoad }: { state: KolState; onLoad
 // This component is keyed by the committed mint, never by the selected tab.
 // The chain stream itself belongs to TradeAnalysisPage. Each requested source
 // retains its response across mode switches; new mint cancels old work.
-export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevision, analysisLoading, data, results }: Props) {
-  const requestOnly = useAnalysisRequestOnly();
+export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevision, analysisLoading, sources, data, results }: Props) {
+  
   const chainView = activeTab === "overview" || activeTab === "blockchain";
   const [seenChain, setSeenChain] = useState(chainView);
   const [seenBlockchain, setSeenBlockchain] = useState(activeTab === "blockchain");
-  const [kol, setKol] = useState<KolState>(EMPTY_KOL);
+  const kol:KolState={data:sources.slots.kol.data,loading:sources.slots.kol.phase==="loading",error:sources.slots.kol.reason?sourceStatusText(sources.slots.kol):null};
   const [kolAiRequestId, setKolAiRequestId] = useState<string|null>(null);
-  const kolRequest = useRef<AbortController | null>(null);
   useEffect(() => {
     if (chainView) setSeenChain(true);
     if (activeTab === "blockchain") setSeenBlockchain(true);
   }, [chainView, activeTab]);
-  useEffect(() => () => kolRequest.current?.abort(), []);
-
-  const loadKol = useCallback(async () => {
-    if (kolRequest.current && !kolRequest.current.signal.aborted) return;
-    const controller = new AbortController();
-    kolRequest.current = controller;
-    setKolAiRequestId(null);
-    setKol({ data: null, loading: true, error: null });
-    try {
-      const response = await fetch("/api/trade/kols?mint=" + encodeURIComponent(mint), {
-        cache: "no-store", credentials: "include", signal: controller.signal,
-      });
-      const value = await response.json() as KolResponse;
-      if (!response.ok || value.mint !== mint ||
-          !Array.isArray(value.kolTrades) || !Array.isArray(value.smartMoneyTrades) ||
-          !Array.isArray(value.liveSignals)) throw new Error("invalid KOL response");
-      if (!controller.signal.aborted) setKol({ data: value, loading: false, error: null });
-    } catch {
-      if (!controller.signal.aborted) setKol({ data: null, loading: false, error: "Не удалось получить выборку GMGN. Повторите вручную." });
-    } finally {
-      if (kolRequest.current === controller) kolRequest.current = null;
-    }
-  }, [mint]);
-
-  const socialView: SocialAnalysisView = activeTab === "telegram" || activeTab === "twitter" || activeTab === "blockchain" || activeTab === "ai" ? activeTab : "all";
+  useEffect(()=>setKolAiRequestId(null),[analysisRevision]);
   const kolAiReady = Boolean(kol.data?.available && kol.data.configured && !kol.data.stale && !kol.data.errors?.length && Number.isSafeInteger(kol.data.fetchedAt) && (kol.data.kolTrades.length || kol.data.smartMoneyTrades.length));
   return (
     <div className="space-y-4" data-tag="trade.analysis.unified">
+      <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Общий анализ — состояния источников" data-tag="trade.analysis.source-status">
+        {([["Блокчейн",analysisLoading?"Загрузка…":data?"Получена выборка.":"Результат не получен."],["Telegram",sourceStatusText(sources.slots.telegramLive)+" Архив: "+sourceStatusText(sources.slots.telegramArchive)],["X / Twitter",sourceStatusText(sources.slots.twitter)],["KOL / Smart Money",sourceStatusText(sources.slots.kol)]] as const).map(([label,text])=><div key={label} className="rounded-lg border border-bg-border p-3 text-xs" role="status"><strong>{label}</strong><p className="text-content-muted mt-1">{text}</p></div>)}
+      </section>
+
       {chainView && <div className="space-y-4" data-tag="trade.analysis.market">
-        <PumpFunChart mint={mint} showBottomTabs={false} />
-        <TokenInfo mint={mint} />
+        <AnalysisPanelBoundary key={mint + ":chart"} label="График"><PumpFunChart mint={mint} showBottomTabs={false} /></AnalysisPanelBoundary>
+        <AnalysisPanelBoundary key={mint + ":info"} label="Данные токена"><TokenInfo mint={mint} /></AnalysisPanelBoundary>
       </div>}
 
       {(seenChain || chainView) && <section hidden={!chainView} className={chainView ? "space-y-4" : undefined} data-tag="trade.analysis.tab.overview">
         <div className="grid gap-4 xl:grid-cols-[0.85fr_1.15fr]">
-          <div className="min-w-0"><DevAnalysis mint={mint} /></div>
-          <KolOverviewCard state={kol} onLoad={() => void loadKol()} allowLoad />
+          <div className="min-w-0"><AnalysisPanelBoundary key={mint + ":dev"} label="DEV"><DevAnalysis mint={mint} /></AnalysisPanelBoundary></div>
+          <KolOverviewCard state={kol} />
         </div>
-        {!analysisLoading && <TokenCampaignPanel mint={mint} initialData={data?.campaignAssessment} preferInitialData />}
-        {results}
+        {!analysisLoading && <AnalysisPanelBoundary key={mint + ":campaign:" + analysisRevision} label="Связи аккаунтов"><TokenCampaignPanel mint={mint} initialData={data?.campaignAssessment} preferInitialData /></AnalysisPanelBoundary>}
+        <AnalysisPanelBoundary key={mint + ":results:" + analysisRevision} label="История транзакций">{results}</AnalysisPanelBoundary>
       </section>}
 
       {(seenBlockchain || activeTab === "blockchain") && <section hidden={activeTab !== "blockchain"} className={activeTab === "blockchain" ? "space-y-4" : undefined} data-tag="trade.analysis.tab.blockchain">
@@ -157,7 +142,7 @@ export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevisio
       </section>}
 
       <section hidden={activeTab !== "kols"} className={activeTab === "kols" ? "space-y-4" : undefined} data-tag="trade.analysis.tab.kols">
-        <KolOverviewCard state={kol} onLoad={() => void loadKol()} allowLoad />
+        <KolOverviewCard state={kol} />
         {(kol.loading || kol.data || kol.error) && <KolIntelligencePanel mint={mint} shared={kol} />}
         {kolAiReady && !kolAiRequestId && (
           <button type="button" className="flex items-center gap-2 rounded-xl border border-primary/25 bg-primary/10 px-4 py-3 text-xs text-primary" onClick={() => setKolAiRequestId(crypto.randomUUID())}>
@@ -167,12 +152,12 @@ export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevisio
         {kolAiRequestId && kolAiReady && kol.data && <KolAiAnalysis mint={mint} sourceOverride={kol.data} requestId={kolAiRequestId} />}
       </section>
 
-      {activeTab === "twitter" && <XArchiveEvidencePanel key={mint} mint={mint} />}
+      {activeTab === "twitter" && <XArchiveEvidencePanel key={mint} mint={mint} source={sources.slots.twitter} />}
 
-      {activeTab === "telegram" && <TelegramArchivePanel key={mint} mint={mint} />}
-      <section hidden={activeTab === "kols" || activeTab === "telegram"} data-tag="trade.analysis.shared-social">
-        <SocialIntelligencePanel key={analysisRevision} requestOnly={requestOnly} embedded={{ mint, view: socialView, chain: data?.previewCoverage ? null : data, chainPreview: data?.previewCoverage ? { mint: data.mint, coverage: data.previewCoverage, summary: data.summary, fetchedAt: data.fetchedAt } : null, chainLoading: analysisLoading }} />
-      </section>
+      {activeTab === "telegram" && <TelegramArchivePanel key={mint} mint={mint} archive={sources.slots.telegramArchive} live={sources.slots.telegramLive} />}
+      {activeTab==="ai" && <section data-tag="trade.analysis.shared-social">
+        <AnalysisPanelBoundary key={mint + ":social:" + analysisRevision} label="Социальный анализ"><SocialIntelligencePanel key={analysisRevision} requestOnly={true} embedded={{ mint, view: "ai", chain: data?.previewCoverage ? null : data, chainPreview: data?.previewCoverage ? { mint: data.mint, coverage: data.previewCoverage, summary: data.summary, fetchedAt: data.fetchedAt } : null, chainLoading: analysisLoading }} /></AnalysisPanelBoundary>
+      </section>}
     </div>
   );
 }

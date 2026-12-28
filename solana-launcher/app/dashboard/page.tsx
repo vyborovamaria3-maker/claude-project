@@ -23,7 +23,8 @@ import PeriodSelector, { type Period } from "@/components/PeriodSelector";
 import PnLChart from "@/components/PnLChart";
 import PnLTable from "@/components/PnLTable";
 import { useOptionalI18n } from "@/components/providers/I18nProvider";
-import { currentUser, getPeriodStats } from "@/lib/mockData";
+import { getPeriodStats } from "@/lib/mockData";
+import { useSessionDisplay } from "@/lib/useSessionDisplay";
 import { useIsMobileViewport } from "@/hooks/useIsMobileViewport";
 
 type Kpi = {
@@ -39,6 +40,7 @@ export default function DashboardPage() {
   const [metric, setMetric] = useState<ChartMetric>("pnl");
   const i18n = useOptionalI18n();
   const t = i18n?.t ?? fallbackText;
+  const sessionDisplay = useSessionDisplay("/dashboard") || (i18n?.t("login.account") ?? "Account");
   const isMobile = useIsMobileViewport();
   const periodStats = useMemo(() => getPeriodStats(period), [period]);
 
@@ -165,7 +167,7 @@ export default function DashboardPage() {
           title={t("dashboard.title")}
           copy={t("dashboard.mobileCopy")}
           badge={t("dashboard.mobileSummary")}
-          owner={t("dashboard.workspaceOwner", { username: currentUser.username, period })}
+          owner={t("dashboard.workspaceOwner", { username: sessionDisplay, period })}
           launchScore={launchScore}
           tradeScore={tradeScore}
           systemScore={systemScore}
@@ -213,7 +215,7 @@ export default function DashboardPage() {
         title={t("dashboard.title")}
         copy={t("dashboard.heroCopy")}
         badge={t("dashboard.operatorBadge")}
-        owner={t("dashboard.workspaceOwner", { username: currentUser.username, period })}
+        owner={t("dashboard.workspaceOwner", { username: sessionDisplay, period })}
         launchScore={launchScore}
         tradeScore={tradeScore}
         systemScore={systemScore}

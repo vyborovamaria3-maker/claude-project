@@ -1,4 +1,5 @@
 "use client";
+import {sanitizeAnalysisSearchHistory} from "@/lib/trade/analysis-client-state";
 // data-tag: components.trade.search_bar
 
 import { useEffect, useRef, useState } from "react";
@@ -30,7 +31,7 @@ export default function SearchBar({ onSearch, isLoading, initialValue = "" }: Pr
   useEffect(() => {
     try {
       const raw = localStorage.getItem(HISTORY_KEY);
-      if (raw) setHistory(JSON.parse(raw));
+      if (raw) setHistory(sanitizeAnalysisSearchHistory(JSON.parse(raw), MAX_HISTORY));
     } catch {}
   }, []);
 

@@ -14,7 +14,7 @@ const TrendingBar = dynamic(() => import("@/components/TrendingBar"));
 const DesktopOnlyOverlays = dynamic(() => import("@/components/DesktopOnlyOverlays"));
 const ThemePickerToggle = dynamic(() => import("@/components/ThemePickerToggle"));
 
-const PUBLIC_ROUTES = new Set(siteDesign.publicRoutes);
+const PUBLIC_ROUTES = new Set([...siteDesign.publicRoutes, "/auth/test-handoff"]);
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export default function TradeAnalysisLayout({ children }: { children: ReactNode }) {
   return (
     <AnalysisRuntime requestOnly={process.env.INTELLIGENCE_AI_ON_DEMAND_ENABLED === "true"}>
-      <div className="space-y-5" data-tag="trade.analysis.layout">{children}</div>
+      <div translate="no" className="space-y-5 notranslate" data-tag="trade.analysis.layout">{children}</div>
     </AnalysisRuntime>
   );
 }

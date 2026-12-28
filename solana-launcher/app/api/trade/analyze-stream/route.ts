@@ -4,7 +4,10 @@
 //   {type:"final", ...payload}
 //   {type:"error", message}
 import { NextRequest } from "next/server";
-import { localPreviewEnabled, localPreviewLimit, fetchLocalHeliusPreview } from "@/scripts/local-helius-preview.cjs";
+import { localPreviewEnabled, localPreviewLimit, fetchLocalHeliusPreview, fetchBoundedPage } from "@/scripts/local-helius-preview.cjs";
+import { singlePageStream, ndjsonStream } from "@/scripts/local-helius-stream.cjs";
+import { UUID, depthConfig, depthInput, reserveDepth, readDepth } from "@/scripts/local-helius-depth.cjs";
+import { getBackendBaseUrl } from "@/lib/authProxy";
 import {readTokenCampaigns} from "@/lib/trade/token-campaigns.mjs";
 import {requireProdAuth} from "@/lib/routeAuth";
 import { fetchSolBalances, getWalletFirstSeen } from "@/lib/trade/helius";
@@ -55,7 +58,15 @@ export async function GET(req: NextRequest) {
 
   const campaignDenied=await requireProdAuth(req);
   const localPreview = localPreviewEnabled();
-  if (localPreview && campaignDenied) return campaignDenied;
+  if (localPreview) {
+    if (campaignDenied) return campaignDenied;
+    return singlePageStream(mint, {
+      signal: req.signal,
+      readCampaigns: readTokenCampaigns,
+      load: (address: string, signal: AbortSignal) =>
+        fetchLocalHeliusPreview(address, { limit: localPreviewLimit(), signal }),
+    });
+  }
   const campaignAssessment=campaignDenied?{version:"token-campaign-v1",mint,status:"authentication_required",available:false}:await readTokenCampaigns(mint);
   const encoder = new TextEncoder();
   const stream = new ReadableStream({
@@ -66,15 +77,6 @@ export async function GET(req: NextRequest) {
       };
 
       try {
-        if (localPreview) {
-          send({ type: "progress", phase: "fetching", fetched: 0, page: 0 });
-          // Do not read/write the full-analysis cache or persist classifications
-          // from this one-page sample. No additional Helius wallet calls.
-          const payload = await fetchLocalHeliusPreview(mint, { limit: localPreviewLimit(), signal: req.signal });
-          send({ type: "final", ...payload });
-          controller.close();
-          return;
-        }
         if (!skipCache) {
           const cached = getCache<unknown>("analysis_cache", mint);
           if (cached) {
@@ -299,5 +301,57 @@ export async function GET(req: NextRequest) {
       "Cache-Control": "no-cache, no-store",
       "X-Accel-Buffering": "no",
     },
+  });
+}
+
+const depthHeaders = { "Cache-Control": "private, no-store" };
+function depthDenied(error:string,status:number){
+  return Response.json({error},{status,headers:depthHeaders});
+}
+async function smallDepthJson(request:Request):Promise<unknown>{
+  const r=request.body?.getReader();if(!r)throw Error();
+  const parts:Uint8Array[]=[];let total=0;
+  try {
+    for(;;){const {done,value}=await r.read();if(done)break;total+=value.byteLength;
+      if(total>1024){await r.cancel();throw Error();}parts.push(value);}
+  } finally {r.releaseLock();}
+  return JSON.parse(Buffer.concat(parts).toString("utf8"));
+}
+/**
+ * An explicitly selected LOCAL depth profile only. No UI auto-mount or automatic retries.
+ * Same origin + subscriber + stable backend user UUID + persistent reservation precede ANY network read of Helius.
+ * Not enabled by adding this handler. No dynamic billing/quota changes.
+ */
+export async function POST(req:NextRequest){
+  const cfg=depthConfig();
+  if(process.env.NODE_ENV!=="production"||!localPreviewEnabled()||!cfg)return depthDenied("bounded_history_not_enabled",404);
+  const ownOrigin=process.env.LOCAL_ANALYSIS_PUBLIC_ORIGIN||"https://localhost:28443";
+  if(req.headers.get("origin")!==ownOrigin||req.headers.get("sec-fetch-site")!=="same-origin")
+    return depthDenied("same_origin_post_required",403);
+  const receipt=req.headers.get("x-analysis-request-id")||"";
+  if(!UUID.test(receipt)||(req.headers.get("content-type")||"").split(";")[0].trim()!=="application/json")
+    return depthDenied("manual_history_receipt_and_json_required",400);
+  const denied=await requireProdAuth(req);if(denied)return denied;
+  let input;
+  try{input=depthInput(await smallDepthJson(req),cfg);}catch{return depthDenied("invalid_pages_or_credit_ceiling",400);}
+  const auth=req.headers.get("authorization")?.startsWith("Bearer ")?req.headers.get("authorization"):
+    req.cookies.get("potapoff_access_token")?.value?"Bearer "+req.cookies.get("potapoff_access_token")?.value:null;
+  if(!auth)return depthDenied("authentication_required",401);
+  let principal="";
+  try{
+    const me=await fetch(getBackendBaseUrl()+"/api/v1/users/me",{headers:{Authorization:auth},redirect:"error",cache:"no-store",
+      signal:AbortSignal.any([req.signal,AbortSignal.timeout(3500)])});
+    if(!me.ok)return depthDenied("authenticated_user_unavailable",me.status===401?401:503);
+    principal=(await me.json()).id;
+    if(typeof principal!=="string"||!UUID.test(principal))return depthDenied("authenticated_user_unavailable",503);
+    req.signal.throwIfAborted();
+    reserveDepth({dbPath:cfg.ledger,principal,receipt,mint:input.mint,pages:input.pages,userDaily:cfg.userDaily});
+  }catch(e){const x=e as {status?:number;code?:string};return depthDenied(x.code&&[409,429].includes(x.status||0)?x.code:"history_budget_or_identity_unavailable",[409,429].includes(x.status||0)?x.status!:503);}
+  const {mint,pages}=input;
+  return ndjsonStream(req.signal,async(send:(x:unknown)=>void,signal:AbortSignal)=>{
+    send({type:"progress",phase:"bounded_history",pagesRead:0,recordsRead:0,estimatedCreditCeiling:pages*10});
+    const result=await readDepth({mint,pages,signal:AbortSignal.any([signal,AbortSignal.timeout(90000)]),
+      readPage:fetchBoundedPage,onPage:(p:unknown)=>send({type:"depth_progress",page:p})});
+    send({type:"depth_result",...result});
   });
 }

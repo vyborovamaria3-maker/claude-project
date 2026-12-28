@@ -61,10 +61,16 @@ test("entry source maintains one search/stream, shallow tab mutation and mint-sc
   assert.match(page,/key=\{mint\}\s+mint=\{mint\}\s+activeTab=\{activeTab\}/);
   assert.match(parts,/showBottomTabs=\{false\}/);
   assert.equal((parts.match(/<SocialIntelligencePanel\b/g)||[]).length,1);
-  assert.match(parts,/embedded=\{\{ mint, view: socialView, chain: data\?\.previewCoverage \? null : data, chainPreview: data\?\.previewCoverage \? \{ mint: data\.mint, coverage: data\.previewCoverage, summary: data\.summary, fetchedAt: data\.fetchedAt \} : null, chainLoading: analysisLoading \}\}/);
+  assert.match(parts,/embedded=\{\{ mint, view: "ai", chain: data\?\.previewCoverage \? null : data, chainPreview: data\?\.previewCoverage \? \{ mint: data\.mint, coverage: data\.previewCoverage, summary: data\.summary, fetchedAt: data\.fetchedAt \} : null, chainLoading: analysisLoading \}\}/);
   assert.match(parts,/sourceOverride=\{kol\.data\}/);
   assert.match(parts,/shared=\{kol\}/);
-  assert.match(parts,/kolRequest\.current && !kolRequest\.current\.signal\.aborted/);
+  assert.match(parts,/activeTab==="ai" && <section/);
+  assert.match(parts,/requestOnly=\{true\}/);
+  assert.match(page,/if \(explicit && sourceCoordinator\.isPending\(m\)\)/);
+  assert.match(page,/if \(explicit\) sourceCoordinator\.start\(m,requestId,refresh\)/);
+  assert.doesNotMatch(parts,/fetch\(/);
+  assert.match(parts,/source=\{sources\.slots\.twitter\}/);
+  assert.match(parts,/archive=\{sources\.slots\.telegramArchive\} live=\{sources\.slots\.telegramLive\}/);
   assert.match(parts,/preferInitialData/);
   assert.match(parts,/DevForensicsTab mint=\{mint\}/);
   assert.match(parts,/RequestPanel title="AI-анализ блокчейна"/);

@@ -252,7 +252,7 @@ function decodeLimitOrderSell(tx,mint,event,deltas,signers) {
       ||delta(a[0],USDC)!==amount(fee)||cashFlow(tx,all,USDC,a[0])!==amount(fee))continue;
     // Do not infer any SOL price from the pool's zero legacy SOL field.
     matches.push({signature:tx.signature,timestamp:tx.timestamp,slot:tx.slot,trader:a[1],type:'sell',
-      amountTokens:Number(event.tokenRaw)/10**custody.decimals,amountSol:0,priceSol:0,
+      amountTokens:Number(event.tokenRaw)/10**custody.decimals,baseAmountRaw:String(event.tokenRaw),baseDecimals:custody.decimals,amountSol:0,priceSol:0,
       quoteMint:USDC,quoteDecimals:6,quoteAmount:Number(amount(net))/1e6,quoteAmountRaw:String(amount(net)),
       fee:Number(tx.raw.meta.fee||0)/1e9,feeLamports:Number(tx.raw.meta.fee||0),feePayer:a[0],source:'alchemy',decoderCoverage:'swap_only',
       attribution:'limit_order_beneficiary_and_custody_transfer',custodyOwner:custody.owner,executedBy:a[0],protocolTrader:event.protocolUser,
@@ -465,7 +465,7 @@ function decodePumpSwap(tx, mint) {
   const amountTokens = Math.abs(Number(trader.deltaRaw)) / 10 ** trader.decimals;
   const amountSol = quoteMint === SOL ? quoteAmount : 0;
   return { signature: tx.signature, timestamp: tx.timestamp, slot: tx.slot, trader: trader.owner,
-    type: event.buy ? "buy" : "sell", amountTokens, amountSol, priceSol: amountSol / amountTokens,
+    type: event.buy ? "buy" : "sell", amountTokens, baseAmountRaw: String(BigInt(trader.deltaRaw) < 0n ? -BigInt(trader.deltaRaw) : BigInt(trader.deltaRaw)), baseDecimals: trader.decimals, amountSol, priceSol: amountSol / amountTokens,
     quoteMint, quoteAmount, quoteDecimals,
     quoteAmountRaw: String(routeQuoteDelta === null ? event.solRaw : routeQuoteDelta < 0n ? -routeQuoteDelta : routeQuoteDelta), fee: Number(raw.meta.fee || 0) / 1e9,
     feeLamports: Number(raw.meta.fee || 0), source: "alchemy", decoderCoverage: "swap_only",
