@@ -121,3 +121,6 @@ __all__ = [
     "KOLTradeSyncState",
     "KOLSourceSync",
 ]
+
+from app.models.web_subscription_order import SubscriptionPaymentClaim as SubscriptionPaymentClaim
+from app.models.web_subscription_order import WebSubscriptionOrder as WebSubscriptionOrder

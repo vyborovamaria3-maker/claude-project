@@ -23,6 +23,7 @@ from app.models import twitter_discovery_admin  # noqa: F401
 from app.models import twitter_discovery_scoring  # noqa: F401
 from app.models import twitter_intelligence  # noqa: F401
 from app.models import user  # noqa: F401
+from app.models import web_subscription_order  # noqa: F401
 
 config = context.config
 settings = get_settings()

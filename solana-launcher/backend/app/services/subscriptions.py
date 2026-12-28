@@ -16,6 +16,7 @@ from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.user import User
 from app.schemas.subscription import SubscriptionOrderComplete, SubscriptionOrderCreate
+from app.services.subscription_payment_claims import SignatureConflict, reserve_signature
 
 
 class SubscriptionConflictError(ValueError):
@@ -41,6 +42,17 @@ async def _lock_payment_signature(session: AsyncSession, signature: str) -> None
             text("SELECT pg_advisory_xact_lock(hashtextextended(:signature, 0))"),
             {"signature": signature},
         )
+
+
+async def _claim_telegram_signature(session: AsyncSession, signature: str, payload: str):
+    try:
+        await reserve_signature(session, signature, "telegram", payload)
+    except SignatureConflict as exc:
+        await session.rollback()
+        # Keep legacy public error mapping.
+        raise SubscriptionConflictError(
+            "Solana payment signature is already linked to another order"
+        ) from exc
 
 
 def _as_utc(value: datetime | None) -> datetime | None:
@@ -309,9 +321,7 @@ async def record_subscription_payment_evidence(
 ) -> tuple[SubscriptionPaymentEvidence, SubscriptionOrder]:
     """Persist trusted on-chain evidence once without granting subscription access."""
     order_result = await session.execute(
-        select(SubscriptionOrder)
-        .where(SubscriptionOrder.payload == payload)
-        .with_for_update()
+        select(SubscriptionOrder).where(SubscriptionOrder.payload == payload).with_for_update()
     )
     order = order_result.scalar_one_or_none()
     if order is None:
@@ -350,6 +360,7 @@ async def record_subscription_payment_evidence(
             "Solana payment signature is already recorded for another order"
         )
 
+    await _claim_telegram_signature(session, payment_signature, payload)
     identity = (payload, payment_signature)
     evidence = await session.get(SubscriptionPaymentEvidence, identity)
     if evidence is None:
@@ -445,9 +456,7 @@ async def complete_subscription_order(
 
     if allow_expired_verified_evidence and order.status != "expired":
         raise SubscriptionConflictError("Only expired checkouts can use payment recovery")
-    recovering_expired_order = (
-        allow_expired_verified_evidence and order.status == "expired"
-    )
+    recovering_expired_order = allow_expired_verified_evidence and order.status == "expired"
     if order.status != "pending" and not recovering_expired_order:
         raise SubscriptionConflictError("Subscription order is not payable")
 
@@ -507,10 +516,7 @@ async def complete_subscription_order(
 
         evidence_result = await session.execute(
             select(SubscriptionPaymentEvidence.order_payload)
-            .where(
-                SubscriptionPaymentEvidence.payment_signature
-                == completion.payment_signature
-            )
+            .where(SubscriptionPaymentEvidence.payment_signature == completion.payment_signature)
             .where(SubscriptionPaymentEvidence.order_payload != payload)
             .limit(1)
         )
@@ -518,6 +524,9 @@ async def complete_subscription_order(
             raise SubscriptionConflictError(
                 "Solana payment signature is already recorded as evidence for another order"
             )
+
+    if completion.payment_signature:
+        await _claim_telegram_signature(session, completion.payment_signature, payload)
 
     login_owner = await _login_owner(session, order.login)
     if login_owner is not None and not login_owner.is_active:
