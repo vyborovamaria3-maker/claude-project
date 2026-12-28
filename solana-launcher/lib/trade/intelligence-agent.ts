@@ -142,7 +142,7 @@ function stableHash(value: string) {
 }
 
 function entityId(type: IntelligenceNodeType, value: string) {
-  return `${type}:${stableHash(value.trim().toLowerCase())}`;
+  return `${type}:${stableHash(type === "x_account" || type === "tg_channel" ? value.trim().toLowerCase() : value.trim())}`;
 }
 
 function evidenceId(
@@ -275,6 +275,7 @@ function buildEvidence(
       source,
       text: tweet.text || "",
       timestamp: iso || null,
+      url: /^[A-Za-z0-9_]{1,15}$/.test(source.slice(1)) && /^\d{1,24}$/.test(tweet.id) ? "https://x.com/" + source.slice(1) + "/status/" + tweet.id : null,
     });
   }
   for (const item of tg?.timeline || []) {
@@ -296,7 +297,7 @@ function buildEvidence(
       url: item.source_url || null,
     });
   }
-  return rows.slice(0, 300);
+  return [...new Map(rows.map(row => [row.id, row])).values()].slice(0, 300);
 }
 
 function sharedValue(left: Set<string>, right: Set<string>) {
@@ -361,7 +362,7 @@ export function buildEntityGraph(
   for (const wallet of chain?.wallets || []) {
     if (!wallet.address) continue;
     const walletId = entityId("wallet", wallet.address);
-    walletNodeByAddress.set(wallet.address.toLowerCase(), walletId);
+    walletNodeByAddress.set(wallet.address.trim(), walletId);
     addNode(nodes, {
       id: walletId,
       type: "wallet",
@@ -400,7 +401,7 @@ export function buildEntityGraph(
       },
     });
     for (const address of bundle.wallets || []) {
-      const walletId = walletNodeByAddress.get(address.toLowerCase());
+      const walletId = walletNodeByAddress.get(address);
       if (!walletId) continue;
       addEdge(edges, {
         source: walletId,
@@ -425,7 +426,7 @@ export function buildEntityGraph(
   ) => {
     for (const address of extractAddresses(text)) {
       if (address === mint) continue;
-      const walletId = walletNodeByAddress.get(address.toLowerCase());
+      const walletId = walletNodeByAddress.get(address);
       if (!walletId) continue;
       addEdge(edges, {
         source: actorId,
@@ -448,12 +449,11 @@ export function buildEntityGraph(
   ) => {
     const normalizedText = normalizeText(text);
     const urls = new Set(
-      [...extractUrls(text), ...extraUrls].map((value) => value.toLowerCase()),
+      [...extractUrls(text), ...extraUrls],
     );
     const addresses = new Set(
       extractAddresses(text)
-        .filter((value) => value !== mint)
-        .map((value) => value.toLowerCase()),
+        .filter((value) => value !== mint),
     );
     if (time != null) {
       events.push({
@@ -493,6 +493,7 @@ export function buildEntityGraph(
 
   for (const tweet of x?.topTweets || []) {
     const handle = `@${String(tweet.author || "unknown").replace(/^@/, "")}`;
+    if (!tweet.author?.trim()) continue;
     const accountId = entityId("x_account", handle);
     addNode(nodes, {
       id: accountId,
@@ -524,6 +525,7 @@ export function buildEntityGraph(
     const channel = String(
       item.source_handle || item.source_name || "telegram:unknown",
     );
+    if (!item.source_handle?.trim() && !item.source_name?.trim()) continue;
     const channelId = entityId("tg_channel", channel);
     addNode(nodes, {
       id: channelId,
@@ -632,8 +634,12 @@ export function buildEntityGraph(
     }
   }
 
-  const nodeRows = [...nodes.values()];
-  const edgeRows = [...edges.values()];
+  // Use the same retained evidence universe as buildAnalysisSnapshot.
+  // A social relationship with clipped evidence is not an evidence-backed UI edge.
+  const retainedEvidence = new Set(buildEvidence(x, tg).map(row => row.id));
+  const edgeRows = [...edges.values()].filter(edge => edge.evidenceIds.every(id => retainedEvidence.has(id)));
+  const touched = new Set(edgeRows.flatMap(edge => [edge.source, edge.target]));
+  const nodeRows = [...nodes.values()].filter(node => touched.has(node.id) || node.type === "token" || node.type === "wallet" || node.type === "bundle");
   return {
     version: INTELLIGENCE_GRAPH_VERSION,
     nodes: nodeRows,

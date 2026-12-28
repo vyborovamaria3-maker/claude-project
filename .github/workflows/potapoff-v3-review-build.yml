@@ -1,0 +1,117 @@
+name: POTAPoff V3 review bundle (no deploy)
+
+on:
+  pull_request:
+    branches:
+      - audit/potapoff-deploy-fixes-20261226-1f44
+    types: [opened, synchronize, reopened]
+    paths:
+      - "solana-launcher/**"
+      - "memecoin-intelligence/**"
+      - "tools/potapoff-review/**"
+      - ".github/workflows/potapoff-v3-review-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v3-source-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+      NEXT_TELEMETRY_DISABLED: "1"
+      TELEGRAM_AI_ENABLED: "false"
+      TOOKEN_ENABLE_COMPLETION: "false"
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+    steps:
+      - name: Checkout the exact same-repository head without retained Git credentials
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify review scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REVIEW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$REVIEW_SHA"
+      - name: Build the frontend dependency target (lockfile, public packages only)
+        run: docker build --target dependencies -f solana-launcher/Dockerfile.frontend.prod -t "local/v3-review-deps:$REVIEW_SHA" solana-launcher
+      - name: Run source graph tests with the network disabled and no live configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=192m \
+            --tmpfs /work:rw,size=300m -e HOME=/tmp -e CI=true -e NEXT_TELEMETRY_DISABLED=1 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher,target=/src,readonly" \
+            --entrypoint sh "local/v3-review-deps:$REVIEW_SHA" -ec \
+            'cd /work && cp -R /src/. . && ln -s /app/node_modules node_modules && npm run test:source-spectrum'
+      - name: Build the Linux Node 22 frontend image (no push)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f solana-launcher/Dockerfile.frontend.prod \
+            --build-arg NEXT_PUBLIC_APP_URL=http://localhost \
+            --build-arg NEXT_PUBLIC_FRONTEND_URL=http://localhost \
+            --build-arg NEXT_PUBLIC_BACKEND_URL= \
+            --build-arg NEXT_PUBLIC_TELEGRAM_BOT_URL= \
+            --build-arg "NEXT_PUBLIC_BUILD_SHA=$REVIEW_SHA" \
+            -t "local/potapoff-v3-review-frontend:$REVIEW_SHA" solana-launcher
+      - name: Build the Python backend and the TypeScript AI service (no push)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f solana-launcher/backend/Dockerfile \
+            -t "local/potapoff-v3-review-backend:$REVIEW_SHA" solana-launcher/backend
+          docker build --target build -f memecoin-intelligence/Dockerfile.production \
+            -t "local/v3-review-ai-build:$REVIEW_SHA" memecoin-intelligence
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,size=192m --cap-drop ALL \
+            --security-opt no-new-privileges --entrypoint node "local/v3-review-ai-build:$REVIEW_SHA" \
+            scripts/test-local-ai-single-pass.cjs
+          docker build --target runtime -f memecoin-intelligence/Dockerfile.production \
+            -t "local/potapoff-v3-review-ai:$REVIEW_SHA" memecoin-intelligence
+      - name: Verify all image entry points without starting any integrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          F="local/potapoff-v3-review-frontend:$REVIEW_SHA"
+          B="local/potapoff-v3-review-backend:$REVIEW_SHA"
+          A="local/potapoff-v3-review-ai:$REVIEW_SHA"
+          safe=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges)
+          docker run "${safe[@]}" --entrypoint node "$F" -e \
+            "const fs=require('node:fs'); if(process.getuid()===0||!fs.existsSync('/app/scripts/read-provider-bridge/preload.cjs')||!fs.existsSync('/app/server.js')||!fs.existsSync('/app/.next/BUILD_ID'))process.exit(1);const db=new (require('better-sqlite3'))(':memory:');db.close()"
+          docker run "${safe[@]}" --tmpfs /tmp:rw,size=64m --entrypoint python \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher,target=/src,readonly" -w /src/backend \
+            "$B" -B -m unittest discover -s tests -p test_telegram_public_boundary.py
+          docker run "${safe[@]}" --entrypoint python "$B" -B -c \
+            "import importlib.util,os;assert os.geteuid()!=0;assert all(importlib.util.find_spec(m) for m in ['app.services.telegram_spool_protocol','app.services.telegram_public_bridge','app.api.v1.telegram_intelligence'])"
+          docker run "${safe[@]}" --entrypoint node "$A" -e \
+            "const fs=require('node:fs');if(process.getuid()===0||!fs.existsSync('/app/dist/src/server/telegram-ai/qwenClient.js'))process.exit(1)"
+          docker run "${safe[@]}" --entrypoint node \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/memecoin-intelligence/scripts/bounded-public-selection-contract.test.mjs,target=/app/scripts/bounded-public-selection-contract.test.mjs,readonly" \
+            "$A" --test /app/scripts/bounded-public-selection-contract.test.mjs
+      - name: Package only the three built review images and their immutable IDs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/v3-bundle"
+          cd "$RUNNER_TEMP/v3-bundle"
+          images=("local/potapoff-v3-review-frontend:$REVIEW_SHA" "local/potapoff-v3-review-backend:$REVIEW_SHA" "local/potapoff-v3-review-ai:$REVIEW_SHA")
+          printf 'source_commit=%s\n' "$REVIEW_SHA" > BUILD-MANIFEST.txt
+          docker image inspect --format '{{index .RepoTags 0}} {{.Id}}' "${images[@]}" >> BUILD-MANIFEST.txt
+          docker save "${images[@]}" | gzip -1 > potapoff-v3-linux-amd64-images.tar.gz
+          sha256sum potapoff-v3-linux-amd64-images.tar.gz BUILD-MANIFEST.txt > SHA256SUMS
+      - name: Keep the review artifact for two days; no registry, deploy, or main-branch change
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: potapoff-v3-linux-amd64-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/v3-bundle/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2

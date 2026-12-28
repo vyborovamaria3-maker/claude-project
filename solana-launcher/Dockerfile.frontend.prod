@@ -68,6 +68,8 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/scripts/configure-telegram.mjs ./scripts/configure-telegram.mjs
+# Optional, disabled by default; a separate private-network process owns the upstream credentials.
+COPY --from=builder /app/scripts/read-provider-bridge ./scripts/read-provider-bridge
 
 # The standalone server only needs Node.js; remove the bundled npm/corepack
 # toolchain so its vulnerable package-manager dependencies are not shipped.

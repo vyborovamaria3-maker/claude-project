@@ -1,0 +1,5 @@
+"use strict";
+const KEY=Symbol.for('potapoff.local.read.scheduler.v1');const shared=globalThis[KEY]||(globalThis[KEY]={helius:{active:false,queue:[]},public:{active:false,queue:[]}});
+function pump(lane){if(lane.active)return;let item;while((item=lane.queue.shift())){if(item.signal?.aborted){item.reject(item.signal.reason||Error('request_aborted'));continue;}lane.active=true;Promise.resolve().then(item.fn).then(item.resolve,item.reject).finally(()=>{lane.active=false;pump(lane)});return;}}
+function runLocalRead(laneName,fn,signal){const lane=shared[laneName];if(!lane||typeof fn!=='function')return Promise.reject(Error('invalid_read_lane'));if(signal?.aborted)return Promise.reject(signal.reason||Error('request_aborted'));if(lane.queue.length>=16)return Promise.reject(Error('local_provider_queue_full'));return new Promise((resolve,reject)=>{lane.queue.push({fn,signal,resolve,reject});pump(lane)});}
+module.exports={runLocalRead};

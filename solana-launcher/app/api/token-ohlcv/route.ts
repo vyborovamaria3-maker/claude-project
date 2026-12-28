@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isLocalReadBridge, localMarket } from "@/scripts/local-token-evidence.cjs";
 
 // data-tag: api.token_ohlcv
 // Latest pair snapshot for analysis. This is not historical OHLCV.
@@ -161,6 +162,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "mint required" }, { status: 400 });
   }
 
+  if (isLocalReadBridge()) {
+    try { const evidence = await localMarket(mint); if (evidence) return response({pair:evidence.pair,meta:{...evidence.meta,servedAt:Date.now()}}); }
+    catch { /* unavailable is not zero market data */ }
+    return NextResponse.json({ error: "market_evidence_unavailable", available: false }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   const cached = cache.get(mint);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
     const value = cached.data as Record<string, unknown>;
@@ -177,7 +183,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8_000);
+    const timeout = setTimeout(() => controller.abort(), process.env.LOCAL_PROVIDER_BRIDGE_URL === "http://read-provider-bridge:28999/" ? 23_000 : 8_000);
     const upstream = await fetch(
       `https://api.dexscreener.com/latest/dex/tokens/${mint}`,
       {

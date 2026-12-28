@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isLocalReadBridge, localMarket } from "@/scripts/local-token-evidence.cjs";
 
 // data-tag: api.token_history
 // Historical OHLCV proxy → GeckoTerminal Onchain API (free, no auth).
@@ -574,6 +575,21 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "mint required" }, { status: 400 });
   }
   
+  if (isLocalReadBridge()) {
+    if (forceMock || requestedSource || !TF_MAP[timeframe] || ["1s","5s","15s"].includes(timeframe)) return NextResponse.json({ candles: [], source: "geckoterminal", available: false, error: "requested_history_unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
+    try {
+      const evidence = await localMarket(mint);
+      const poolAddress = evidence?.pair?.pairAddress;
+      if (!poolAddress) throw new Error();
+      const cfg = TF_MAP[timeframe];
+      const r = await fetch(`https://api.geckoterminal.com/api/v2/networks/solana/pools/${poolAddress}/ohlcv/${cfg.tf}?aggregate=${cfg.agg}&limit=300&currency=usd`, { headers: { Accept: "application/json" }, cache: "no-store", signal: AbortSignal.timeout(24000) });
+      if (!r.ok) throw new Error();
+      const data = (await r.json()) as GTResponse;
+      const candles = (data?.data?.attributes?.ohlcv_list ?? []).filter(row => Array.isArray(row)&&row.length>=6&&row.slice(0,6).every(Number.isFinite)&&row[0]>0&&row.slice(1,6).every(n=>n>=0)).map(([time,open,high,low,close,volume])=>({time,open,high,low,close,volume})).sort((a,b)=>a.time-b.time);
+      if (candles.length) return NextResponse.json({poolAddress,candles,source:"geckoterminal",priceUnit:"USD",coverage:"selected_pool_only",complete:false}, {headers:{"Cache-Control":"private, max-age=15"}});
+    } catch { /* no mock candles or obsolete Pump retries */ }
+    return NextResponse.json({candles:[],source:"geckoterminal",available:false,error:"history_evidence_unavailable"}, {status:503,headers:{"Cache-Control":"no-store"}});
+  }
   // Explicit provider mode for auditable price labels: never silently fall back to another currency/source.
   if (requestedSource === "bitquery") {
     const bitqueryCandles = await fetchFromBitquery(mint, timeframe, true);

@@ -24,7 +24,7 @@ type Trade = {
   transactionHash?: string | null;
 };
 
-type KolResponse = {
+export type KolResponse = {
   available: boolean;
   configured: boolean;
   mint: string;
@@ -38,7 +38,8 @@ type KolResponse = {
   error?: string;
 };
 
-function usd(value: number) {
+function usd(value: number | null) {
+  if (value == null || !Number.isFinite(value)) return "—";
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";
   return `${sign}$${Math.abs(value).toLocaleString(undefined, {
     maximumFractionDigits: Math.abs(value) >= 1000 ? 0 : 2,
@@ -51,6 +52,7 @@ function shortWallet(value: string) {
 }
 
 function tradeFlow(rows: Trade[]) {
+  if (rows.some(row => typeof row.amountUsd !== "number" || !Number.isFinite(row.amountUsd) || !["buy","sell"].includes(row.side))) return null;
   return rows.reduce((sum, row) => {
     const amount = Number(row.amountUsd || 0);
     const side = String(row.side || "").toLowerCase();
@@ -73,15 +75,21 @@ function timeLabel(timestamp?: number | null) {
 }
 
 function unsignedUsd(value?: number | null) {
+  if (value == null || !Number.isFinite(value)) return "—";
   return `$${Number(value || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 }
 
-export default function KolIntelligencePanel({ mint }: { mint: string }) {
-  const [data, setData] = useState<KolResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+export default function KolIntelligencePanel({ mint, shared }: { mint: string; shared?: { data: KolResponse | null; loading: boolean; error: string | null } }) {
+  const [localData, setData] = useState<KolResponse | null>(null);
+  const [localLoading, setLoading] = useState(true);
+  const [localError, setError] = useState<string | null>(null);
+  const data = shared ? shared.data : localData;
+  const loading = shared ? shared.loading : localLoading;
+  const error = shared ? shared.error : localError;
 
+  const useSharedSource = shared !== undefined;
   useEffect(() => {
+    if (useSharedSource) return;
     let cancelled = false;
 
     async function load() {
@@ -107,7 +115,7 @@ export default function KolIntelligencePanel({ mint }: { mint: string }) {
     return () => {
       cancelled = true;
     };
-  }, [mint]);
+  }, [mint, useSharedSource]);
 
   const summary = useMemo(() => {
     const kol = data?.kolTrades ?? [];
@@ -176,7 +184,8 @@ export default function KolIntelligencePanel({ mint }: { mint: string }) {
         </div>
       )}
 
-      {!loading && !error && data && (
+      {!loading && !error && data && (!data.configured || !data.available) && <p className="text-xs text-white/50">Источник GMGN недоступен. Это не отсутствие активности.</p>}
+      {!loading && !error && data && data.configured && data.available && (
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
             <Metric
@@ -249,7 +258,7 @@ export default function KolIntelligencePanel({ mint }: { mint: string }) {
                   </div>
                 </div>
               ) : (
-                <div className="text-xs text-white/35">No recent KOL activity for this token.</div>
+                <div className="text-xs text-white/35">Нет полученных KOL записей в выборке.</div>
               )}
 
               <div className="mt-4 pt-3 border-t border-white/5">
@@ -305,9 +314,9 @@ export default function KolIntelligencePanel({ mint }: { mint: string }) {
                 </div>
               ) : (
                 <div className="p-4 text-xs text-white/35">
-                  No recent KOL activity for this token.
+                  Нет полученных KOL записей в выборке.
                   <br />
-                  No recent Smart Money activity for this token.
+                  Нет полученных Smart Money записей в выборке.
                 </div>
               )}
             </div>
@@ -317,12 +326,12 @@ export default function KolIntelligencePanel({ mint }: { mint: string }) {
             <div className="mt-3 grid gap-2 md:grid-cols-2">
               {!summary.hasKolActivity && (
                 <div className="rounded-lg border border-white/5 bg-white/[0.02] p-3 text-xs text-white/35">
-                  No recent KOL activity for this token
+                  Нет полученных KOL записей в выборке (не вся история).
                 </div>
               )}
               {!summary.hasSmartActivity && (
                 <div className="rounded-lg border border-white/5 bg-white/[0.02] p-3 text-xs text-white/35">
-                  No recent Smart Money activity for this token
+                  Нет полученных Smart Money записей в выборке (не вся история).
                 </div>
               )}
             </div>
@@ -330,7 +339,7 @@ export default function KolIntelligencePanel({ mint }: { mint: string }) {
 
           {(data.errors?.length ?? 0) > 0 && (
             <div className="mt-3 text-[11px] text-yellow-300/70">
-              Partial source errors: {data.errors?.join(" | ")}
+              Некоторые источники GMGN недоступны. Показаны только полученные записи; нули не подтверждают отсутствие активности.
             </div>
           )}
         </>

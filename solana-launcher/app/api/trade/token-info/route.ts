@@ -1,6 +1,7 @@
-﻿// data-tag: api.trade.token_info
+// data-tag: api.trade.token_info
 // Aggregates pump.fun + dexscreener metadata: name, symbol, image, socials, holders, volume.
 import { NextRequest, NextResponse } from "next/server";
+import { isLocalReadBridge, localTokenInfo } from "@/scripts/local-token-evidence.cjs";
 import { getCache, setCache } from "@/lib/trade/db";
 import { appendHeliusApiKey, getHeliusApiKeys, isHeliusRetryableStatus } from "@/lib/trade/helius-rotation";
 
@@ -129,6 +130,13 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "invalid mint" }, { status: 400 });
   }
 
+  if (isLocalReadBridge()) {
+    try {
+      const info = await localTokenInfo(mint);
+      if (info) return NextResponse.json(info, { headers: { "Cache-Control": "no-store" } });
+    } catch { /* never cache an unavailable source as positive metadata */ }
+    return NextResponse.json({ error: "token_evidence_unavailable", mint, available: false, isPumpFun: null, isMigrated: null }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
   const cached = getCache<TokenInfo>("analysis_cache", `info-v2:${mint}`);
   if (cached) return NextResponse.json(cached);
 

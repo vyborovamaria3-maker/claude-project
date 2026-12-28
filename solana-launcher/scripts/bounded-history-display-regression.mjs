@@ -1,0 +1,15 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+import {describeBoundedHistory as status} from "../lib/trade/bounded-history-display.ts";
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),".."), read=f=>fs.readFileSync(path.join(root,f),"utf8");
+const mint="GZLedPsSecb4Jgxy1V7qPP6FQLioRr7VXS3Fd2bbpump", other="DWvZqqQKR2GejFVoc2Vcywg2GKLkdTqpCzWhZ2sKpump";
+const preview=(limit,n,sol=0,quote=0)=>({mint,fetchedAt:1765000000000,coverage:{provider:"helius-getTransactionsForAddress",mode:"single-page-pump-proof-preview",status:"partial",pageLimit:limit,recordsRead:n,verifiedSolSwaps:sol,verifiedOtherQuoteSwaps:quote,unsupportedRows:n-sol-quote,malformedRows:0,hasMore:true}});
+test("previous 5-row scan is not relabeled as 100 by a server configuration change",()=>{const p=status(preview(5,5),mint);assert.equal(p.pageLimit,5);assert.match(p.text,/5 транзакций.*лимит 5/);assert.match(p.text,/Полная история не проверена/);assert.ok(p.hasMore);});
+test("100-row scan reports actually verified swaps and separate other quote transactions",()=>{const p=status(preview(100,91,37,8),mint);assert.equal(p.recordsRead,91);assert.equal(p.pageLimit,100);assert.equal(p.verifiedSolSwaps,37);assert.match(p.text,/SOL-сделок: 37.*котировкой: 8/);});
+test("empty real observed page does not mean full history zero",()=>{const p=status(preview(100,0),mint);assert.equal(p.recordsRead,0);assert.match(p.text,/Полная история не проверена/);});
+test("wrong token, bad counts, malformed limit or invalid timestamp fail closed",()=>{assert.equal(status(preview(5,5),other),null);assert.equal(status(preview(100,101),mint),null);assert.equal(status(preview(100,90,90,1),mint),null);assert.equal(status(preview(101,1),mint),null);assert.equal(status({...preview(5,5),fetchedAt:"unknown"},mint),null);});
+test("common status is above view-specific output, refresh is explicit not auto",()=>{const page=read("app/trade/analysis/page.tsx");assert.ok(page.indexOf('data-tag="trade.analysis.shared-chain-status"')<page.indexOf('<UnifiedAnalysisPanels'));assert.match(page,/onClick=\{\(\) => runAnalysis\(mint, true\)\} data-tag="trade.analysis.refresh-preview"/);assert.match(page,/lastBoundedHistory\.fetchedAt/);assert.doesNotMatch(read("lib/trade/bounded-history-display.ts"),/fetch\s*\(/);});
+test("social panel never labels available bounded history entirely absent and keeps evidence provenance",()=>{const panel=read("components/trade/SocialIntelligencePanel.tsx");assert.match(panel,/const prior = describeBoundedHistory\(embeddedPreview, embeddedMint\)/);assert.match(panel,/prior\?\.text \?\?/);assert.doesNotMatch(panel,/Trade history: результат отсутствует/);assert.match(panel,/публичных сообщений: \$\{partialSnapshot.evidence.length\}/);});

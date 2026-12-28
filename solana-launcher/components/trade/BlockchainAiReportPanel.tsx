@@ -147,7 +147,7 @@ export default function BlockchainAiReportPanel({ mint }: { mint: string }) {
 
   const load = useCallback(async (refresh = false) => {
     if (!MINT_RE.test(mint)) return;
-    abortRef.current?.abort();
+    if(abortRef.current && !abortRef.current.signal.aborted) return;
     const controller = new AbortController();
     abortRef.current = controller;
     const requestSeq = ++requestSeqRef.current;
@@ -158,7 +158,7 @@ export default function BlockchainAiReportPanel({ mint }: { mint: string }) {
         method: "POST",
         credentials: "include",
         cache: "no-store",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", "x-analysis-request-id":crypto.randomUUID() },
         body: JSON.stringify({ mint, refresh }),
         signal: controller.signal,
       });
@@ -171,6 +171,7 @@ export default function BlockchainAiReportPanel({ mint }: { mint: string }) {
       if (controller.signal.aborted || requestSeq !== requestSeqRef.current) return;
       setError(friendlyBlockchainAiError(caught));
     } finally {
+      if(abortRef.current===controller)abortRef.current=null;
       if (requestSeq === requestSeqRef.current) setLoading(false);
     }
   }, [mint]);
@@ -184,7 +185,7 @@ export default function BlockchainAiReportPanel({ mint }: { mint: string }) {
       setLoading(false);
       return;
     }
-    void load(false);
+    setLoading(false); // Mounting/tabs never spend on AI; explicit button only.
     return () => abortRef.current?.abort();
   }, [load, mint]);
 

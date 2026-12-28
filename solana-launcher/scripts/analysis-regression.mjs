@@ -14,6 +14,9 @@ const tsconfigPath = join(root, "tsconfig.json");
 const metricsSource = readFileSync(metricsPath, "utf8");
 const layoutSource = readFileSync(layoutPath, "utf8");
 const panelSource = readFileSync(panelPath, "utf8");
+const unifiedTabs = readFileSync(join(root, "lib", "trade", "unified-analysis-state.ts"), "utf8");
+const unifiedPage = readFileSync(join(root, "app", "trade", "analysis", "page.tsx"), "utf8");
+const directSocial = readFileSync(join(root, "app", "trade", "analysis", "social", "page.tsx"), "utf8");
 const routeSource = readFileSync(routePath, "utf8");
 const wrapperSource = readFileSync(wrapperPath, "utf8");
 const provenance = JSON.parse(readFileSync(provenancePath, "utf8"));
@@ -24,12 +27,12 @@ function assert(condition, message) {
 }
 
 assert(
-  layoutSource.includes('href: "/trade/analysis/social"'),
-  "the Social Intelligence route must remain in the Trade Analysis tabs",
+  directSocial.includes("SocialIntelligencePanel") && !layoutSource.includes("tabsShared.listClassName"),
+  "the direct social route must remain accessible without duplicate top-level tabs",
 );
 assert(
-  layoutSource.includes('label: "Анализ · 129"'),
-  "the visible 129-parameter Analysis tab must remain present",
+  unifiedPage.includes("ANALYSIS_TABS.map") && ["Обзор", "Блокчейн", "Telegram", "X / Twitter", "KOLs / Smart Money", "AI / EE"].every(label => unifiedTabs.includes('label: "' + label + '"')),
+  "the six internal analysis modes must be available on the unified page",
 );
 assert(
   panelSource.includes('>Все параметры</h2>'),

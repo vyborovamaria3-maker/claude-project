@@ -1,0 +1,23 @@
+"use strict";
+const assert=require('node:assert/strict');
+const fs=require("node:fs"),path=require("node:path");
+const {decodePreview,fetchLocalHeliusPreview,localPreviewEnabled,localPreviewLimit}=require('./local-helius-preview.cjs');
+const fixtures=require('./fixtures/alchemy-saved-swaps.json');
+const mint='DWvZqqQKR2GejFVoc2Vcywg2GKLkdTqpCzWhZ2sKpump';
+const env={LOCAL_ANALYSIS_PREVIEW_ENABLED:'1',LOCAL_PROVIDER_BRIDGE_URL:'http://read-provider-bridge:28999/',LOCAL_PROVIDER_BRIDGE_TOKEN:require('node:crypto').randomBytes(32).toString('hex')};
+(async()=>{
+ const social=fs.readFileSync(path.join(__dirname,'../components/trade/SocialIntelligencePanel.tsx'),'utf8');
+ assert.ok(!social.includes('void run(initialMint)'), 'Legacy URL mount cannot invoke paid AI');
+ assert.ok(social.includes('URL mint pre-fills only; AI starts exclusively via submit.'));
+ assert.equal(localPreviewLimit({}),5);assert.equal(localPreviewLimit({LOCAL_ANALYSIS_PREVIEW_LIMIT:"50"}),50);assert.throws(()=>localPreviewLimit({LOCAL_ANALYSIS_PREVIEW_LIMIT:"101"}));assert.throws(()=>localPreviewLimit({LOCAL_ANALYSIS_PREVIEW_LIMIT:"5x"}));assert.equal(localPreviewEnabled({}),false);assert.equal(localPreviewEnabled(env),true);
+ const p=decodePreview({data:fixtures,paginationToken:'123:1'},mint,100);
+ assert.equal(p.previewCoverage.recordsRead,10);assert.equal(p.previewCoverage.observedTransactions.length,10);assert.equal(p.previewCoverage.observedTransactions.filter(r=>r.status==="verified_sol_swap").length,9);assert.equal(p.previewCoverage.verifiedSolSwaps,9);assert.equal(p.previewCoverage.verifiedOtherQuoteSwaps,1);assert.equal(p.previewCoverage.status,'partial');assert.equal(p.previewCoverage.hasMore,true);assert.equal(p.summary.totalTrades,9);assert.equal(p.wallets.length,0);assert.equal(p.bundles.length,0);assert.equal(p.summary.totalVolumeUsd,null);assert.equal(p.truncated,true);assert.equal(p.summary.historyTruncated,true);assert.ok(p.trades.every(t=>t.u===null&&t.s>0&&t.n>0));
+ const v1=structuredClone(fixtures[0]);v1.version=1;v1.transaction.message.transactionConfig={computeUnitLimit:200000,loadedAccountsDataSizeLimit:67108864};const vr=decodePreview({data:[v1]},mint,1);assert.equal(vr.previewCoverage.version1Rows,1);assert.equal(vr.summary.totalTrades+vr.previewCoverage.verifiedOtherQuoteSwaps,1);const future=structuredClone(v1);future.version=2;assert.equal(decodePreview({data:[future]},mint,1).previewCoverage.malformedRows,1);
+ const spoof=structuredClone(fixtures[0]);spoof.meta.logMessages=[];const rejected=decodePreview({data:[spoof]},mint,1);assert.equal(rejected.summary.totalTrades,0);assert.equal(rejected.previewCoverage.unsupportedRows,1);assert.equal(rejected.previewCoverage.observedTransactions[0].status,"unclassified");assert.equal(rejected.truncated,true);
+ const malformed=decodePreview({data:[{},fixtures[0],fixtures[0]]},mint,3);assert.equal(malformed.previewCoverage.malformedRows,2);assert.equal(malformed.previewCoverage.recordsRead,3);
+ assert.throws(()=>decodePreview({data:[...fixtures,...fixtures]},mint,10));assert.throws(()=>decodePreview({data:[]},mint,101));
+ let calls=0;const actual=await fetchLocalHeliusPreview(mint,{env,limit:10,fetchImpl:async(url,init)=>{calls++;assert.equal(url,'https://mainnet.helius-rpc.com/');const body=JSON.parse(init.body);assert.equal(body.method,'getTransactionsForAddress');assert.equal(body.params[1].limit,10);assert.equal(body.params[1].maxSupportedTransactionVersion,1);assert.equal(body.params[1].filters.status,'succeeded');assert.equal(body.params[1].paginationToken,undefined);return {ok:true,json:async()=>({result:{data:fixtures,paginationToken:'123:1'}})};}});assert.equal(calls,1);assert.equal(actual.summary.totalTrades,9);
+ await assert.rejects(()=>fetchLocalHeliusPreview(mint,{env:{},fetchImpl:()=>{throw Error('must not fetch')}}),/not enabled/);
+ await assert.rejects(()=>fetchLocalHeliusPreview(mint,{env,limit:100,fetchImpl:async()=>({ok:false,status:502})}),/HTTP 502/);
+ console.log('LOCAL_HELIUS_PREVIEW_FIXTURES_OK strict_verified_sol=9 non_sol=1 spoof_rejected=1 one_page=1 no_pnl_wallets_bundles=true');
+})().catch(e=>{console.error(e.name+': '+e.message);process.exitCode=1;});

@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { projectBlockchainAiSnapshot } from "@/lib/trade/blockchain-ai-projection.mjs";
+import { requireProdAuth } from "@/lib/routeAuth";
+import { aiManualReceipt, manualAiOnce, manualAiErrorStatus } from "@/lib/trade/manual-ai-receipts";
 import { PublicKey } from "@solana/web3.js";
 import { createHash } from "node:crypto";
 import { getBlockchainAiSnapshot } from "@/lib/trade/chain/ai-service";
@@ -219,6 +222,10 @@ type AiEnvelope = Record<string, unknown> & {
 };
 
 export async function POST(req: NextRequest) {
+  const denied=await requireProdAuth(req);if(denied)return denied;
+  // Bounded local mode must never trigger deep DEV scanning or a second Helius stream.
+  if(process.env.LOCAL_ANALYSIS_PREVIEW_ENABLED === "1")return NextResponse.json({available:false,code:"bounded_snapshot_only",error:"Для ограниченной выборки откройте AI / EE: используется уже полученный блокчейн-снимок, без повторного сбора."},{status:409});
+  const receipt=aiManualReceipt(req,"blockchain-ai-report"); if(!receipt)return NextResponse.json({available:false,error:"explicit_ai_request_required"},{status:400});
   const startedAt = Date.now();
   let body: { mint?: string; refresh?: boolean };
   try {
@@ -226,10 +233,13 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: "bad json" }, { status: 400 });
   }
+  if(!body || typeof body !== "object" || Array.isArray(body))return NextResponse.json({available:false,error:"invalid request"},{status:400});
   const mint = String(body.mint || "").trim();
   if (!validMint(mint)) return NextResponse.json({ error: "invalid mint" }, { status: 400 });
 
   try {
+    // Deduplicate the entire evidence and model pipeline, not merely the final response.
+    const reply=await manualAiOnce(receipt,{mint,refresh:body.refresh===true},async()=>{
     const built = await getBlockchainAiSnapshot(mint, { refresh: body.refresh === true });
     const snapshot = built.compact;
     const serialized = JSON.stringify(snapshot);
@@ -243,7 +253,8 @@ export async function POST(req: NextRequest) {
     // The upstream context window ends at report generation time. Individual evidence
     // timestamps remain inside dataQuality/sourceTimes so asynchronous sources keep their
     // own age/skew semantics without fabricating a social message timestamp.
-    const upstreamSnapshot = buildUpstreamCompatibleIntelligenceSnapshot(snapshot);
+    const upstreamSnapshot = projectBlockchainAiSnapshot(buildUpstreamCompatibleIntelligenceSnapshot(snapshot));
+    if(upstreamSnapshot.features.filter((f: {missing:boolean;key:string})=>!f.missing&&f.key!=="blockchain.projection_coverage").length===0)return NextResponse.json({available:false,error:"No usable scalar blockchain evidence"},{status:409});
     const upstreamSerialized = JSON.stringify(upstreamSnapshot);
     if (Buffer.byteLength(upstreamSerialized, "utf8") > MAX_AI_SNAPSHOT_BYTES) {
       return NextResponse.json(
@@ -313,10 +324,7 @@ export async function POST(req: NextRequest) {
     };
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 45_000);
-    const abortFromClient = () => controller.abort();
-    if (req.signal.aborted) controller.abort();
-    else req.signal.addEventListener("abort", abortFromClient, { once: true });
+    const timeout = setTimeout(() => controller.abort(), 80_000);
     let response: Response;
     try {
       response = await fetch(`${AI_BASE}/api/telegram-ai/analyze`, {
@@ -331,12 +339,10 @@ export async function POST(req: NextRequest) {
       });
     } finally {
       clearTimeout(timeout);
-      req.signal.removeEventListener("abort", abortFromClient);
     }
     const result = await response.json().catch(() => ({})) as AiEnvelope;
     if (!response.ok) {
-      const upstreamMessage = text(result.error || result.detail || result.message, 1_000);
-      console.error("[blockchain-ai-report] upstream failure", response.status, upstreamMessage || "no detail");
+      console.error("[blockchain-ai-report] upstream failure", response.status);
       return NextResponse.json(
         { available: false, error: "AI provider unavailable", upstreamStatus: response.status },
         { status: 502 },
@@ -403,11 +409,13 @@ export async function POST(req: NextRequest) {
         compactionLevel: snapshot.compactMeta.compactionLevel,
       },
     });
+    });
+    return reply.clone();
   } catch (error) {
-    console.error("[blockchain-ai-report] failed", error);
+    console.error("[blockchain-ai-report] failed",manualAiErrorStatus(error));
     return NextResponse.json(
-      { available: false, error: "blockchain AI report failed" },
-      { status: 502 },
+      { available: false, error: "blockchain AI report unavailable" },
+      { status: manualAiErrorStatus(error) },
     );
   }
 }

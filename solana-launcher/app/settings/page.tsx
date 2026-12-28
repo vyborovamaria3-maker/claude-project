@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Settings2 } from "lucide-react";
+import Link from "next/link";
+import { Settings2, UserPlus } from "lucide-react";
 import { useI18n } from "@/components/providers/I18nProvider";
 import MasterWalletCard from "./MasterWalletCard";
 import ColorsTab from "./ColorsTab";
@@ -107,6 +108,25 @@ export default function SettingsPage() {
               </button>
             );
           })}
+          <Link
+            href="/settings/tginvite"
+            prefetch={false}
+            aria-label={t("nav.tgInvite")}
+            data-tag="settings.link.tg_invite"
+            className="relative overflow-hidden rounded-2xl border border-bg-border bg-[linear-gradient(180deg,var(--theme-bg-elevated),var(--theme-bg-card))] px-4 py-4 text-left transition-all duration-200 hover:border-primary-border hover:shadow-[0_14px_34px_-24px_var(--theme-primary-glow)]"
+          >
+            <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(255,255,255,0.08),transparent_40%)]" />
+            <div className="relative flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <div className="text-[10px] uppercase tracking-[0.2em] text-content-faint">Section</div>
+                <div className="text-base font-semibold text-content" data-tag="settings.tab.tginvite">{t("nav.tgInvite")}</div>
+                <div className="text-sm leading-6 text-content-muted">Telegram invitation workspace.</div>
+              </div>
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-bg-border bg-bg-soft text-content-muted">
+                <UserPlus className="h-4 w-4" />
+              </div>
+            </div>
+          </Link>
         </div>
       </section>
 
