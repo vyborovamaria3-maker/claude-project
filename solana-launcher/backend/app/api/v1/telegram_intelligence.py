@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import hmac
 import logging
-from urllib.parse import urlsplit
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, Response
@@ -35,8 +35,8 @@ from app.services.telegram_collector.activity import summarize_channel_activity
 from app.services.telegram_collector.exports import encode_messages
 from app.services.telegram_intelligence import TelegramSessionError
 from app.services.telegram_parser import is_solana_address
+from app.services.telegram_public_bridge import public_bridge_status, query_public_bridge
 from app.services.telegram_public_web import TelegramPublicWebError
-from app.services.telegram_public_bridge import query_public_bridge, public_bridge_status
 from app.services.telegram_runtime import TelegramMonitorManager
 from app.services.telegram_signal_analysis import caller_reputation, telegram_token_intelligence
 
@@ -474,11 +474,15 @@ async def social_token(
 
 @social_router.get("/telegram/public-status")
 async def public_telegram_status(current_user=Depends(get_current_superuser)) -> Response:
-    return JSONResponse(await public_bridge_status(), headers={"Cache-Control": "private, no-store"})
+    return JSONResponse(
+        await public_bridge_status(), headers={"Cache-Control": "private, no-store"}
+    )
 
 
 @social_router.post("/telegram/public-query/{mint}")
-async def public_telegram_query(mint: str, request: Request, current_user=Depends(get_current_subscriber)) -> Response:
+async def public_telegram_query(
+    mint: str, request: Request, current_user=Depends(get_current_subscriber)
+) -> Response:
     # Explicit, authenticated action only. No joins, account login or DB mutation.
     origin = request.headers.get("origin")
     try:
