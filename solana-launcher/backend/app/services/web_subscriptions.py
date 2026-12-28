@@ -308,6 +308,8 @@ async def settle_web_order(
             .with_for_update()
             .execution_options(populate_existing=True)
         )
+        if order is None:
+            raise LookupError("Order not found")
         if order.status in {"paid", "reconciliation_required"}:
             if (
                 order.payment_signature != evidence.signature
@@ -325,13 +327,15 @@ async def settle_web_order(
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if (
-            order.status == "expired"
-            or _as_utc(order.expires_at) <= now
-            or evidence.block_time > int(_as_utc(order.expires_at).timestamp())
-            or owner is None
-            or not owner.is_active
-        ):
+        reconcile = order.status == "expired"
+        if not reconcile:
+            order_expiry = _as_utc(order.expires_at)
+            if order_expiry is None:
+                raise SubscriptionConflictError("Order expiry unavailable")
+            reconcile = (
+                order_expiry <= now or evidence.block_time > int(order_expiry.timestamp())
+            )
+        if reconcile or owner is None or not owner.is_active:
             order.status = "reconciliation_required"
             expires = None
         else:
