@@ -118,7 +118,10 @@ Object.assign(uiEnv,{NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",POTAPOFF_
    assert.equal(await page.getByRole("link",{name:/Sign in to POTAPoff/}).getAttribute("href"),"https://localhost:28443/");
    assert.deepEqual(await page.evaluate(()=>window.__fixtureCopied),[]);
    await page.getByRole("button",{name:"Copy password",exact:true}).click();
-   await page.getByText("Password copied",{exact:true}).waitFor();
+   // The decorative check glyph is aria-hidden. Verify the precise accessible
+   // button label rather than DOM text that also includes the decorative glyph.
+   await page.waitForFunction(()=>window.__fixtureCopied.length===1,null,{timeout:3000});
+   await page.getByRole("button",{name:"Password copied",exact:true}).waitFor({timeout:1500});
    assert.deepEqual(await page.evaluate(()=>window.__fixtureCopied),[fixturePassword]);
    await page.getByRole("button",{name:"Русский",exact:true}).click();
    await page.getByText("Сохрани пароль",{exact:true}).waitFor();
