@@ -46,6 +46,10 @@ try {
   assert.equal(result.inputTokens, 100);
   assert.equal(result.outputTokens, 50);
   assert.ok(calls >= 1);
+  const before = calls;
+  completionJson = 'invalid provider text';
+  await assert.rejects(runTelegramAi(messages, context, { bypassCache: true }), /failed validation after repair/);
+  assert.equal(calls - before, 2);
   failProvider = true;
   await assert.rejects(runTelegramAi(messages, context, { bypassCache: true }));
   console.log('AI_PROVIDER_REGRESSION_OK: health, authentication, usage and failure propagation');

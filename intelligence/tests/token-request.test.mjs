@@ -83,3 +83,16 @@ test('ambiguous model output still requires verifiable fact IDs and supplied soc
  assert.equal(validateTokenInterpretation(valid,input).score,0);
  assert.throws(()=>validateTokenInterpretation({...valid,evidenceRefs:['x:tweet:999']},input),/evidence_invalid/);
 });
+
+test('on-demand example supports a full request and undersized output fails before opening databases',async()=>{
+ const {createTokenRequestRuntime}=await import('../scripts/token-request-runtime.mjs');
+ const example=await readFile(new URL('../on-demand.env.example',import.meta.url),'utf8');
+ const [provider]=JSON.parse(example.match(/^# AI_PROVIDERS_JSON=(.*)$/m)[1]);
+ assert.ok(provider.maxInputChars>=32121);
+ assert.ok(provider.maxOutputTokens>=1536);
+ await assert.rejects(createTokenRequestRuntime({
+  INTELLIGENCE_AI_ON_DEMAND_ENABLED:'true',INTELLIGENCE_AI_TOKEN_MODEL_ID:'test',
+  INTELLIGENCE_AI_MODELS_JSON:JSON.stringify([{task:'explanation',modelId:'test',provider:provider.id}]),
+  AI_PROVIDERS_JSON:JSON.stringify([{...provider,maxOutputTokens:512}]),
+ }),/token_ai_max_output_tokens_below_1536/);
+});

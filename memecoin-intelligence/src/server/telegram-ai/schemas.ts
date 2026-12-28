@@ -24,6 +24,12 @@ export const telegramMessageSchema = z.object({
   raw: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 
+// Only Launcher chain transport fields may carry large JSON fragments.
+export function isChainPayload(feature: { key: string; source: string }) {
+  return feature.source === 'chain' &&
+    /^blockchain\.(?:report_contract|claim_evidence_index|structured_snapshot_json(?:\.part_\d{3}_of_\d{3})?)$/.test(feature.key);
+}
+
 const intelligenceFeatureSchema = z.object({
   key: z.string().min(1).max(160),
   group: z.string().min(1).max(160),
@@ -34,8 +40,10 @@ const intelligenceFeatureSchema = z.object({
   confidence,
   observedAt: dateString,
   missing: z.boolean(),
-  note: z.string().max(1_000).optional(),
-}).strict();
+  note: z.string().max(48_000).optional(),
+}).strict().refine(feature => (feature.note?.length ?? 0) <= 1_000 || isChainPayload(feature), {
+  path: ['note'], message: 'Ordinary feature notes are limited to 1000 characters',
+});
 
 const intelligenceNodeSchema = z.object({
   id: z.string().min(1).max(160),
@@ -73,7 +81,10 @@ export const intelligenceSnapshotSchema = z.object({
   createdAt: dateString,
   featureCount: z.number().int().min(0).max(1_000),
   missingFeatureCount: z.number().int().min(0).max(1_000),
-  features: z.array(intelligenceFeatureSchema).max(300),
+  features: z.array(intelligenceFeatureSchema).max(300).refine(
+    rows => rows.reduce((size, row) => size + (isChainPayload(row) ? row.note?.length ?? 0 : 0), 0) <= 128_000,
+    'Blockchain context exceeds the combined transport limit',
+  ),
   graph: z.object({
     version: z.string().min(1).max(80),
     nodes: z.array(intelligenceNodeSchema).max(500),

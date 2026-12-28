@@ -72,7 +72,20 @@ assert.throws(
   /At least one real message is required/,
 );
 
-assert.equal(TELEGRAM_PROMPT_VERSION, 'intelligence-qwen-v11-compact-local');
+assert.equal(TELEGRAM_PROMPT_VERSION, 'intelligence-qwen-v12-chain-context');
+const chunk = { ...snapshot.features[0], key: 'blockchain.structured_snapshot_json.part_001_of_002',
+  source: 'chain', note: 'x'.repeat(48_000) };
+const transport = intelligenceSnapshotSchema.parse({ ...snapshot, features: [
+  { ...chunk, key: 'blockchain.report_contract', note: 'c'.repeat(4000) },
+  chunk, { ...chunk, key: 'blockchain.structured_snapshot_json.part_002_of_002', note: 'tail' },
+] });
+const request = buildTelegramPrompt([], { ...fullContext, intelligenceSnapshot: transport });
+assert.deepEqual(JSON.parse(request.user).context.intelligenceSnapshot.features.map((row: { note: string }) => row.note),
+  transport.features.map(row => row.note));
+for (const features of [[{ ...chunk, source: 'telegram' }], [{ ...chunk, key: 'other' }],
+  [{ ...chunk, note: chunk.note + 'x' }], [chunk, chunk, chunk]]) {
+  assert.equal(intelligenceSnapshotSchema.safeParse({ ...snapshot, features }).success, false);
+}
 const analystPrompt = buildTelegramPrompt([message], fullContext);
 assert.match(analystPrompt.system, /marketStale/);
 assert.match(analystPrompt.user, /supportingFeatureKeys/);
