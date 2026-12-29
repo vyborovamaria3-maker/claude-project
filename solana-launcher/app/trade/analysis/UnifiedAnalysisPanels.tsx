@@ -28,7 +28,7 @@ const BlockchainAiReportPanel = dynamic(() => import("@/components/trade/Blockch
 const ForensicEvidencePanel = dynamic(() => import("@/components/trade/ForensicEvidencePanel"), { loading: Loading });
 const SocialIntelligencePanel = dynamic(() => import("@/components/trade/SocialIntelligencePanel"), { loading: Loading });
 const TelegramArchivePanel = dynamic(() => import("@/components/trade/TelegramArchivePanel"), { loading: () => <section className="glass rounded-2xl border border-bg-border p-6" aria-label="Общий вывод по Telegram-анализу токена"><h2 className="text-sm font-semibold">Общий вывод по Telegram-анализу токена</h2><p className="mt-2 text-sm text-content-muted">Загружаем раздел…</p></section> });
-const XArchiveEvidencePanel = dynamic(() => import("@/components/trade/XArchiveEvidencePanel"), { loading: Loading });
+const XIntelligencePanel = dynamic(() => import("@/components/trade/XIntelligencePanel"), { loading: () => <section className="glass rounded-2xl border border-bg-border p-6" aria-label="Общий вывод по X-анализу токена"><h2 className="text-sm font-semibold">Общий вывод по X-анализу токена</h2><p className="mt-2 text-sm text-content-muted">Загружаем раздел…</p></section> });
 const KolIntelligencePanel = dynamic(() => import("@/components/trade/KolIntelligencePanel"), { loading: Loading });
 const KolAiAnalysis = dynamic(() => import("@/components/trade/KolAiAnalysis"), { loading: Loading });
 
@@ -114,8 +114,8 @@ export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevisio
   const kolAiReady = Boolean(kol.data?.available && kol.data.configured && !kol.data.stale && !kol.data.errors?.length && Number.isSafeInteger(kol.data.fetchedAt) && (kol.data.kolTrades.length || kol.data.smartMoneyTrades.length));
   return (
     <div className="space-y-4" data-tag="trade.analysis.unified">
-      {activeTab!=="overview" && activeTab!=="telegram" && <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Общий анализ — состояния источников" data-tag="trade.analysis.source-status">
-        {([["Блокчейн",analysisLoading?"Загрузка…":data?"Получена выборка.":"Результат не получен."],["Telegram",sourceStatusText(sources.slots.telegramLive)+" Архив: "+sourceStatusText(sources.slots.telegramArchive)+" Досье: "+sourceStatusText(sources.slots.telegramDossier)],["X / Twitter",sourceStatusText(sources.slots.twitter)],["KOL / Smart Money",sourceStatusText(sources.slots.kol)]] as const).map(([label,text])=><div key={label} className="rounded-lg border border-bg-border p-3 text-xs" role="status"><strong>{label}</strong><p className="text-content-muted mt-1">{text}</p></div>)}
+      {activeTab!=="overview" && activeTab!=="telegram" && activeTab!=="twitter" && <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Общий анализ — состояния источников" data-tag="trade.analysis.source-status">
+        {([["Блокчейн",analysisLoading?"Загрузка…":data?"Получена выборка.":"Результат не получен."],["Telegram",sourceStatusText(sources.slots.telegramLive)+" Архив: "+sourceStatusText(sources.slots.telegramArchive)+" Досье: "+sourceStatusText(sources.slots.telegramDossier)],["X / Twitter",sourceStatusText(sources.slots.twitter)+" Досье: "+sourceStatusText(sources.slots.twitterDossier)],["KOL / Smart Money",sourceStatusText(sources.slots.kol)]] as const).map(([label,text])=><div key={label} className="rounded-lg border border-bg-border p-3 text-xs" role="status"><strong>{label}</strong><p className="text-content-muted mt-1">{text}</p></div>)}
       </section>}
 
       {chainView && <AnalysisCommandCenter mint={mint} overview={activeTab==="overview"} data={data} sources={sources} loading={analysisLoading} failed={chainFailed} onTab={onTab} marketData={marketSnapshot}
@@ -152,7 +152,7 @@ export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevisio
         {kolAiRequestId && kolAiReady && kol.data && <KolAiAnalysis mint={mint} sourceOverride={kol.data} requestId={kolAiRequestId} />}
       </section>
 
-      {activeTab === "twitter" && <XArchiveEvidencePanel key={mint} mint={mint} source={sources.slots.twitter} />}
+      {activeTab === "twitter" && <AnalysisPanelBoundary key={mint + ":x-workspace"} label="X / Twitter"><XIntelligencePanel key={mint} mint={mint} archive={sources.slots.twitter} dossier={sources.slots.twitterDossier} telegram={sources.slots.telegramDossier} chain={data} chainLoading={analysisLoading} chainFailed={chainFailed}/></AnalysisPanelBoundary>}
 
       {activeTab === "telegram" && <AnalysisPanelBoundary key={mint + ":telegram-workspace"} label="Telegram"><TelegramArchivePanel key={mint} mint={mint} archive={sources.slots.telegramArchive} live={sources.slots.telegramLive} dossier={sources.slots.telegramDossier} twitter={sources.slots.twitter} chain={data} chainLoading={analysisLoading} chainFailed={chainFailed} /></AnalysisPanelBoundary>}
       {activeTab==="ai" && <section data-tag="trade.analysis.shared-social">

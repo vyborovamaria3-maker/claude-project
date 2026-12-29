@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { xDossierFixture } from "../../scripts/x-dossier-fixture.mjs";
 import { telegramDossierFixture } from "../../scripts/telegram-dossier-fixture.mjs";
 
 const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:3000";
@@ -20,12 +21,17 @@ try {
     let analysisRequests = 0;
     let dossierRequests=0;
     let telegramDossierRequests=0;
+    let xDossierRequests=0;
     // Keep the entire fixture local. All non-analysis trade sources report
     // unavailable, so no provider or paid AI result is required by this test.
     await page.route(url => url.pathname.startsWith("/api/trade/") &&
       url.pathname !== "/api/trade/analyze-stream", route => {
       const u=new URL(route.request().url());
       if(u.pathname==="/api/trade/dev-history"&&u.searchParams.get("view")==="dossier")dossierRequests++;
+      if(u.pathname==="/api/trade/x-dossier"){
+        xDossierRequests++;assert.equal(route.request().method(),"GET");assert.equal(u.searchParams.get("mint"),MINT);
+        return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(xDossierFixture(MINT))});
+      }
       if(u.pathname==="/api/trade/telegram-dossier"){
         telegramDossierRequests++;
         assert.equal(route.request().method(),"GET");assert.equal(u.searchParams.get("mint"),MINT);
@@ -139,6 +145,24 @@ try {
     assert.equal(await firstChannel.getAttribute("aria-expanded"),"false");
     assert.equal(telegramDossierRequests,1,"Only main Analyze owns the Telegram dossier source");
     assert.equal(analysisRequests,1,"Telegram navigation never starts a chain stream");
+
+    await page.getByRole("button",{name:"X / Twitter",exact:true}).click();
+    await page.waitForURL(url=>url.searchParams.get("tab")==="twitter"&&url.searchParams.get("mint")===MINT);
+    const x=page.locator('[data-tag="trade.analysis.x-intelligence"]');
+    const xVerdict=x.getByRole("region",{name:"Общий вывод по X-анализу токена"});
+    await xVerdict.getByText("Есть подтверждённые публикации в сохранённой выборке").waitFor({state:"visible"});
+    const author=x.getByRole("button",{name:/@fixture_x/});await author.press("Enter");
+    const authorDossier=x.getByRole("region",{name:"Досье @fixture_x"});
+    await authorDossier.getByRole("heading",{name:"Окна после публикации"}).waitFor({state:"visible"});
+    assert.equal(await author.getAttribute("aria-expanded"),"true");
+    assert.ok(await x.evaluate(e=>e.firstElementChild?.getAttribute("aria-label")==="Общий вывод по X-анализу токена"));
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await x.evaluate(e=>e.scrollWidth<=e.clientWidth+1),"X workspace has no horizontal page overflow");
+    if(originalViewport)await page.setViewportSize(originalViewport);
+    await authorDossier.getByRole("button",{name:"Свернуть досье"}).click();
+    assert.equal(await author.getAttribute("aria-expanded"),"false");
+    assert.equal(xDossierRequests,1,"Only main Analyze owns X dossier GET");
+    assert.equal(analysisRequests,1,"No additional chain stream on X navigation");
 
     // Test invalid input on a fresh tab to avoid state persisted by the
     // successful analysis and in-flight navigation from the previous scenario.

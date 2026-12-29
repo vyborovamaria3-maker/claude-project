@@ -42,6 +42,7 @@ from app.services.telegram_public_bridge import public_bridge_status, query_publ
 from app.services.telegram_public_web import TelegramPublicWebError
 from app.services.telegram_runtime import TelegramMonitorManager
 from app.services.telegram_signal_analysis import caller_reputation, telegram_token_intelligence
+from app.services.x_dossier_reader import XDossierBusy, read_x_dossier
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -566,4 +567,26 @@ async def x_ingest(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Solana mint address"
         )
     return await ingest_x_events(session, payload.model_dump())
+
+
+@social_router.get("/x/token/{mint}/dossier")
+def x_token_dossier(
+    mint: str, request: Request, current_user=Depends(get_current_subscriber)
+) -> JSONResponse:
+    if request.query_params or not valid_mint(mint):
+        raise HTTPException(status_code=400, detail="Invalid dossier request")
+    origin = request.headers.get("origin")
+    try:
+        cross_origin = bool(origin and urlsplit(origin).netloc != request.headers.get("host"))
+    except ValueError:
+        cross_origin = True
+    if request.headers.get("sec-fetch-site") == "cross-site" or cross_origin:
+        raise HTTPException(status_code=403, detail="Same-origin request required")
+    try:
+        payload = read_x_dossier(mint)
+    except XDossierBusy:
+        raise HTTPException(status_code=429, detail="Dossier busy") from None
+    return JSONResponse(
+        payload, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
+    )
 

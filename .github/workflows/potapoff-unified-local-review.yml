@@ -7,6 +7,7 @@ on:
       - review/unified-analysis-handoff-20261228
       - review/command-center-dossier-v4-20261229
       - review/blockchain-dev-dossier-v4-20261229
+      - review/admin-user-access-20261229
     types: [opened, synchronize, reopened]
     paths:
       - "solana-launcher/**"
@@ -21,13 +22,15 @@ concurrency:
 
 jobs:
   build:
-    if: github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.head.ref == 'review/unified-analysis-handoff-20261228' && github.event.pull_request.base.ref == 'review/subscription-sol-usdt-demo-20261228') || (github.event.pull_request.head.ref == 'review/command-center-dossier-v4-20261229' && github.event.pull_request.base.ref == 'review/unified-analysis-handoff-20261228') || (github.event.pull_request.head.ref == 'review/blockchain-dev-dossier-v4-20261229' && github.event.pull_request.base.ref == 'review/command-center-dossier-v4-20261229' && github.event.pull_request.base.sha == 'eb98ee8648fac35bd4d9ebc361484264d25caae2') || (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && github.event.pull_request.base.ref == 'review/blockchain-dev-dossier-v4-20261229' && github.event.pull_request.base.sha == '8adca7e9d578d55fd3e4da1a59404c3d03386287'))
+    if: github.event.pull_request.head.repo.full_name == github.repository && ((github.event.pull_request.head.ref == 'review/unified-analysis-handoff-20261228' && github.event.pull_request.base.ref == 'review/subscription-sol-usdt-demo-20261228') || (github.event.pull_request.head.ref == 'review/command-center-dossier-v4-20261229' && github.event.pull_request.base.ref == 'review/unified-analysis-handoff-20261228') || (github.event.pull_request.head.ref == 'review/blockchain-dev-dossier-v4-20261229' && github.event.pull_request.base.ref == 'review/command-center-dossier-v4-20261229' && github.event.pull_request.base.sha == 'eb98ee8648fac35bd4d9ebc361484264d25caae2') || (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && github.event.pull_request.base.ref == 'review/blockchain-dev-dossier-v4-20261229' && github.event.pull_request.base.sha == '8adca7e9d578d55fd3e4da1a59404c3d03386287') || (github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230' && github.event.pull_request.base.ref == 'review/admin-user-access-20261229' && github.event.pull_request.base.sha == '8b04c49eafe0da734c03846eb99b1732f71ac1ab'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
       NEXT_TELEMETRY_DISABLED: "1"
       DOCKER_BUILDKIT: "1"
+      DOSSIER_ARTIFACT_PREFIX: ${{ github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230' && 'potapoff-x-intelligence-review' || 'potapoff-telegram-review' }}
+      BACKEND_REVIEW_REPO: ${{ github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230' && 'local/potapoff-x-intelligence-review-backend' || 'local/potapoff-telegram-review-backend' }}
     steps:
       - name: Checkout exact review head (no retained credentials)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -87,7 +90,7 @@ jobs:
             '
 
       - name: Telegram dossier model, boundary, SSR and coordinator regressions (offline)
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229'
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230')
         shell: bash
         run: |
           set -euo pipefail
@@ -99,6 +102,21 @@ jobs:
               cp -R /src/. .
               ln -s /app/node_modules node_modules
               node --experimental-strip-types --test --test-concurrency=1 tests/telegram-dossier-request.test.mjs scripts/telegram-dossier-ui.test.mjs scripts/telegram-dossier-ssr.test.mjs scripts/unified-main-sources-regression.mjs scripts/telegram-archive-regression.mjs scripts/telegram-source-state-regression.mjs
+            '
+
+      - name: X intelligence wire, UI, SSR, and coordinator regressions (offline)
+        if: github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230'
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,size=192m \
+            --tmpfs /work:rw,size=600m -e HOME=/tmp -e CI=true -e NEXT_TELEMETRY_DISABLED=1 \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher,target=/src,readonly" \
+            --entrypoint sh "local/unified-review-fixtures:$REVIEW_SHA" -ec '
+              cd /work
+              cp -R /src/. .
+              ln -s /app/node_modules node_modules
+              node --experimental-strip-types --test --test-concurrency=1 tests/x-dossier-request.test.mjs scripts/x-dossier-ui.test.mjs scripts/x-dossier-ssr.test.mjs scripts/unified-main-sources-regression.mjs
             '
 
       - name: Compile strict Next.js production frontend in Linux Node 22
@@ -139,14 +157,14 @@ jobs:
             "$IMG" /fixture/smoke.mjs /fixture/alchemy-mbc-create-v2.json
 
       - name: Build exact production backend (review only, no registry)
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229'
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230')
         shell: bash
         run: |
           set -euo pipefail
-          docker build --platform linux/amd64 -t "local/potapoff-telegram-review-backend:$REVIEW_SHA" solana-launcher/backend
+          docker build --platform linux/amd64 -t "${BACKEND_REVIEW_REPO}:$REVIEW_SHA" solana-launcher/backend
 
       - name: Real compiled Next and installed FastAPI dossier canary (internal only)
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229'
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230')
         shell: bash
         run: |
           set -euo pipefail
@@ -161,7 +179,7 @@ jobs:
           docker network create --internal "$NET" >/dev/null
           test "$(docker network inspect --format '{{.Internal}}' "$NET")" = true
           FRONT="local/potapoff-unified-review-frontend:$REVIEW_SHA"
-          BACKIMG="local/potapoff-telegram-review-backend:$REVIEW_SHA"
+          BACKIMG="${BACKEND_REVIEW_REPO}:$REVIEW_SHA"
           docker run -d --name "$BACK" --network "$NET" --network-alias tg-dossier-backend \
             --read-only --tmpfs /tmp:rw,nosuid,size=96m --cap-drop ALL --security-opt no-new-privileges \
             -e "TG_DOSSIER_CANARY_KEY=$CANARY_KEY" -e HOME=/tmp \
@@ -177,9 +195,41 @@ jobs:
           docker exec "$BACK" python -c 'from pathlib import Path; import hashlib; p=Path("/tmp/telegram-dossier-fixture.sqlite3"); assert hashlib.sha256(p.read_bytes()).hexdigest()==Path("/tmp/telegram-dossier-before.sha256").read_text(); print("PASS immutable SQLite archive, actual installed backend runtime")'
           unset CANARY_KEY
 
+      - name: Real compiled Next and installed FastAPI X author dossier canary (internal only)
+        if: github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NET="x-review-$REVIEW_SHA"
+          BACK="x-review-back-$REVIEW_SHA"
+          CANARY_KEY="$(openssl rand -hex 32)"
+          cleanup() {
+            docker rm -f "$BACK" >/dev/null 2>&1 || true
+            docker network rm "$NET" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker network create --internal "$NET" >/dev/null
+          test "$(docker network inspect --format '{{.Internal}}' "$NET")" = true
+          FRONT="local/potapoff-unified-review-frontend:$REVIEW_SHA"
+          BACKIMG="${BACKEND_REVIEW_REPO}:$REVIEW_SHA"
+          docker run -d --name "$BACK" --network "$NET" --network-alias x-dossier-backend \
+            --read-only --tmpfs /tmp:rw,nosuid,size=96m --cap-drop ALL --security-opt no-new-privileges \
+            -e "X_DOSSIER_CANARY_KEY=$CANARY_KEY" -e HOME=/tmp \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher/scripts/x-dossier/standalone-backend.py,target=/fixture/backend.py,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher/scripts/x-dossier/fixture_author_outcomes.py,target=/fixture/fixture_author_outcomes.py,readonly" \
+            --entrypoint python "$BACKIMG" /fixture/backend.py >/dev/null
+          docker run --rm --network "$NET" --read-only --tmpfs /tmp:rw,nosuid,size=96m \
+            --tmpfs /app/.next/cache:rw,size=32m,uid=999,gid=999 --cap-drop ALL --security-opt no-new-privileges \
+            -e "X_DOSSIER_CANARY_KEY=$CANARY_KEY" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher/scripts/x-dossier/standalone-frontend.mjs,target=/fixture/smoke.mjs,readonly" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/solana-launcher/lib/trade/x-dossier-view.ts,target=/fixture/x-dossier-view.ts,readonly" \
+            --entrypoint node "$FRONT" --experimental-strip-types /fixture/smoke.mjs || { docker logs --tail 100 "$BACK"; exit 1; }
+          docker exec "$BACK" python /fixture/backend.py --verify
+          unset CANARY_KEY
+
       - name: Pack exact frontend and backend into separately verifiable parts (no deploy)
         id: pack-telegram
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229'
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230')
         shell: bash
         run: |
           set -euo pipefail
@@ -187,7 +237,7 @@ jobs:
           mkdir -p "$ROOT/parts" "$ROOT/manifest"
           cd "$ROOT"
           FRONT="local/potapoff-unified-review-frontend:$REVIEW_SHA"
-          BACK="local/potapoff-telegram-review-backend:$REVIEW_SHA"
+          BACK="${BACKEND_REVIEW_REPO}:$REVIEW_SHA"
           printf 'source_commit=%s\narchitecture=linux/amd64\nsso_default=off\npart_max_bytes=16777216\n' "$REVIEW_SHA" > manifest/BUILD-MANIFEST.txt
           docker image inspect --format '{{index .RepoTags 0}} {{.Id}} {{.Os}}/{{.Architecture}} user={{.Config.User}}' "$FRONT" "$BACK" >> manifest/BUILD-MANIFEST.txt
           cp "$RUNNER_TEMP/unified-bundle/Dockerfile.review" manifest/Dockerfile.frontend.review
@@ -209,18 +259,18 @@ jobs:
           sha256sum parts/* > manifest/PART-SHA256SUMS
           (cd manifest && sha256sum BUILD-MANIFEST.txt IMAGE-SHA256SUMS PART-SHA256SUMS Dockerfile.frontend.review Dockerfile.backend.review > SHA256SUMS)
 
-      - name: Retain Telegram build manifest (two days)
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229'
+      - name: Retain dossier build manifest (two days)
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-manifest-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-manifest-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/manifest/
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Pack exact built image and source checksums (no registry or deploy)
-        if: github.event.pull_request.head.ref != 'review/telegram-intelligence-dossier-v4-20261229'
+        if: github.event.pull_request.head.ref != 'review/telegram-intelligence-dossier-v4-20261229' && github.event.pull_request.head.ref != 'review/x-intelligence-dossier-v4-20261230'
         shell: bash
         run: |
           set -euo pipefail
@@ -232,7 +282,7 @@ jobs:
           sha256sum potapoff-unified-frontend-linux-amd64.tar.gz BUILD-MANIFEST.txt Dockerfile.review > SHA256SUMS
 
       - name: Retain verified image for two days
-        if: github.event.pull_request.head.ref != 'review/telegram-intelligence-dossier-v4-20261229'
+        if: github.event.pull_request.head.ref != 'review/telegram-intelligence-dossier-v4-20261229' && github.event.pull_request.head.ref != 'review/x-intelligence-dossier-v4-20261230'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: potapoff-unified-frontend-linux-amd64-${{ github.event.pull_request.head.sha }}
@@ -242,640 +292,640 @@ jobs:
           retention-days: 2
 
       - name: Retain frontend part 00
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 0
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 0
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-00-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-00-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-00
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 01
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 1
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 1
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-01-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-01-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-01
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 02
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 2
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-02-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-02-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-02
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 03
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 3
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-03-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-03-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-03
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 04
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 4
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 4
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-04-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-04-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-04
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 05
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 5
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 5
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-05-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-05-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-05
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 06
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 6
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 6
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-06-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-06-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-06
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 07
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 7
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 7
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-07-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-07-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-07
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 08
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 8
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 8
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-08-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-08-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-08
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 09
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 9
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 9
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-09-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-09-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-09
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 10
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 10
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 10
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-10-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-10-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-10
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 11
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 11
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 11
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-11-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-11-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-11
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 12
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 12
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 12
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-12-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-12-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-12
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 13
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 13
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 13
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-13-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-13-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-13
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 14
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 14
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 14
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-14-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-14-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-14
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 15
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 15
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 15
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-15-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-15-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-15
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 16
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 16
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 16
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-16-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-16-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-16
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 17
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 17
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 17
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-17-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-17-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-17
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 18
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 18
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 18
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-18-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-18-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-18
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 19
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 19
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 19
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-19-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-19-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-19
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 20
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 20
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 20
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-20-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-20-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-20
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 21
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 21
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 21
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-21-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-21-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-21
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 22
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 22
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 22
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-22-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-22-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-22
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 23
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 23
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 23
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-23-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-23-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-23
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 24
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 24
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 24
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-24-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-24-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-24
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 25
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 25
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 25
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-25-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-25-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-25
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 26
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 26
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 26
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-26-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-26-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-26
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 27
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 27
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 27
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-27-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-27-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-27
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 28
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 28
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 28
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-28-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-28-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-28
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 29
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 29
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 29
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-29-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-29-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-29
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 30
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 30
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 30
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-30-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-30-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-30
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain frontend part 31
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 31
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.frontend_count || '0') > 31
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-frontend-part-31-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-frontend-part-31-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/frontend-31
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 00
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 0
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 0
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-00-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-00-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-00
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 01
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 1
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 1
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-01-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-01-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-01
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 02
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 2
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 2
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-02-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-02-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-02
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 03
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 3
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 3
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-03-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-03-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-03
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 04
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 4
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 4
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-04-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-04-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-04
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 05
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 5
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 5
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-05-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-05-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-05
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 06
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 6
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 6
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-06-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-06-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-06
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 07
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 7
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 7
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-07-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-07-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-07
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 08
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 8
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 8
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-08-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-08-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-08
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 09
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 9
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 9
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-09-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-09-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-09
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 10
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 10
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 10
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-10-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-10-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-10
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 11
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 11
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 11
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-11-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-11-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-11
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 12
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 12
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 12
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-12-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-12-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-12
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 13
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 13
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 13
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-13-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-13-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-13
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 14
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 14
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 14
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-14-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-14-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-14
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 15
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 15
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 15
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-15-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-15-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-15
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 16
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 16
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 16
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-16-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-16-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-16
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 17
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 17
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 17
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-17-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-17-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-17
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 18
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 18
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 18
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-18-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-18-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-18
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 19
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 19
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 19
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-19-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-19-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-19
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 20
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 20
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 20
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-20-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-20-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-20
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 21
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 21
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 21
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-21-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-21-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-21
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 22
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 22
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 22
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-22-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-22-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-22
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 23
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 23
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 23
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-23-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-23-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-23
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 24
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 24
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 24
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-24-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-24-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-24
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 25
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 25
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 25
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-25-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-25-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-25
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 26
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 26
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 26
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-26-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-26-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-26
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 27
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 27
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 27
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-27-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-27-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-27
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 28
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 28
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 28
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-28-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-28-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-28
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 29
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 29
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 29
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-29-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-29-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-29
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 30
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 30
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 30
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-30-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-30-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-30
           if-no-files-found: error
           compression-level: 0
           retention-days: 2
 
       - name: Retain backend part 31
-        if: github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 31
+        if: (github.event.pull_request.head.ref == 'review/telegram-intelligence-dossier-v4-20261229' || github.event.pull_request.head.ref == 'review/x-intelligence-dossier-v4-20261230') && fromJSON(steps.pack-telegram.outputs.backend_count || '0') > 31
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: potapoff-telegram-review-backend-part-31-${{ github.event.pull_request.head.sha }}
+          name: ${{ env.DOSSIER_ARTIFACT_PREFIX }}-backend-part-31-${{ github.event.pull_request.head.sha }}
           path: ${{ runner.temp }}/telegram-bundle/parts/backend-31
           if-no-files-found: error
           compression-level: 0
