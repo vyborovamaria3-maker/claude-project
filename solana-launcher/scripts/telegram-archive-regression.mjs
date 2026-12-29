@@ -18,7 +18,7 @@ test("one strictly local read, zero AI/X/chain calls",async()=>{const calls=[];c
 test("403 vs 503 distinct, neither interpreted zero",async()=>{for(const [status,label] of [[403,"login_needed"],[503,"source_unavailable"]])await assert.rejects(read(mint,new AbortController().signal,async()=>new Response(null,{status})),new RegExp(label))});
 test("TG view uses coordinator, independent of AI tab",()=>{
  const src=fs.readFileSync(path.join(p,"app/trade/analysis/UnifiedAnalysisPanels.tsx"),"utf8");
- assert.match(src,/activeTab === "telegram" && <TelegramArchivePanel/);
+ assert.match(src,/activeTab === "telegram" && <AnalysisPanelBoundary[^>]*><TelegramArchivePanel/);
  assert.match(src,/archive=\{sources\.slots\.telegramArchive\} live=\{sources\.slots\.telegramLive\}/);
  assert.match(src,/activeTab==="ai" && <section/);
  const comp=fs.readFileSync(path.join(p,"components/trade/TelegramArchivePanel.tsx"),"utf8");

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import { telegramDossierFixture } from "../../scripts/telegram-dossier-fixture.mjs";
 
 const BASE_URL = process.env.BASE_URL || "http://127.0.0.1:3000";
 const MINT = "Bi6z17iWRMRejRHM56LHEdD5UQVsoexho5aeTR7kpump";
@@ -18,12 +19,18 @@ try {
     let requestedMint = null;
     let analysisRequests = 0;
     let dossierRequests=0;
+    let telegramDossierRequests=0;
     // Keep the entire fixture local. All non-analysis trade sources report
     // unavailable, so no provider or paid AI result is required by this test.
     await page.route(url => url.pathname.startsWith("/api/trade/") &&
       url.pathname !== "/api/trade/analyze-stream", route => {
       const u=new URL(route.request().url());
       if(u.pathname==="/api/trade/dev-history"&&u.searchParams.get("view")==="dossier")dossierRequests++;
+      if(u.pathname==="/api/trade/telegram-dossier"){
+        telegramDossierRequests++;
+        assert.equal(route.request().method(),"GET");assert.equal(u.searchParams.get("mint"),MINT);
+        return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(telegramDossierFixture(MINT))});
+      }
       return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"offline_fixture_source_unavailable"})});
     });
     const fixtures = ["5", "6", "7"].map(c => c.repeat(32));
@@ -105,6 +112,33 @@ try {
     await chain.getByRole("button", { name: /Trades\s+137\b/ })
       .waitFor({ state: "visible" });
     assert.equal(analysisRequests,1,"Opening details must use the existing analysis, without a new stream");
+
+    // The Telegram tab uses the same primary Analyze result. Opening the
+    // channel dossier, keyboard disclosure, and tab switches never fetch.
+    await page.getByRole("button",{name:"Telegram",exact:true}).click();
+    await page.waitForURL(url=>url.searchParams.get("tab")==="telegram"&&url.searchParams.get("mint")===MINT);
+    const telegram=page.locator('[data-tag="trade.analysis.telegram-archive"]');
+    const verdict=telegram.locator('[data-tag="trade.analysis.telegram-verdict"]');
+    await verdict.getByText(/Есть наблюдаемый явный колл/).waitFor({state:"visible"});
+    const firstChannel=telegram.getByRole("button",{name:/@fixture_alpha/});
+    await firstChannel.waitFor({state:"visible"});
+    assert.equal(await firstChannel.getAttribute("aria-expanded"),"false");
+    await firstChannel.press("Enter");
+    const channel=telegram.locator('[data-tag="trade.analysis.telegram-dossier-expanded"]');
+    await channel.getByRole("heading",{name:"Поведение цены после колла"}).waitFor({state:"visible"});
+    assert.equal(await firstChannel.getAttribute("aria-expanded"),"true");
+    assert.ok(await telegram.evaluate(e=>e.firstElementChild?.getAttribute("data-tag")==="trade.analysis.telegram-verdict"));
+    const originalViewport=page.viewportSize();
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await telegram.evaluate(e=>e.scrollWidth<=e.clientWidth+1),"Telegram workspace has no horizontal page overflow on narrow viewport");
+    if(originalViewport)await page.setViewportSize(originalViewport);
+    assert.equal(await telegram.locator('[data-tag="trade.analysis.telegram-feature-table"]').evaluate(e=>e.open),false);
+    await telegram.locator('[data-tag="trade.analysis.telegram-feature-table"] summary').press("Enter");
+    assert.equal(await telegram.locator('[data-tag="trade.analysis.telegram-feature-table"]').evaluate(e=>e.open),true);
+    await channel.getByRole("button",{name:"Свернуть досье −"}).click();
+    assert.equal(await firstChannel.getAttribute("aria-expanded"),"false");
+    assert.equal(telegramDossierRequests,1,"Only main Analyze owns the Telegram dossier source");
+    assert.equal(analysisRequests,1,"Telegram navigation never starts a chain stream");
 
     // Test invalid input on a fresh tab to avoid state persisted by the
     // successful analysis and in-flight navigation from the previous scenario.
