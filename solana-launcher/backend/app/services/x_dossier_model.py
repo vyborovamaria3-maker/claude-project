@@ -501,10 +501,11 @@ def normalize_tokens(text: str) -> set[str]:
 def similarity(a: dict[str, Any], b: dict[str, Any]) -> float | None:
     if a["mint"]!=b["mint"] or a["handle"]==b["handle"] or abs(a["_at"]-b["_at"])>15*60_000:
         return None
-    l,r=normalize_tokens(a["_clean"]),normalize_tokens(b["_clean"])
-    if len(l)<5 or len(r)<5 or len(l&r)<5:
+    left_tokens = normalize_tokens(a["_clean"])
+    right_tokens = normalize_tokens(b["_clean"])
+    if len(left_tokens) < 5 or len(right_tokens) < 5 or len(left_tokens & right_tokens) < 5:
         return None
-    value=len(l&r)/len(l|r)
+    value = len(left_tokens & right_tokens) / len(left_tokens | right_tokens)
     return round(value,4) if value>=.35 else None
 
 

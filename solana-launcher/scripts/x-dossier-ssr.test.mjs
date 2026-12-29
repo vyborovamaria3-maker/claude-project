@@ -26,7 +26,7 @@ function moduleLoader(injectedSelection){
   if(filename.endsWith(".json"))return JSON.parse(raw);
   if(filename.endsWith(".module.css"))return new Proxy({}, {get(_,key){return typeof key==="string"&&key!=="__esModule"?key:undefined;}});
   const mod={exports:{}};cache.set(filename,mod);
-  const compiled=ts.transpileModule(raw,{fileName:filename,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true},reportDiagnostics:true});
+  const compiled=ts.transpileModule(raw,{fileName:filename.endsWith(".mjs")?filename.slice(0,-4)+".ts":filename,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true},reportDiagnostics:true});
   assert.equal(compiled.diagnostics?.length??0,0,"Transpile: "+path.basename(filename));
   new Function("require","module","exports",compiled.outputText)(name=>{
    if(name==="react/jsx-runtime")return jsxLib;
