@@ -16,7 +16,29 @@ try {
     await page.goto(`${BASE_URL}/trade/analysis`, { waitUntil: "domcontentloaded" });
     await page.waitForLoadState("load");
     let requestedMint = null;
+    let analysisRequests = 0;
+    // Keep the entire fixture local. All non-analysis trade sources report
+    // unavailable, so no provider or paid AI result is required by this test.
+    await page.route(url => url.pathname.startsWith("/api/trade/") &&
+      url.pathname !== "/api/trade/analyze-stream", route => route.fulfill({
+      status: 503, contentType: "application/json",
+      body: JSON.stringify({error:"offline_fixture_source_unavailable"}),
+    }));
+    const fixtures = ["5", "6", "7"].map(c => c.repeat(32));
+    const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    const now = Math.floor(Date.now()/1000);
+    const trades = Array.from({length:137},(_,i)=>({
+      sig:"8".repeat(85)+alphabet[Math.floor(i/58)]+alphabet[i%58]+"9",
+      w:fixtures[i%3],ts:now-180+i,t:i<100?1:0,s:1,n:100,p:.01,
+    }));
+    const wallets=fixtures.map(address=>{
+      const w=trades.filter(r=>r.w===address);
+      return {address,buys:w.filter(r=>r.t===1).length,sells:w.filter(r=>r.t===0).length,
+        volumeSol:w.length,pnlSol:0,pnlPercent:0,pnlComplete:false,solBalance:null,
+        tokenBalanceUsd:0,isFresh:false,isSmart:false,isWashTrader:false,relatedCount:0};
+    });
     await page.route(url => url.pathname === "/api/trade/analyze-stream", async route => {
+      analysisRequests += 1;
       requestedMint = new URL(route.request().url()).searchParams.get("mint");
       await route.fulfill({
         status: 200,
@@ -24,13 +46,14 @@ try {
         body: JSON.stringify({
           type: "final",
           mint: MINT,
-          summary: { totalVolumeSol: 5, totalVolumeUsd: 750,
-                     totalTrades: 137, uniqueWallets: 3 },
-          wallets: [],
+          summary: { totalVolumeSol: 137, totalVolumeUsd: null,
+                     totalTrades: 137, uniqueWallets: 3, historyTruncated:true },
+          wallets,
           dev: null,
           bundles: [],
           timeline: [],
-          trades: [],
+          trades,
+          truncated:true,
           fetchedAt: Date.now(),
         }) + "\n",
       });
@@ -51,8 +74,17 @@ try {
     assert.equal(analysisResponse.status(), 200, "Analysis request must succeed");
     assert.equal(requestedMint, MINT, "Analysis must use the pasted mint");
     await page.waitForURL(url => url.searchParams.get("mint") === MINT);
+    const report = page.getByRole("region", {name:"Общий вывод по источникам"});
+    await report.getByText(/Блокчейн: 137 подписей/).waitFor({state:"visible"});
+    await report.getByText("Кошельки и качество входов", {exact:true}).click();
+    await report.getByRole("link",{name:/55555…5555/}).waitFor({state:"visible"});
+    // The old statistics remain available in the blockchain detail tab.
+    await page.getByRole("button",{name:"Подробнее: Блокчейн"}).click();
+    await page.waitForURL(url => url.searchParams.get("mint") === MINT &&
+      url.searchParams.get("tab") === "blockchain");
     await page.getByRole("button", { name: /Trades\s+137\b/ })
       .waitFor({ state: "visible" });
+    assert.equal(analysisRequests,1,"Opening details must use the existing analysis, without a new stream");
 
     // Test invalid input on a fresh tab to avoid state persisted by the
     // successful analysis and in-flight navigation from the previous scenario.

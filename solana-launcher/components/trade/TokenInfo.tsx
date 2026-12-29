@@ -4,7 +4,12 @@ import { useEffect, useState } from "react";
 import {formatDisplayUsd, formatDisplayCount, formatDisplayDate} from "@/lib/trade/display-number";
 import { Copy, CheckCheck, Globe, Twitter, Send, MessageCircle, Coins, TrendingUp, Droplet, Users, Calendar } from "lucide-react";
 
+import CommandMarket from "./CommandMarket";
+import type {MarketFields} from "@/lib/trade/command-center-market";
+
 interface TokenInfoProps {
+  onMarket?: (snapshot:MarketFields|null)=>void;
+  compact?: boolean;
   mint: string;
   info?: {
     name?: string;
@@ -31,7 +36,7 @@ interface TokenInfoProps {
   };
 }
 
-export default function TokenInfo({ mint, info }: TokenInfoProps) {
+export default function TokenInfo({ mint, info, compact=false, onMarket }: TokenInfoProps) {
   const [copied, setCopied] = useState(false);
   const [fetched, setFetched] = useState<NonNullable<TokenInfoProps["info"]> | null>(null);
   const [fetchState, setFetchState] = useState<"idle"|"loading"|"unavailable"|"ready">("idle");
@@ -45,6 +50,8 @@ export default function TokenInfo({ mint, info }: TokenInfoProps) {
     return ()=>controller.abort();
   },[mint,info]);
 
+  useEffect(()=>{ if(onMarket)onMarket(info??fetched??null); },[info,fetched,onMarket]);
+
   const copy = () => {
     navigator.clipboard.writeText(mint);
     setCopied(true);
@@ -57,6 +64,8 @@ export default function TokenInfo({ mint, info }: TokenInfoProps) {
     symbol: "",
     socials: {}
   };
+
+  if (compact) return <CommandMarket mint={mint} info={safeInfo} loading={!info && (fetchState === "loading" || fetchState === "idle")} />;
 
   return (
     <div className="space-y-4">

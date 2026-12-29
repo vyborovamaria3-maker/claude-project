@@ -15,6 +15,7 @@ import { beginAnalysisRequest, formatAnalysisFailure, isUsableAnalysisFinal, san
 
 import { ANALYSIS_TABS, normalizeAnalysisTab, unifiedAnalysisTarget, isValidAnalysisMint, shouldAutoAnalyze, type AnalysisTab } from "@/lib/trade/unified-analysis-state";
 import UnifiedAnalysisPanels from "./UnifiedAnalysisPanels";
+import AnalysisCommandCenter from "./AnalysisCommandCenter";
 import {UnifiedSourceCoordinator, type SourceSnapshot} from "@/lib/trade/unified-source-coordinator";
 import {makeUnifiedLoaders, type UnifiedValues} from "@/lib/trade/unified-source-loaders";
 import { describeBoundedHistory } from "@/lib/trade/bounded-history-display";
@@ -340,12 +341,12 @@ export default function TradeAnalysisPage() {
 
       <AnalysisTabs activeTab={activeTab} onChange={changeTab} disabled={!isValidAnalysisMint(mint)} />
 
-      {hasRestoredState && isValidAnalysisMint(mint) && !isLoading && (!data || lastBoundedHistory) && (
+      {activeTab !== "overview" && hasRestoredState && isValidAnalysisMint(mint) && !isLoading && (!data || lastBoundedHistory) && (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bg-border bg-bg-card/60 p-3" data-tag="trade.analysis.shared-chain-status">
           <div className="min-w-0 text-xs text-content-muted" role="status">
             {lastBoundedHistory ? <>
               <p>{lastBoundedHistory.text}</p>
-              <p className="mt-1">Получено: <time dateTime={new Date(lastBoundedHistory.fetchedAt).toISOString()}>{new Date(lastBoundedHistory.fetchedAt).toLocaleString("ru-RU")}</time>. {lastBoundedHistory.hasMore ? "Есть следующая страница. " : ""}Подписи и подтверждённые сделки — в «Обзор» или «Блокчейн».</p>
+              <p className="mt-1">Получено: <time dateTime={new Date(lastBoundedHistory.fetchedAt).toISOString()}>{new Date(lastBoundedHistory.fetchedAt).toLocaleString("ru-RU")}</time>. {lastBoundedHistory.hasMore ? "Есть следующая страница. " : ""}Полный список подписей и подтверждённых сделок выборки доступен во вкладке «Блокчейн».</p>
             </> : <p>Выборка блокчейна для текущего токена ещё не получена. Данные не считаются нулевыми.</p>}
           </div>
           <button type="button" className="rounded-lg border border-bg-border px-3 py-2 text-xs font-medium text-content hover:bg-white/5" disabled={mainBusy} onClick={() => runAnalysis(mint, true, true)} data-tag="trade.analysis.refresh-preview">
@@ -366,20 +367,15 @@ export default function TradeAnalysisPage() {
         </div>
       )}
 
-      {/* Empty state — show live pump.fun feed */}
-      {!isValidAnalysisMint(mint) && !isLoading && !error && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-center py-12 glass rounded-xl border border-bg-border">
-            <p className="text-sm text-white/40">
-              Введи mint адрес токена выше, чтобы начать анализ
-            </p>
-          </div>
-        </div>
+      {hasRestoredState && !isValidAnalysisMint(mint) && !isLoading && !error && (
+        <AnalysisCommandCenter mint="" overview data={null} sources={sharedSources} loading={false} failed={false} onTab={changeTab}
+          market={<p className="rounded-xl border border-bg-border p-4 text-sm text-content-muted">Введите адрес токена и нажмите «Анализировать». Здесь появятся рыночные показатели и результаты по четырём источникам.</p>}
+          chart={<p className="px-4 pb-4 text-sm text-content-muted">Для графика нужен адрес токена.</p>}/>
       )}
 
       {/* Loading */}
       {isLoading && (
-        <div className="flex flex-col items-center justify-center py-24 glass rounded-xl border border-bg-border gap-3">
+        <div className={activeTab === "overview" ? "flex items-center justify-center gap-3 rounded-xl border border-bg-border py-3" : "flex flex-col items-center justify-center py-24 glass rounded-xl border border-bg-border gap-3"}>
           <Loader2 className="w-7 h-7 animate-spin text-neon-purple" />
           <div className="text-center">
             <div className="text-sm text-white/80 font-medium">
@@ -427,6 +423,8 @@ export default function TradeAnalysisPage() {
           key={mint}
           mint={mint}
           activeTab={activeTab}
+          chainFailed={Boolean(error)}
+          onTab={changeTab}
           analysisRevision={analysisRevision}
           analysisLoading={isLoading}
           sources={sharedSources}
