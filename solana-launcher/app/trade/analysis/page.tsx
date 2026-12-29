@@ -115,7 +115,7 @@ export default function TradeAnalysisPage() {
   const [sourceSnapshot,setSourceSnapshot] = useState<SourceSnapshot<UnifiedValues>|null>(null);
   const sourceCoordinatorRef = useRef<UnifiedSourceCoordinator<UnifiedValues>|null>(null);
   if (!sourceCoordinatorRef.current) sourceCoordinatorRef.current = new UnifiedSourceCoordinator(makeUnifiedLoaders(),setSourceSnapshot,{
-    ttlMs:90000,maxMints:4,timeoutMs:{telegramArchive:12000,telegramDossier:15000,telegramLive:45000,twitter:15000,kol:20000}
+    ttlMs:90000,maxMints:4,timeoutMs:{telegramArchive:12000,telegramDossier:15000,telegramLive:45000,twitter:15000,twitterDossier:15000,kol:20000}
   });
   const sourceCoordinator = sourceCoordinatorRef.current;
   const sharedSources = sourceSnapshot?.mint===mint ? sourceSnapshot : sourceCoordinator.cached(mint);
@@ -343,7 +343,7 @@ export default function TradeAnalysisPage() {
 
       <AnalysisTabs activeTab={activeTab} onChange={changeTab} disabled={!isValidAnalysisMint(mint)} />
 
-      {activeTab !== "overview" && activeTab !== "telegram" && hasRestoredState && isValidAnalysisMint(mint) && !isLoading && (!data || lastBoundedHistory) && (
+      {activeTab !== "overview" && activeTab !== "twitter" && activeTab !== "telegram" && hasRestoredState && isValidAnalysisMint(mint) && !isLoading && (!data || lastBoundedHistory) && (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-bg-border bg-bg-card/60 p-3" data-tag="trade.analysis.shared-chain-status">
           <div className="min-w-0 text-xs text-content-muted" role="status">
             {lastBoundedHistory ? <>
@@ -359,7 +359,7 @@ export default function TradeAnalysisPage() {
 
 
       {/* Error */}
-      {error && (activeTab !== "telegram" || !isValidAnalysisMint(mint)) && (
+      {error && ((activeTab !== "telegram" && activeTab !== "twitter") || !isValidAnalysisMint(mint)) && (
         <div className="flex items-start gap-2 p-3 rounded-lg bg-neon-red/10 border border-neon-red/30 text-sm">
           <AlertTriangle className="w-4 h-4 text-neon-red mt-0.5" />
           <div>
@@ -376,7 +376,7 @@ export default function TradeAnalysisPage() {
       )}
 
       {/* Loading */}
-      {isLoading && activeTab !== "telegram" && (
+      {isLoading && activeTab !== "telegram" && activeTab !== "twitter" && (
         <div className={activeTab === "overview" ? "flex items-center justify-center gap-3 rounded-xl border border-bg-border py-3" : "flex flex-col items-center justify-center py-24 glass rounded-xl border border-bg-border gap-3"}>
           <Loader2 className="w-7 h-7 animate-spin text-neon-purple" />
           <div className="text-center">

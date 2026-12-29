@@ -1,5 +1,6 @@
 import type {KolResponse} from "@/components/trade/KolIntelligencePanel";
 import {normalizeTelegramArchive,publicPostUrl,type TelegramArchive} from "./telegram-archive-read";
+import {normalizeXDossier,type XDossier} from "./x-dossier-view";
 import {normalizeTelegramDossier,type TelegramDossier} from "./telegram-dossier-view";
 import {rememberTgGraphReceipt,forgetTgGraphReceipt} from "./tg-observed-opt-in.mjs";
 import {setXArchiveOptIn} from "./x-archive-opt-in.mjs";
@@ -25,6 +26,7 @@ export type UnifiedValues = {
   telegramDossier:TelegramDossier;
   telegramLive:TgLiveReport;
   twitter:XArchive;
+  twitterDossier:XDossier;
   kol:UnifiedKolResponse;
 };
 const obj=(v:unknown):Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
@@ -179,6 +181,10 @@ export function makeUnifiedLoaders(get:typeof fetch=fetch):SourceLoaders<Unified
         const data=normalizeXArchive(raw,ctx.mint);return {phase:data.records.length?"partial":"empty",data};
       },get);
     },
+    twitterDossier:ctx=>request(ctx,"/api/trade/x-dossier?mint="+encodeURIComponent(ctx.mint),"GET",raw=>{
+      const data=normalizeXDossier(raw,ctx.mint);
+      return {phase:data.status==="evidence"?"partial":data.status==="empty"?"empty":"unavailable",data,reason:data.status==="unavailable"?"unavailable":undefined};
+    },get),
     kol:ctx=>request(ctx,"/api/trade/kols?mint="+encodeURIComponent(ctx.mint),"GET",raw=>{
       const data=normalizeKol(raw,ctx.mint);
       const hasData=!!(data.kolTrades.length||data.smartMoneyTrades.length||data.liveSignals.length);
