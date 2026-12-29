@@ -1,5 +1,6 @@
 import type {KolResponse} from "@/components/trade/KolIntelligencePanel";
 import {normalizeTelegramArchive,publicPostUrl,type TelegramArchive} from "./telegram-archive-read";
+import {normalizeTelegramDossier,type TelegramDossier} from "./telegram-dossier-view";
 import {rememberTgGraphReceipt,forgetTgGraphReceipt} from "./tg-observed-opt-in.mjs";
 import {setXArchiveOptIn} from "./x-archive-opt-in.mjs";
 import type {SourceContext,SourceLoaders,SourceResult,SourceReason} from "./unified-source-coordinator";
@@ -21,6 +22,7 @@ export type LocalKol = {status:"evidence"|"empty"|"historical"|"unavailable";sou
 export type UnifiedKolResponse = KolResponse & {localKol?:LocalKol;gmgnStatus?:"not_configured"|"cache_miss"|"unavailable"|"partial"|"cached"|"sample";liveCoverage?:false};
 export type UnifiedValues = {
   telegramArchive:TelegramArchive;
+  telegramDossier:TelegramDossier;
   telegramLive:TgLiveReport;
   twitter:XArchive;
   kol:UnifiedKolResponse;
@@ -157,6 +159,10 @@ export function makeUnifiedLoaders(get:typeof fetch=fetch):SourceLoaders<Unified
     telegramArchive:ctx=>request(ctx,"/api/trade/social-token?"+new URLSearchParams({mint:ctx.mint,platform:"telegram",limit:"100"}),"GET",(raw)=>{
       let data:TelegramArchive;try{data=normalizeTelegramArchive(raw,ctx.mint);}catch{invalid();}
       return {phase:data.kind==="disconnected"?"unavailable":data.kind==="empty"?"empty":"partial",data,reason:data.kind==="disconnected"?"unavailable":undefined};
+    },get),
+    telegramDossier:ctx=>request(ctx,"/api/trade/telegram-dossier?mint="+encodeURIComponent(ctx.mint),"GET",raw=>{
+      const data=normalizeTelegramDossier(raw,ctx.mint);
+      return {phase:data.status==="evidence"?"partial":data.status==="empty"?"empty":"unavailable",data,reason:data.status==="unavailable"?"unavailable":undefined};
     },get),
     telegramLive:ctx=>{
       forgetTgGraphReceipt(ctx.mint);

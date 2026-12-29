@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, Response
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_subscriber, get_current_superuser
@@ -33,6 +34,8 @@ from app.services.social_intelligence import (
 )
 from app.services.telegram_collector.activity import summarize_channel_activity
 from app.services.telegram_collector.exports import encode_messages
+from app.services.telegram_dossier_model import valid_mint
+from app.services.telegram_dossier_reader import TelegramDossierBusy, read_telegram_dossier
 from app.services.telegram_intelligence import TelegramSessionError
 from app.services.telegram_parser import is_solana_address
 from app.services.telegram_public_bridge import public_bridge_status, query_public_bridge
@@ -402,6 +405,25 @@ async def telegram_token(
     return payload
 
 
+@router.get("/token/{mint}/dossier")
+async def telegram_dossier(
+    mint: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    current_user=Depends(get_current_subscriber),
+) -> Response:
+    """Subscriber-only bounded local archive. Never start, scan or evaluate a collector."""
+    headers = {"Cache-Control": "private, no-store, max-age=0", "X-Content-Type-Options": "nosniff"}
+    if not valid_mint(mint) or request.query_params:
+        return JSONResponse({"error": "invalid_dossier_request"}, status_code=400, headers=headers)
+    try:
+        report = await read_telegram_dossier(session, mint)
+    except (TimeoutError, TelegramDossierBusy, SQLAlchemyError):
+        return JSONResponse({"error": "local_dossier_unavailable"}, status_code=503,
+            headers=headers)
+    return JSONResponse(report, headers=headers)
+
+
 @router.get("/top-callers")
 async def callers(
     limit: int = Query(default=50, ge=1, le=250),
@@ -544,3 +566,4 @@ async def x_ingest(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Solana mint address"
         )
     return await ingest_x_events(session, payload.model_dump())
+
