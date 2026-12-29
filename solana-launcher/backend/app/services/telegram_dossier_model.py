@@ -8,7 +8,7 @@ import unicodedata
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from statistics import median
-from typing import Any
+from typing import Any, TypeGuard
 from urllib.parse import urlsplit
 
 POST_LIMIT = 100
@@ -88,7 +88,7 @@ HISTORY_LIMITS = [
 ]
 
 
-def valid_mint(value: Any) -> bool:
+def valid_mint(value: object) -> TypeGuard[str]:
     if not isinstance(value, str) or not 32 <= len(value) <= 44:
         return False
     try:
@@ -175,7 +175,7 @@ def redacted_text(value: str) -> str | None:
     return re.sub(r"\s+", " ", value).strip(" ,:;–—|.-")
 
 
-def verified_post(row: dict[str, Any], mint: str, now: datetime) -> dict[str, Any] | None:
+def verified_post(row: dict[str, Any], mint: object, now: datetime) -> dict[str, Any] | None:
     if row.get("mint") != mint or not valid_mint(mint):
         return None
     parsed = public_url(row.get("url"))
@@ -292,11 +292,16 @@ def graph(posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if candidate is None or similarity > (candidate[3] or 0):
                     candidate = (prev, minutes, "text_similarity", similarity)
         if candidate:
-            prev, minutes, kind, similarity = candidate
-            result.append({"from": prev["handle"], "to": cur["handle"], "kind": kind, "minutes":
-                round(minutes, 2),
-                           "similarity": round(similarity, 3) if similarity is not None
-                           else None, "evidence": [prev["url"], cur["url"]]})
+            prev, minutes, kind, selected_similarity = candidate
+            result.append({
+                "from": prev["handle"],
+                "to": cur["handle"],
+                "kind": kind,
+                "minutes": round(minutes, 2),
+                "similarity": round(selected_similarity, 3)
+                if selected_similarity is not None else None,
+                "evidence": [prev["url"], cur["url"]],
+            })
     return result[:40]
 
 
@@ -560,8 +565,8 @@ def build_dossier(mint: str, current_rows: list[dict[str, Any]], history_by_hand
     for p in posts:
         by_handle[p["handle"]].append(p)
     as_of = posts[0]["_time"] if posts else None
-    first_calls = sorted((p[0] for ps in by_handle.values() if (p := [q for q in ps if q[
-        "explicit"] is True])), key=lambda p: p["_time"])
+    explicit_by_channel = [[p for p in ps if p["explicit"] is True] for ps in by_handle.values()]
+    first_calls = sorted((ps[0] for ps in explicit_by_channel if ps), key=lambda p: p["_time"])
     first = first_calls[0] if first_calls and (len(first_calls) == 1 or first_calls[1][
         "_time"] != first_calls[0]["_time"]) else None
     edges = graph(posts)
