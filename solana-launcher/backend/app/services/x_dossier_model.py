@@ -9,7 +9,7 @@ import unicodedata
 from collections import defaultdict
 from datetime import UTC, datetime
 from statistics import median
-from typing import Any
+from typing import Any, TypeGuard
 from urllib.parse import parse_qs, urlsplit
 
 ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -94,7 +94,7 @@ def arr(value: Any, cap: int) -> list:
     return value
 
 
-def valid_mint(value: Any) -> bool:
+def valid_mint(value: Any) -> TypeGuard[str]:
     if not isinstance(value, str) or not re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", value):
         return False
     n = 0
@@ -299,10 +299,11 @@ def validated_proof(value: Any, evidence_hash: str, now: int) -> dict[str, Any] 
             return None
         stamp = ms(c[0], fetched)
         nums = [numeric(v, 0) for v in c[1:]]
-        if (not stamp or stamp % INTERVAL or stamp <= last or stamp + INTERVAL > fetched
-                or any(v is None for v in nums)):
+        if not stamp or stamp % INTERVAL or stamp <= last or stamp + INTERVAL > fetched:
             return None
         o, high, low, close, volume = nums
+        if o is None or high is None or low is None or close is None or volume is None:
+            return None
         if min(o, high, low, close) <= 0 or high < max(o, low, close) or low > min(o, high, close):
             return None
         clean.append((stamp, o, high, low, close, volume))
@@ -546,7 +547,7 @@ def recurrence(posts: list[dict[str, Any]], active_authors: set[str]) -> list[di
                        "similarity":v,"evidence":[a["url"],b["url"]],"_day":a["_at"]//DAY}
                 if mint not in pairs[pair] or proof["gapSeconds"]<pairs[pair][mint]["gapSeconds"]:
                     pairs[pair][mint]=proof
-    result=[]
+    result: list[dict[str, Any]] = []
     for pair,mints in pairs.items():
         if len(mints)<2:
             continue

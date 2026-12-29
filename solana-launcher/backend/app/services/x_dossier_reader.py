@@ -92,8 +92,8 @@ def _records(snapshot: Snapshot, mint: str, now: int) -> dict[str, Any]:
         return empty_dossier(mint, "unavailable", "Архив авторов X отсутствует или некорректен.")
     records = []
     proofs = {}
-    seen_proofs = set()
-    seen_groups = set()
+    seen_proofs: set[str] = set()
+    seen_groups: set[str] = set()
 
     def source(row, date, kind, *, first=False):
         if date is None:
