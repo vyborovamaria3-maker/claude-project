@@ -1,6 +1,9 @@
 // data-tag: api.trade.dev_history_v3
 import { NextRequest, NextResponse } from "next/server";
-import { buildDevHistoryReport } from "@/lib/trade/dev-history-server";
+import type { buildDevHistoryReport } from "@/lib/trade/dev-history-server";
+import { requireProdAuth } from "@/lib/routeAuth";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { dossierRequest } from "@/lib/trade/dev-dossier-request";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,13 +37,22 @@ async function buildDevHistoryReportWithDeadline(
     }, timeoutMs);
   });
   try {
-    return await Promise.race([buildDevHistoryReport(args), timeout]);
+    const { buildDevHistoryReport: buildLegacyReport } = await import("@/lib/trade/dev-history-server");
+    return await Promise.race([buildLegacyReport(args), timeout]);
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
 export async function GET(req: NextRequest) {
+  // A requested view must never fall back to the legacy live/refresh flow.
+  if (req.nextUrl.searchParams.has("view")) {
+    return dossierRequest(req, {
+      authorize: () => requireProdAuth(req, true),
+      allow: () => checkRateLimit("dev-dossier:" + getClientIp(req), 6, 60).success,
+      read: async (mint) => (await import("@/lib/trade/dev-dossier-server")).readLocalDevDossier(mint),
+    });
+  }
   const mint = req.nextUrl.searchParams.get("mint")?.trim() || null;
   const creator = req.nextUrl.searchParams.get("creator")?.trim() || null;
   const refresh = req.nextUrl.searchParams.get("refresh") === "1";

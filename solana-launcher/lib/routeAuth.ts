@@ -29,8 +29,8 @@ export function hasValidInternalServiceKey(request: NextRequest): boolean {
     && timingSafeEqual(expectedBytes, providedBytes);
 }
 
-export async function requireProdAuth(req: NextRequest) {
-  if (!REQUIRE_AUTH) return null;
+export async function requireProdAuth(req: NextRequest, alwaysCheckSubscription = false) {
+  if (!REQUIRE_AUTH && !alwaysCheckSubscription) return null;
 
   const authHeader = authorizationFor(req);
   if (!authHeader) {
@@ -41,13 +41,28 @@ export async function requireProdAuth(req: NextRequest) {
     const response = await fetch(`${getBackendBaseUrl()}/api/v1/users/access`, {
       headers: { Authorization: authHeader },
       cache: "no-store",
+      ...(alwaysCheckSubscription ? { signal: AbortSignal.timeout(2500), redirect: "error" as const } : {}),
     });
 
     if (response.status === 403) {
       return NextResponse.json({ error: "Active subscription required" }, { status: 403 });
     }
+    if (alwaysCheckSubscription && response.status >= 500) {
+      return NextResponse.json({ error: "Authentication service unavailable" }, { status: 503 });
+    }
     if (!response.ok) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (alwaysCheckSubscription) {
+      // The canonical /users/access contract is {"active":true}. A proxy landing
+      // page or an arbitrary 2xx upstream response must never grant access.
+      if (response.status !== 200 || !/^application\/json(?:;|$)/i.test(response.headers.get("content-type") ?? "")) {
+        throw new Error("invalid access probe");
+      }
+      const access: unknown = await response.json();
+      const active = typeof access === "object" && access !== null && "active" in access ? access.active : undefined;
+      if (active === false) return NextResponse.json({ error: "Active subscription required" }, { status: 403 });
+      if (active !== true) throw new Error("missing access decision");
     }
   } catch {
     return NextResponse.json({ error: "Authentication service unavailable" }, { status: 503 });

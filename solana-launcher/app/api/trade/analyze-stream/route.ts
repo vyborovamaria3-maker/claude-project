@@ -218,8 +218,8 @@ export async function GET(req: NextRequest) {
           n: Number(trade.amountTokens.toFixed(6)),
           p: Number(trade.priceSol.toFixed(12)),
           sig: trade.signature,
-          // Legacy display estimate only; downstream intelligence must not treat this as USD truth.
-          u: Number((trade.amountSol * 150).toFixed(2)),
+          // No historical USD valuation is available for this compact record.
+          u: null,
         }));
 
         const earliest = sortedTrades[0]?.timestamp ?? null;
