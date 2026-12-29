@@ -6,8 +6,6 @@ from uuid import uuid4
 
 import jwt
 import pytest
-from sqlalchemy import select
-
 from app.models.social_intelligence import (
     SocialEvent,
     TelegramCall,
@@ -17,6 +15,7 @@ from app.models.social_intelligence import (
 )
 from app.models.user import User
 from app.services.telegram_dossier_model import ALPHABET
+from sqlalchemy import select
 
 TARGET = "E6LZCrWqJTCG9ap3hFe956PRNkMgZ2Jyx2Btx3fBpump"
 PATH = f"/api/v1/telegram/token/{TARGET}/dossier"
