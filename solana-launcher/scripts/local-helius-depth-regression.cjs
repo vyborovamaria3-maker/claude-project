@@ -12,11 +12,13 @@ const nextTick=()=>new Promise(r=>setImmediate(r));
 test("on saved chain transactions all proven settlements survive, with quote raw units, time, signature and no fake SOL or market price",()=>{
  const data=sample(),c=data.previewCoverage,seen=c.confirmedSwaps;
  assert.equal(c.verifiedSwapsTotal,10);assert.equal(seen.length,10);assert.equal(data.summary.totalTrades,9);assert.equal(data.trades.length,9);
+ assert.equal(data.summary.uniqueWallets,new Set(seen.map(x=>x.trader)).size);assert.equal(data.summary.uniqueSolWallets,new Set(seen.filter(x=>x.quoteMint===sol).map(x=>x.trader)).size);
  assert.equal(new Set(seen.map(x=>x.signature)).size,10);assert.ok(seen.every((x,i)=>!i||seen[i-1].timestamp>=x.timestamp));
  const [other]=seen.filter(t=>t.status==="verified_other_quote_swap");
  assert.deepEqual([other.baseMint,other.quoteMint,other.side,other.baseAmountRaw,other.baseDecimals,other.quoteAmountRaw,other.quoteDecimals],
  [mint,"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","sell","1042112752812",6,"25421658",6]);
  assert.equal(other.quoteAmount,25.421658);assert.equal(other.priceInQuote,other.quoteAmount/other.baseAmount);assert.ok(!("amountSol" in other)&&!("usd" in other));
+ const onlyOther=sample(fixture.filter(t=>t.transaction?.signatures?.[0]===other.signature));assert.equal(onlyOther.summary.totalTrades,0);assert.equal(onlyOther.summary.uniqueSolWallets,0);assert.equal(onlyOther.summary.uniqueWallets,1);
  assert.ok(c.observedTransactions.some(x=>x.signature===other.signature&&x.status===other.status));assert.ok(!data.trades.some(x=>x.sig===other.signature));
  assert.ok(seen.filter(x=>x.quoteMint===sol).every(x=>x.status==="verified_sol_swap"));assert.equal(data.summary.totalVolumeUsd,null);assert.deepEqual(data.wallets,[]);assert.ok(data.truncated);
 });

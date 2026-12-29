@@ -28,9 +28,10 @@ interface Props {
   onChange: (f: TradeFilters) => void;
   walletsCount: number;
   filteredCount: number;
+  usdAvailable?: boolean;
 }
 
-export default function FiltersPanel({ filters, onChange, walletsCount, filteredCount }: Props) {
+export default function FiltersPanel({ filters, onChange, walletsCount, filteredCount, usdAvailable = true }: Props) {
   const set = <K extends keyof TradeFilters>(k: K, v: TradeFilters[K]) =>
     onChange({ ...filters, [k]: v });
 
@@ -47,23 +48,23 @@ export default function FiltersPanel({ filters, onChange, walletsCount, filtered
       <div className="flex flex-wrap gap-2 mb-3">
         <Toggle label="🆕 Fresh" active={filters.showFresh} onClick={() => set("showFresh", !filters.showFresh)} />
         <Toggle label="🧠 Smart" active={filters.showSmart} onClick={() => set("showSmart", !filters.showSmart)} />
-        <Toggle label="📦 Bundle" active={filters.showBundled} onClick={() => set("showBundled", !filters.showBundled)} />
-        <Toggle label="⚠️ Wash" active={filters.showWash} onClick={() => set("showWash", !filters.showWash)} />
+        <Toggle label="Близкие покупки" active={filters.showBundled} onClick={() => set("showBundled", !filters.showBundled)} />
+        <Toggle label="Wash-сигнал" active={filters.showWash} onClick={() => set("showWash", !filters.showWash)} />
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <NumberField
+        {usdAvailable ? <NumberField
           label="Min Balance ($)"
           value={filters.minBalanceUsd}
           onChange={(v) => set("minBalanceUsd", v)}
           step={500}
-        />
-        <NumberField
+        /> : <p className="text-xs text-content-muted">Баланс USD неизвестен; фильтр отключён.</p>}
+        {usdAvailable ? <NumberField
           label="Smart Profit ≥ ($)"
           value={filters.minSmartProfitUsd}
           onChange={(v) => set("minSmartProfitUsd", v)}
           step={1000}
-        />
+        /> : <p className="text-xs text-content-muted">Подтверждённая прибыль USD недоступна.</p>}
         <div>
           <label className="text-[10px] uppercase tracking-wider text-white/40">Поиск по кошельку</label>
           <input

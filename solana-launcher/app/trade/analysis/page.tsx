@@ -19,6 +19,7 @@ import AnalysisCommandCenter from "./AnalysisCommandCenter";
 import {UnifiedSourceCoordinator, type SourceSnapshot} from "@/lib/trade/unified-source-coordinator";
 import {makeUnifiedLoaders, type UnifiedValues} from "@/lib/trade/unified-source-loaders";
 import { describeBoundedHistory } from "@/lib/trade/bounded-history-display";
+import {walletEstimatedPnl,walletBalance,coBuyCount,displayAmount,buildWalletEvidence} from "@/lib/trade/blockchain-profile-model";
 
 const FiltersPanel = dynamic(() => import("@/components/trade/FiltersPanel"), {
   loading: () => <div className="glass rounded-xl border border-bg-border p-4 text-xs text-white/40">Загружаю фильтры…</div>,
@@ -55,6 +56,7 @@ export interface AnalysisData {
     totalVolumeUsd: number | null;
     totalTrades: number;
     uniqueWallets: number;
+    uniqueSolWallets?: number;
     biggestBuy?: { wallet: string; amountSol: number };
     biggestSell?: { wallet: string; amountSol: number };
     periodStart?: number | null;
@@ -65,7 +67,7 @@ export interface AnalysisData {
   };
   wallets: WalletRowData[];
   dev: { address: string; userTag?: string | null } | null;
-  bundles: { id: string; size: number; totalVolumeSol: number; wallets: string[] }[];
+  bundles: { id: string; size: number; totalVolumeSol: number; wallets: string[]; method?:string; heuristic?:boolean }[];
   timeline: { ts: number; buyVolSol: number; sellVolSol: number; price: number }[];
   trades: CompactTrade[];
   fetchedAt: number;
@@ -440,18 +442,20 @@ function formatConfirmedPrice(value:number){return value>0&&value<0.000001?value
 
 function BoundedAnalysisPreview({data}: {data: AnalysisData}) {
   const coverage = data.previewCoverage!;
+  const evidence = buildWalletEvidence(data,null);
+  const verified = evidence.profiles.flatMap(p=>p.trades).filter(r=>r.evidence==="pump_settlement").sort((a,b)=>b.timestamp-a.timestamp||a.signature.localeCompare(b.signature));
   const fmt = (n: number) => n.toLocaleString("ru-RU", { maximumFractionDigits: 6 });
   const time = (n: number | null) => n == null ? "—" : new Date(n * 1000).toLocaleString("ru-RU");
   const cards = [
     ["Транзакции в выборке", fmt(coverage.recordsRead)],
     ["Подтверждённые SOL-сделки", fmt(coverage.verifiedSolSwaps)],
     ["Объём подтверждённых сделок", coverage.verifiedSolSwaps ? `${fmt(data.summary.totalVolumeSol)} SOL` : "—"],
-    ["Кошельки в подтверждённых сделках", fmt(data.summary.uniqueWallets)],
+    ["Кошельки по всем показанным котировкам", fmt(evidence.profiles.length)],
   ];
   return <section className="space-y-4 rounded-2xl border border-bg-border bg-bg-card/60 p-4" data-tag="trade.analysis.helius-preview">
     <div role="note" className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-5 text-content-muted" data-tag="trade.analysis.helius-preview-coverage">
       <h2 className="mb-1 text-sm font-semibold text-amber-200">Ограниченный анализ · Helius</h2>
-      Одна страница недавних успешных транзакций (до {coverage.pageLimit}), не полная история токена. Показаны только SOL-сделки Pump / PumpSwap с подтверждённым событием и движением средств. PnL, свежесть кошельков, бандлы и риск по этой выборке не рассчитаны.
+      Одна страница недавних успешных транзакций (до {coverage.pageLimit}), не полная история токена. Показаны подтверждённые SOL и другие котировки Pump / PumpSwap с доказанным событием и движением средств. Другие площадки не исключены. PnL, свежесть кошельков, бандлы и риск по этой выборке не рассчитаны.
       <div className="mt-1">Прочитано: {coverage.recordsRead} (v1: {coverage.version1Rows}). PumpSwap с доказанным settlement: {coverage.verifiedPumpAmmSwaps}. Другие подтверждённые котировки: {coverage.verifiedOtherQuoteSwaps}. Не подтверждено этим декодером: {coverage.unsupportedRows}. Некорректных записей: {coverage.malformedRows}. {coverage.hasMore ? "У источника есть следующая страница." : "Другие площадки и неполное покрытие декодера не исключены."}</div>
       <div>Период выборки: {time(coverage.sampleStart)} — {time(coverage.sampleEnd)}</div>
     </div>
@@ -459,13 +463,13 @@ function BoundedAnalysisPreview({data}: {data: AnalysisData}) {
       {cards.map(([label,value]) => <div key={label} className="rounded-xl border border-bg-border bg-bg-elevated/35 p-3"><div className="text-[10px] text-content-faint">{label}</div><div className="mt-1 text-sm font-semibold text-content">{value}</div></div>)}
     </div>
     {coverage.confirmedSwaps && <section className="overflow-x-auto rounded-xl border border-bg-border p-3" data-tag="trade.analysis.confirmed-swaps">
-      <h3 className="mb-2 text-sm font-semibold">Подтверждённые сделки — {coverage.verifiedSwapsTotal??coverage.confirmedSwaps.length}</h3>
+      <h3 className="mb-2 text-sm font-semibold">Подтверждённые сделки — {verified.length}</h3>
       {coverage.cacheState==="hit"&&<p className="text-xs text-content-muted">Свежая сохранённая выборка: повторный запрос RPC не потребовался.</p>}
       {coverage.cacheState==="joined"&&<p className="text-xs text-content-muted">Выборка получена совместно с уже выполнявшимся запросом.</p>}
       <p className="mb-2 text-xs text-content-muted">Количество относится только к проверенной странице. Цена и объём указаны в фактической quote-валюте, не в USD или условном SOL. PnL по этой выборке не рассчитан.</p>
-      {coverage.confirmedSwaps.length>0?<table className="w-full text-left text-xs"><thead className="text-content-faint"><tr><th className="p-2">Время</th><th className="p-2">Кошелёк / сделка</th><th className="p-2">Направление</th><th className="p-2">Токенов</th><th className="p-2">Quote</th><th className="p-2">Цена (quote)</th></tr></thead><tbody>
-      {coverage.confirmedSwaps.map(r=><tr key={r.signature} className="border-t border-bg-border">
-        <td className="p-2">{time(r.timestamp)}</td><td className="p-2 font-mono" title={r.trader}><a className="text-primary underline" href={"https://solscan.io/tx/"+r.signature} target="_blank" rel="noopener noreferrer">{r.trader.slice(0,8)}…</a></td><td className="p-2">{r.side==="buy"?"Buy":"Sell"}</td><td className="p-2" title={r.baseAmountRaw}>{fmt(r.baseAmount)}</td><td className="p-2" title={r.quoteMint+" / "+(r.quoteAmountRaw??"")}>{fmt(r.quoteAmount)} {r.status==="verified_sol_swap"?"SOL":r.quoteMint.slice(0,6)+"…"+r.quoteMint.slice(-4)}</td><td className="p-2">{formatConfirmedPrice(r.priceInQuote)}</td>
+      {verified.length>0?<table className="w-full text-left text-xs"><thead className="text-content-faint"><tr><th className="p-2">Время</th><th className="p-2">Кошелёк / сделка</th><th className="p-2">Направление</th><th className="p-2">Токенов</th><th className="p-2">Quote</th><th className="p-2">Цена (quote)</th></tr></thead><tbody>
+      {verified.map(r=><tr key={r.signature} className="border-t border-bg-border">
+        <td className="p-2">{time(r.timestamp)}</td><td className="p-2 font-mono" title={r.wallet}><a className="text-primary underline" href={"https://solscan.io/tx/"+r.signature} target="_blank" rel="noopener noreferrer">{r.wallet.slice(0,8)}…</a></td><td className="p-2">{r.side==="buy"?"Buy":"Sell"}</td><td className="p-2" title={r.baseRaw??undefined}>{fmt(r.baseAmount)}</td><td className="p-2" title={r.quoteMint+" / "+(r.quoteRaw??"")}>{fmt(r.quoteAmount)} {r.quoteMint==="So11111111111111111111111111111111111111112"?"SOL":r.quoteMint.slice(0,6)+"…"+r.quoteMint.slice(-4)}</td><td className="p-2">{formatConfirmedPrice(r.priceInQuote)}</td>
       </tr>)}
       </tbody></table>:<p className="text-xs text-content-muted">В этой ограниченной выборке нет подтверждённых сделок.</p>}
     </section>}
@@ -555,20 +559,20 @@ function AnalysisResults({ data }: { data: AnalysisData }) {
 
   const filtered = useMemo(() => {
     const list = wallets.filter((w) => {
-      if (filters.showFresh && !w.isFresh) return false;
-      if (filters.showSmart && !w.isSmart) return false;
+      if (filters.showFresh && !(w.freshnessVerified === true && w.isFresh === true)) return false;
+      if (filters.showSmart && !(w.smartClassificationAvailable === true && w.isSmart === true)) return false;
       if (filters.showBundled && !w.bundleId) return false;
       if (filters.showWash && !w.isWashTrader) return false;
-      const balanceUsd = (w.solBalance ?? 0) * 150 + w.tokenBalanceUsd; // rough SOL→USD
-      if (filters.minBalanceUsd > 0 && balanceUsd < filters.minBalanceUsd) return false;
-      if (filters.search && !w.address.toLowerCase().includes(filters.search.toLowerCase()))
+      // USD valuation is unavailable in this source; do not filter by fictitious conversion.
+      if (filters.search && !w.address.includes(filters.search.trim()))
         return false;
       return true;
     });
     // Sort
     list.sort((a, b) => {
-      const av = sortKey === "pnl" ? a.pnlSol : a.volumeSol;
-      const bv = sortKey === "pnl" ? b.pnlSol : b.volumeSol;
+      const av = sortKey === "pnl" ? walletEstimatedPnl(a)?.sol ?? null : a.volumeSol;
+      const bv = sortKey === "pnl" ? walletEstimatedPnl(b)?.sol ?? null : b.volumeSol;
+      if (av===null||bv===null) return av===bv?0:av===null?1:-1;
       return sortDir === "asc" ? av - bv : bv - av;
     });
     return list;
@@ -589,14 +593,14 @@ function AnalysisResults({ data }: { data: AnalysisData }) {
       "buys",
       "sells",
       "volumeSol",
-      "pnlSol",
-      "pnlPercent",
+      "estimatedTokenLocalFifoPnlSol",
+      "estimatedTokenLocalFifoPnlPercent",
       "solBalance",
       "isFresh",
       "isSmart",
       "isWashTrader",
       "bundleId",
-      "relatedCount",
+      "coBuyProximityCount30s",
     ];
     const rows = filtered.map((w) =>
       [
@@ -604,14 +608,14 @@ function AnalysisResults({ data }: { data: AnalysisData }) {
         w.buys,
         w.sells,
         w.volumeSol.toFixed(6),
-        w.pnlSol.toFixed(6),
-        w.pnlPercent.toFixed(2),
-        w.solBalance == null ? "" : w.solBalance.toFixed(6),
-        w.isFresh,
-        w.isSmart,
+        walletEstimatedPnl(w)?.sol.toFixed(6) ?? "",
+        walletEstimatedPnl(w)?.percent.toFixed(2) ?? "",
+        walletBalance(w)?.toFixed(6) ?? "",
+        w.freshnessVerified === true ? w.isFresh : "",
+        w.smartClassificationAvailable === true ? w.isSmart : "",
         w.isWashTrader,
         w.bundleId ?? "",
-        w.relatedCount,
+        coBuyCount(w) ?? "",
       ].join(",")
     );
     const blob = new Blob([headers.join(",") + "\n" + rows.join("\n")], { type: "text/csv" });
@@ -626,7 +630,7 @@ function AnalysisResults({ data }: { data: AnalysisData }) {
   return (
     <div className="space-y-4">
       <div role="note" className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-xs text-white/70">
-        <strong className="text-amber-200">Оценочная статистика:</strong> PnL и число уникальных трейдеров ниже
+        <strong className="text-amber-200">Оценочная статистика:</strong> Без проверенных исторических курсов фильтры по USD не применяются. PnL и число уникальных трейдеров ниже
         могут быть неполными; это не подтверждённый расчёт по всей истории Solana.
         {" "}<a className="underline text-white" href={"/trade/analysis/evidence?mint="+encodeURIComponent(data.mint)}>Смотреть сохранённые on-chain доказательства</a>.
       </div>
@@ -648,7 +652,7 @@ function AnalysisResults({ data }: { data: AnalysisData }) {
           hint="Топ прибыльных"
         />
         <Stat
-          label="Bundles"
+          label="Синхронные группы (эвристика)"
           value={data.bundles.length.toString()}
           active={openPanel === "bundles"}
           onClick={() => data.bundles.length > 0 && setOpenPanel((p) => (p === "bundles" ? null : "bundles"))}
@@ -711,6 +715,7 @@ function AnalysisResults({ data }: { data: AnalysisData }) {
         onChange={setFilters}
         walletsCount={wallets.length}
         filteredCount={filtered.length}
+        usdAvailable={false}
       />
 
       {/* Wallets list */}
@@ -853,14 +858,14 @@ function DetailPanelView({
 }: {
   panel: "trades" | "wallets" | "bundles";
   wallets: WalletRowData[];
-  bundles: { id: string; size: number; totalVolumeSol: number; wallets: string[] }[];
+  bundles: { id: string; size: number; totalVolumeSol: number; wallets: string[]; method?:string; heuristic?:boolean }[];
   trades: CompactTrade[];
   onClose: () => void;
 }) {
   const title =
     panel === "trades" ? "Самые активные кошельки" :
     panel === "wallets" ? "Топ прибыльных кошельков" :
-    "Группы (bundles)";
+    "Синхронные покупки (эвристика)";
 
   return (
     <div className="glass rounded-xl border border-neon-purple/30 p-4 animate-in fade-in duration-200">
@@ -897,9 +902,7 @@ function TopActiveWallets({ wallets }: { wallets: WalletRowData[] }) {
           <span className="font-mono text-white/80 flex-1 truncate">{w.address.slice(0, 8)}…{w.address.slice(-6)}</span>
           <span className="text-white">{w.totalTrades} трейдов</span>
           <span className="text-white/50">({w.buys}B / {w.sells}S)</span>
-          <span className={w.pnlSol >= 0 ? "text-success" : "text-neon-red"}>
-            {w.pnlSol >= 0 ? "+" : ""}{w.pnlSol.toFixed(2)} SOL
-          </span>
+          <span className="text-content-muted">{walletEstimatedPnl(w) ? displayAmount(walletEstimatedPnl(w)?.sol,2)+" SOL (оценка)" : "PnL неизвестен"}</span>
         </div>
       ))}
     </div>
@@ -909,13 +912,13 @@ function TopActiveWallets({ wallets }: { wallets: WalletRowData[] }) {
 function TopProfitableWallets({ wallets }: { wallets: WalletRowData[] }) {
   const top = useMemo(() => {
     return [...wallets]
-      .filter((w) => w.pnlSol > 0)
+      .filter((w) => (walletEstimatedPnl(w)?.sol ?? 0) > 0)
       .sort((a, b) => b.pnlSol - a.pnlSol)
       .slice(0, 20);
   }, [wallets]);
 
   if (top.length === 0) {
-    return <div className="text-xs text-white/40 py-4 text-center">Нет прибыльных кошельков</div>;
+    return <div className="text-xs text-white/40 py-4 text-center">Нет положительных подтверждённых по полноте оценок FIFO в выборке</div>;
   }
   return (
     <div className="space-y-1">
@@ -923,7 +926,7 @@ function TopProfitableWallets({ wallets }: { wallets: WalletRowData[] }) {
         <div key={w.address} className="flex items-center gap-3 px-3 py-2 rounded-md hover:bg-white/5 text-xs">
           <span className="text-white/30 w-6">#{i + 1}</span>
           <span className="font-mono text-white/80 flex-1 truncate">{w.address.slice(0, 8)}…{w.address.slice(-6)}</span>
-          <span className="text-success font-semibold">+{w.pnlSol.toFixed(3)} SOL</span>
+          <span className="text-success font-semibold">+{w.pnlSol.toFixed(3)} SOL · оценка</span>
           <span className="text-white/50">({w.pnlPercent >= 0 ? "+" : ""}{w.pnlPercent.toFixed(1)}%)</span>
           <span className="text-white/60">{w.volumeSol.toFixed(1)} vol</span>
           {w.bundleId && <span className="text-neon-purple text-[10px]">📦 {w.bundleId.slice(0, 6)}</span>}
@@ -938,7 +941,7 @@ function TopBundles({
   wallets,
   trades,
 }: {
-  bundles: { id: string; size: number; totalVolumeSol: number; wallets: string[] }[];
+  bundles: { id: string; size: number; totalVolumeSol: number; wallets: string[]; method?:string; heuristic?:boolean }[];
   wallets: WalletRowData[];
   trades: CompactTrade[];
 }) {
@@ -948,7 +951,8 @@ function TopBundles({
     const walletMap = new Map(wallets.map((w) => [w.address, w]));
     return bundles
       .map((b) => {
-        const totalPnl = b.wallets.reduce((s, addr) => s + (walletMap.get(addr)?.pnlSol ?? 0), 0);
+        const estimates=b.wallets.map(addr=>walletEstimatedPnl(walletMap.get(addr)));
+        const totalPnl=estimates.every(v=>v!==null)?estimates.reduce((sum,v)=>sum+(v?.sol??0),0):null;
         return { ...b, totalPnl };
       })
       .sort((a, b) => b.totalVolumeSol - a.totalVolumeSol)
@@ -973,9 +977,7 @@ function TopBundles({
                 <span className="font-mono text-neon-purple">📦 {b.id}</span>
                 <span className="text-white/60">{b.size} кошельков</span>
                 <span className="text-white">{b.totalVolumeSol.toFixed(2)} SOL объём</span>
-                <span className={`ml-auto ${b.totalPnl >= 0 ? "text-success" : "text-neon-red"}`}>
-                  {b.totalPnl >= 0 ? "+" : ""}{b.totalPnl.toFixed(2)} SOL PnL
-                </span>
+                <span className="ml-auto text-content-muted">{b.totalPnl===null?"Σ оценок FIFO —":displayAmount(b.totalPnl,2)+" SOL · Σ оценок FIFO"}</span>
                 <span className="text-white/30 text-[10px]">{isOpen ? "▲ скрыть" : "▼ график"}</span>
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1">
@@ -1013,14 +1015,7 @@ function BundleChart({
   const W = 800;
   const H = 220;
   const PAD = { top: 10, right: 8, bottom: 18, left: 56 };
-  const SOL_USD = 150;
-  const PUMP_SUPPLY = 1_000_000_000;
-  const fmtMC = (usd: number) => {
-    if (usd >= 1e9) return `$${(usd / 1e9).toFixed(2)}B`;
-    if (usd >= 1e6) return `$${(usd / 1e6).toFixed(2)}M`;
-    if (usd >= 1e3) return `$${(usd / 1e3).toFixed(1)}k`;
-    return `$${usd.toFixed(0)}`;
-  };
+  const fmtPrice = (value: number) => displayAmount(value,12);
   const fmtTime = (s: number) =>
     new Date(s * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
@@ -1050,7 +1045,7 @@ function BundleChart({
 
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => {
     const p = minP + f * pRange;
-    return { y: yOf(p), label: fmtMC(p * SOL_USD * PUMP_SUPPLY) };
+    return { y: yOf(p), label: fmtPrice(p) };
   });
 
   return (
@@ -1063,7 +1058,7 @@ function BundleChart({
           <span className="w-2 h-2 rounded-full bg-neon-red" /> SELL
         </span>
         <span className="ml-2 text-white/80">
-          {bundleTrades.length} трейдов · {bundleBuys}B / {bundleSells}S · {bundleSolVolume.toFixed(2)} SOL
+          SOL/ток. · {bundleTrades.length} трейдов · {bundleBuys}B / {bundleSells}S · {bundleSolVolume.toFixed(2)} SOL
         </span>
       </div>
       <div className="relative">
@@ -1143,8 +1138,8 @@ function BundleChart({
               </div>
               <div className="pt-1.5 space-y-1">
                 <div>
-                  <div className="text-[9px] text-white/40 uppercase">Market Cap</div>
-                  <div className="text-sm font-bold text-white">{fmtMC(hover.trade.p * SOL_USD * PUMP_SUPPLY)}</div>
+                  <div className="text-[9px] text-white/40 uppercase">Цена SOL/ток.</div>
+                  <div className="text-sm font-bold text-white">{fmtPrice(hover.trade.p)}</div>
                 </div>
                 <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/10">
                   <div>

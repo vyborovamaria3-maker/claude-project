@@ -3,6 +3,7 @@
 
 import { TrendingUp, TrendingDown, Copy, ExternalLink, Users, ChevronDown, ChevronUp } from "lucide-react";
 import { useState } from "react";
+import { walletEstimatedPnl, walletBalance, coBuyCount, displayAmount } from "@/lib/trade/blockchain-profile-model";
 import WalletTradeDetail, { type CompactTrade } from "./WalletTradeDetail";
 
 export interface WalletRowData {
@@ -13,20 +14,33 @@ export interface WalletRowData {
   pnlSol: number;
   pnlPercent: number;
   solBalance: number | null;
-  tokenBalanceUsd: number;
-  isFresh: boolean;
+  tokenBalanceUsd: number | null;
+  isFresh: boolean | null;
+  pnlComplete?: boolean;
+  pnlMethod?: string;
+  historyTruncated?: boolean;
+  balanceVerified?: boolean;
+  freshnessVerified?: boolean;
+  firstSeenGlobal?: number | null;
+  smartClassificationAvailable?: boolean;
+  coBuyProximityCount?: number;
+  coBuyProximityWindowSec?: number;
+  bundleMethod?: string | null;
   isSmart: boolean;
   isWashTrader: boolean;
   washReasons?: string[];
   bundleId?: string;
-  relatedCount: number;
+  relatedCount?: number;
 }
 
 export default function WalletRow({ w, allTrades }: { w: WalletRowData; allTrades?: CompactTrade[] }) {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const short = `${w.address.slice(0, 4)}…${w.address.slice(-4)}`;
-  const pnlUp = w.pnlSol >= 0;
+  const pnl = walletEstimatedPnl(w);
+  const balance = walletBalance(w);
+  const prox = coBuyCount(w);
+  const pnlUp = (pnl?.sol ?? 0) >= 0;
 
   const copy = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -43,11 +57,7 @@ export default function WalletRow({ w, allTrades }: { w: WalletRowData; allTrade
       data-tag="trade.wallet_row"
     >
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => setExpanded((v) => !v)}
-        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setExpanded((v) => !v)}
-        className="w-full text-left px-4 py-3 cursor-pointer"
+        className="w-full text-left px-4 py-3"
         data-tag="trade.wallet_row_header"
       >
       <div className="flex flex-wrap items-center gap-2">
@@ -71,45 +81,43 @@ export default function WalletRow({ w, allTrades }: { w: WalletRowData; allTrade
 
         {/* Badges */}
         <div className="flex flex-wrap gap-1">
-          {w.isFresh && <Badge color="info">🆕 Fresh</Badge>}
-          {w.isSmart && <Badge color="purple">🧠 Smart</Badge>}
-          {w.bundleId && <Badge color="gray">📦 {w.bundleId}</Badge>}
+          {w.freshnessVerified === true && w.isFresh === true && <Badge color="info">Возраст проверен · Fresh</Badge>}
+          {w.smartClassificationAvailable === true && w.isSmart === true && <Badge color="purple">Smart · классификация источника</Badge>}
+          {w.bundleId && <Badge color="gray" title={w.bundleMethod ?? "Метод не подтверждён"}>Синхронные покупки (гипотеза)</Badge>}
           {w.isWashTrader && (
             <Badge color="warning" title={w.washReasons?.join("; ")}>
-              ⚠️ Wash
+              Wash-сигнал (эвристика)
             </Badge>
           )}
-          {w.relatedCount > 0 && (
+          {prox !== null && prox > 0 && (
             <Badge color="gray">
               <Users className="w-3 h-3 inline mr-0.5" />
-              {w.relatedCount}
+              {prox} · 30с
             </Badge>
           )}
         </div>
 
         {/* PnL */}
-        <div className={"ml-auto flex items-center gap-1 text-sm font-semibold " + (pnlUp ? "text-success" : "text-[color:var(--theme-danger)]")}>
+        {pnl ? <div className={"ml-auto flex items-center gap-1 text-sm font-semibold " + (pnlUp ? "text-success" : "text-[color:var(--theme-danger)]")}>
           {pnlUp ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-          {pnlUp ? "+" : ""}
-          {w.pnlPercent.toFixed(1)}% ({pnlUp ? "+" : ""}
-          {w.pnlSol.toFixed(3)} SOL)
-        </div>
+          {pnlUp ? "+" : ""}{pnl.percent.toFixed(1)}% ({pnlUp ? "+" : ""}{pnl.sol.toFixed(3)} SOL) · оценка FIFO
+        </div> : <span className="ml-auto text-xs text-content-muted">PnL неизвестен / история неполная</span>}
       </div>
 
       <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-xs">
         <Metric label="Buys" value={w.buys.toString()} />
         <Metric label="Sells" value={w.sells.toString()} />
         <Metric label="Volume" value={`${w.volumeSol.toFixed(2)} SOL`} />
-        <Metric label="Balance" value={w.solBalance == null ? "—" : `${w.solBalance.toFixed(2)} SOL`} />
+        <Metric label="Balance" value={balance === null ? "—" : `${displayAmount(balance,2)} SOL`} />
       </div>
 
-      <div className="mt-2 flex items-center justify-center text-[10px] text-white/35">
+      <button type="button" aria-expanded={expanded} onClick={() => setExpanded(v=>!v)} className="mt-2 w-full flex items-center justify-center text-[10px] text-content-muted">
         {expanded ? (
           <span className="flex items-center gap-1">Скрыть детали <ChevronUp className="w-3 h-3" /></span>
         ) : (
           <span className="flex items-center gap-1">Показать трейды <ChevronDown className="w-3 h-3" /></span>
         )}
-      </div>
+      </button>
       </div>
 
       {expanded && allTrades && (

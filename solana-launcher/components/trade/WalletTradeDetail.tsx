@@ -4,9 +4,8 @@
 import { useMemo, useState } from "react";
 import { ExternalLink } from "lucide-react";
 
-// Pump.fun standard supply = 1B tokens. SOL price assumed ~$150 (matches API u-value estimation).
-const PUMP_SUPPLY = 1_000_000_000;
-const SOL_USD = 150;
+// Historical fiat valuation and token supply are not present in the compact trade response.
+// Show actual SOL/token settlement prices; never infer USD or market cap from constants.
 
 export interface CompactTrade {
   ts: number;     // unix sec
@@ -16,7 +15,7 @@ export interface CompactTrade {
   n: number;      // amount tokens
   p: number;      // price SOL/token
   sig: string;    // signature
-  u?: number;     // USD value (approximate)
+  u?: number | null; // Legacy estimate is deliberately ignored
 }
 
 interface Props {
@@ -27,7 +26,7 @@ interface Props {
 export default function WalletTradeDetail({ walletAddress, allTrades }: Props) {
   const { walletTrades, totals } = useMemo(() => {
     const wt = allTrades
-      .filter((t) => t.w === walletAddress)
+      .filter((t) => t.w === walletAddress&&Number.isFinite(t.s)&&Number.isFinite(t.n)&&Number.isFinite(t.p)&&Number.isFinite(t.ts))
       .sort((a, b) => a.ts - b.ts);
     const buys = wt.filter((t) => t.t === 1);
     const sells = wt.filter((t) => t.t === 0);
@@ -83,7 +82,7 @@ export default function WalletTradeDetail({ walletAddress, allTrades }: Props) {
           sub={`${walletTrades.length} \u0432\u0441\u0435\u0433\u043e`}
         />
         <SummaryBox
-          label="Net SOL"
+          label="Продажи − покупки, SOL (не PnL)"
           value={`${(totals.totalSellSol - totals.totalBuySol >= 0 ? "+" : "")}${(totals.totalSellSol - totals.totalBuySol).toFixed(3)}`}
           tone={totals.totalSellSol - totals.totalBuySol >= 0 ? "success" : "danger"}
         />
@@ -97,7 +96,7 @@ export default function WalletTradeDetail({ walletAddress, allTrades }: Props) {
               <tr className="text-white/50">
                 <th className="px-3 py-2 text-left font-medium">Время</th>
                 <th className="px-3 py-2 text-center font-medium">Тип</th>
-                <th className="px-3 py-2 text-right font-medium">MC</th>
+                <th className="px-3 py-2 text-right font-medium">Цена SOL/ток.</th>
                 <th className="px-3 py-2 text-right font-medium">SOL</th>
                 <th className="px-3 py-2 text-right font-medium">Tokens</th>
                 <th className="px-3 py-2 text-center font-medium">Tx</th>
@@ -117,7 +116,7 @@ export default function WalletTradeDetail({ walletAddress, allTrades }: Props) {
                     )}
                   </td>
                   <td className="px-3 py-1.5 text-right text-white/80 font-mono">
-                    ${formatMC(priceToMC(t.p))}
+                    {formatPrice(t.p)}
                   </td>
                   <td className="px-3 py-1.5 text-right text-white">
                     {t.s.toFixed(4)}
@@ -160,7 +159,7 @@ function PriceChart({
 
   const [hover, setHover] = useState<{ trade: CompactTrade; x: number; y: number } | null>(null);
 
-  const sorted = useMemo(() => [...trades].sort((a, b) => a.ts - b.ts), [trades]);
+  const sorted = useMemo(() => trades.filter(t=>Number.isFinite(t.ts)&&Number.isFinite(t.p)&&t.p>0&&Number.isFinite(t.s)&&t.s>0).sort((a, b) => a.ts - b.ts), [trades]);
   if (sorted.length < 2) {
     return (
       <div className="text-xs text-white/40 text-center py-8 border border-bg-border rounded-md">
@@ -188,10 +187,10 @@ function PriceChart({
 
   const walletTrades = sorted.filter((t) => t.w === highlightWallet);
 
-  // Y-axis: show in MC instead of raw price
+  // Historical price in the actual SOL/token quote, not USD market cap.
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => {
     const p = minP + f * pRange;
-    return { y: yOf(p), label: formatMC(priceToMC(p)) };
+    return { y: yOf(p), label: formatPrice(p) };
   });
 
   return (
@@ -204,7 +203,7 @@ function PriceChart({
           <span className="w-2 h-2 rounded-full bg-[color:var(--theme-danger)]" /> SELL
         </span>
         <span className="ml-auto">
-          {walletTrades.length} трейдов · {formatTime(minTs)} → {formatTime(maxTs)}
+          SOL/ток. · {walletTrades.length} трейдов · {formatTime(minTs)} → {formatTime(maxTs)}
         </span>
       </div>
       <svg
@@ -289,8 +288,7 @@ function PriceChart({
 
 function TradeTooltip({ trade }: { trade: CompactTrade }) {
   const isBuy = trade.t === 1;
-  const mc = priceToMC(trade.p);
-  const usd = trade.u ?? trade.s * SOL_USD;
+
   return (
     <div
       className={`min-w-[180px] rounded-lg border backdrop-blur-md shadow-2xl px-3 py-2.5 text-xs ${
@@ -308,21 +306,21 @@ function TradeTooltip({ trade }: { trade: CompactTrade }) {
         <span className="text-white/40 text-[10px]">{formatTime(trade.ts)}</span>
       </div>
 
-      {/* MC — primary metric */}
+      {/* Actual quote price */}
       <div className="pt-2 pb-1">
-        <div className="text-[9px] text-white/40 uppercase tracking-wider">Market Cap</div>
-        <div className="text-base font-bold text-white">${formatMC(mc)}</div>
+        <div className="text-[9px] text-white/40 uppercase tracking-wider">Цена SOL/ток.</div>
+        <div className="text-base font-bold text-white">{formatPrice(trade.p)}</div>
       </div>
 
-      {/* SOL + USD */}
+      {/* SOL + token amount (no fabricated USD) */}
       <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-white/10 mt-1">
         <div>
           <div className="text-[9px] text-white/40 uppercase">SOL</div>
           <div className="text-xs font-mono text-white">{trade.s.toFixed(4)}</div>
         </div>
         <div className="text-right">
-          <div className="text-[9px] text-white/40 uppercase">USD</div>
-          <div className="text-xs font-mono text-white">${usd >= 1 ? usd.toFixed(2) : usd.toFixed(4)}</div>
+          <div className="text-[9px] text-white/40 uppercase">Токены</div>
+          <div className="text-xs font-mono text-white">{formatTokens(trade.n)}</div>
         </div>
       </div>
     </div>
@@ -375,15 +373,3 @@ function formatTime(unixSec: number): string {
   });
 }
 
-// price (SOL/token) → market cap in USD assuming pump.fun standard 1B supply
-function priceToMC(priceSol: number): number {
-  return priceSol * SOL_USD * PUMP_SUPPLY;
-}
-
-function formatMC(usd: number): string {
-  if (!isFinite(usd) || usd <= 0) return "0";
-  if (usd >= 1_000_000_000) return `${(usd / 1_000_000_000).toFixed(2)}B`;
-  if (usd >= 1_000_000) return `${(usd / 1_000_000).toFixed(2)}M`;
-  if (usd >= 1_000) return `${(usd / 1_000).toFixed(1)}k`;
-  return usd.toFixed(0);
-}

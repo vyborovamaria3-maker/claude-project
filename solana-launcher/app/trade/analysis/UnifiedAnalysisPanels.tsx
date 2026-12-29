@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { Activity, BrainCircuit, Database, Users } from "lucide-react";
+import { BrainCircuit, Users } from "lucide-react";
 import TokenInfo from "@/components/trade/TokenInfo";
 import {sourceStatusText,type SourceSnapshot} from "@/lib/trade/unified-source-coordinator";
 import type {UnifiedValues,UnifiedKolResponse} from "@/lib/trade/unified-source-loaders";
@@ -11,12 +11,14 @@ import type { AnalysisData } from "./page";
 import {finiteDisplayNumber, formatDisplayCount} from "@/lib/trade/display-number";
 import AnalysisPanelBoundary from "./AnalysisPanelBoundary";
 import AnalysisCommandCenter from "./AnalysisCommandCenter";
+import BlockchainWorkspace from "./BlockchainWorkspace";
 import type {MarketFields} from "@/lib/trade/command-center-market";
 
 function Loading() {
   return <div className="glass rounded-2xl border border-bg-border p-6 text-sm text-content-muted">Загружаю раздел…</div>;
 }
 const PumpFunChart = dynamic(() => import("@/components/PumpFunChart"), { ssr: false, loading: Loading });
+const HoldersTab = dynamic(() => import("@/components/chart/tabs/HoldersTab"), { loading: Loading });
 const DevAnalysis = dynamic(() => import("@/components/trade/DevAnalysis"), { loading: Loading });
 const TokenCampaignPanel = dynamic(() => import("@/components/trade/TokenCampaignPanel"), { loading: Loading });
 const BlockchainAnalyticsDashboard = dynamic(() => import("@/components/trade/BlockchainAnalyticsDashboard"), { loading: Loading });
@@ -101,7 +103,7 @@ function KolOverviewCard({ state }: { state: KolState }) {
 export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevision, analysisLoading, chainFailed, onTab, sources, data, results }: Props) {
   
   const [marketSnapshot,setMarketSnapshot]=useState<MarketFields|null>(null);
-  const chainView = activeTab === "overview" || activeTab === "blockchain";
+  const chainView = activeTab === "overview";
   const [seenBlockchain, setSeenBlockchain] = useState(activeTab === "blockchain");
   const kol:KolState={data:sources.slots.kol.data,loading:sources.slots.kol.phase==="loading",error:sources.slots.kol.reason?sourceStatusText(sources.slots.kol):null};
   const [kolAiRequestId, setKolAiRequestId] = useState<string|null>(null);
@@ -120,27 +122,23 @@ export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevisio
         chart={<AnalysisPanelBoundary key={mint + ":chart"} label="График"><PumpFunChart mint={mint} showBottomTabs={false} /></AnalysisPanelBoundary>}
         market={<AnalysisPanelBoundary key={mint + ":info"} label="Данные токена"><TokenInfo mint={mint} compact={activeTab==="overview"} onMarket={setMarketSnapshot} /></AnalysisPanelBoundary>}/>}
 
-      {(seenBlockchain || activeTab === "blockchain") && <section hidden={activeTab !== "blockchain"} className={activeTab === "blockchain" ? "space-y-4" : undefined} data-tag="trade.analysis.chain-details">
-        <div className="grid gap-4 xl:grid-cols-[0.85fr_1.15fr]">
-          <div className="min-w-0"><AnalysisPanelBoundary key={mint + ":dev"} label="DEV"><DevAnalysis mint={mint} /></AnalysisPanelBoundary></div>
-          <KolOverviewCard state={kol} />
-        </div>
-        {!analysisLoading && <AnalysisPanelBoundary key={mint + ":campaign:" + analysisRevision} label="Связи аккаунтов"><TokenCampaignPanel mint={mint} initialData={data?.campaignAssessment} preferInitialData /></AnalysisPanelBoundary>}
-        <AnalysisPanelBoundary key={mint + ":results:" + analysisRevision} label="История транзакций">{results}</AnalysisPanelBoundary>
-      </section>}
-
-      {(seenBlockchain || activeTab === "blockchain") && <section hidden={activeTab !== "blockchain"} className={activeTab === "blockchain" ? "space-y-4" : undefined} data-tag="trade.analysis.tab.blockchain">
-        <div className="flex items-center gap-2 rounded-xl border border-bg-border p-3 text-content">
-          <Activity className="h-4 w-4 text-primary" /> <h2 className="text-sm font-semibold">Блокчейн · V3.4 / V3.5 / DEV / AI</h2>
-        </div>
-        <RequestPanel title="Blockchain Analytics · V3.4 / V3.5"><BlockchainAnalyticsDashboard mint={mint} /></RequestPanel>
-        <RequestPanel title="История запусков DEV"><DevHistoryV2 mint={mint} /></RequestPanel>
-        <RequestPanel title="Dev Forensics"><DevForensicsTab mint={mint} /></RequestPanel>
-        <div id="verified-evidence" className="space-y-4">
-          <div className="flex items-center gap-2 text-content"><Database className="h-4 w-4 text-primary" /><h2 className="text-sm font-semibold">Проверенные данные</h2></div>
-          <ForensicEvidencePanel mintOverride={mint} />
-        </div>
-        {data?.previewCoverage ? <p className="p-3 text-xs text-content-muted">Для ограниченной выборки откройте AI / EE: там используется уже полученный снимок. Повторный глубокий сбор недоступен.</p> : <RequestPanel title="AI-анализ блокчейна"><BlockchainAiReportPanel mint={mint} /></RequestPanel>}
+      {(seenBlockchain || activeTab === "blockchain") && <section hidden={activeTab !== "blockchain"} data-tag="trade.analysis.blockchain-container">
+        <AnalysisPanelBoundary key={mint + ":chain-workspace"} label="Блокчейн">
+          <BlockchainWorkspace mint={mint} data={data} kol={kol.data} loading={analysisLoading} failed={chainFailed} results={results}
+            holders={<>
+              <RequestPanel title="Концентрация держателей · отдельный запрос"><AnalysisPanelBoundary label="Держатели"><HoldersTab mint={mint} /></AnalysisPanelBoundary></RequestPanel>
+              <RequestPanel title="Связи аккаунтов / кампании · отдельный запрос"><AnalysisPanelBoundary key={mint + ":campaign:" + analysisRevision} label="Связи аккаунтов"><TokenCampaignPanel mint={mint} initialData={data?.campaignAssessment} preferInitialData /></AnalysisPanelBoundary></RequestPanel>
+            </>}
+            methods={<>
+              <RequestPanel title="Blockchain Analytics · V3.4 / V3.5 (расширенный запрос)"><BlockchainAnalyticsDashboard mint={mint} /></RequestPanel>
+              <RequestPanel title="DEV · исходный анализ (расширенный запрос)"><DevAnalysis mint={mint} /></RequestPanel>
+              <RequestPanel title="История запусков DEV (расширенный запрос)"><DevHistoryV2 mint={mint} /></RequestPanel>
+              <RequestPanel title="Dev Forensics (расширенный запрос)"><DevForensicsTab mint={mint} /></RequestPanel>
+              <RequestPanel title="Сохранённые on-chain доказательства"><div id="verified-evidence"><ForensicEvidencePanel mintOverride={mint} /></div></RequestPanel>
+              <RequestPanel title="График и сведения токена · отдельный запрос"><PumpFunChart mint={mint} showBottomTabs={false} /><TokenInfo mint={mint} compact={false} onMarket={setMarketSnapshot} /></RequestPanel>
+              {data?.previewCoverage ? <p className="p-3 text-xs text-content-muted">Для ограниченной выборки откройте AI / EE: используется уже полученный снимок.</p> : <RequestPanel title="AI-анализ блокчейна"><BlockchainAiReportPanel mint={mint} /></RequestPanel>}
+            </>} />
+        </AnalysisPanelBoundary>
       </section>}
 
       <section hidden={activeTab !== "kols"} className={activeTab === "kols" ? "space-y-4" : undefined} data-tag="trade.analysis.tab.kols">
