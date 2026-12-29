@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -347,12 +348,29 @@ async def ensure_admin_user(sessionmaker, settings) -> User:
         return user
 
 
+_NO_TELEGRAM_HANDLE_PROOF = object()
+
+
+def signed_telegram_handle_metadata(username: object) -> dict[str, Any]:
+    """Record only the public handle from already verified Telegram initData."""
+    handle = username if isinstance(username, str) else None
+    if handle is not None:
+        handle = handle.removeprefix("@")
+        if not re.fullmatch(r"[A-Za-z0-9_]{1,32}", handle):
+            handle = None
+    return {
+        "telegram_identity_source": "signed_init_data",
+        "telegram_username": handle,
+    }
+
+
 async def sync_login_metadata(
     session: AsyncSession,
     user: User,
     *,
     ip_address: str | None,
     source: str,
+    telegram_username_from_verified_init_data: object = _NO_TELEGRAM_HANDLE_PROOF,
 ) -> User:
     now = _utcnow()
     ips = list(user.ip_addresses or [])
@@ -362,6 +380,12 @@ async def sync_login_metadata(
     user.last_login_at = now
     user.ip_addresses = ips
     session.add(user)
+    metadata: dict[str, Any] = {"action": "login"}
+    if (
+        source == "telegram"
+        and telegram_username_from_verified_init_data is not _NO_TELEGRAM_HANDLE_PROOF
+    ):
+        metadata.update(signed_telegram_handle_metadata(telegram_username_from_verified_init_data))
     await create_auth_log(
         session,
         event_type=f"{source}_login",
@@ -371,7 +395,7 @@ async def sync_login_metadata(
         wallet_address=user.wallet_address,
         telegram_id=user.telegram_id,
         ip_address=ip_address,
-        metadata={"action": "login"},
+        metadata=metadata,
         commit=False,
     )
     await session.commit()

@@ -86,8 +86,18 @@ async function renderUsers() {
   ]);
   if (state.view !== "users") return;
   const rows = data.rows || [];
-  const columns = ["source", "id", "login", "name", "telegram_id", "telegram_username", "wallet",
+  const columns = ["source", "id", "login", "telegram_username", "name", "telegram_id", "wallet",
     "created_at", "last_login_at", "subscription_expires_at", "active"];
+  const telegramCell = (row) => {
+    if (row.telegram_username_state === "verified" && /^@[A-Za-z0-9_]{1,32}$/.test(row.telegram_username || "")) {
+      return cell(row.telegram_username);
+    }
+    const labels = {
+      missing: "Не указан", unverified: "Не подтверждён", test_fixture: "TEST fixture",
+      test_missing: "TEST · не указан", test_unverified: "TEST · не подтверждён",
+    };
+    return '<span class="muted">' + escapeHtml(labels[row.telegram_username_state] || "Не подтверждён") + '</span>';
+  };
   const permitted = (row) => capability.configured === true
     && row.source_id === "potapoff" && row.table === "users"
     && row.access_control && row.access_control.id === String(row.id)
@@ -100,9 +110,9 @@ async function renderUsers() {
     </div></div>
     ${!capability.configured ? '<p class="muted">Управление доступом не настроено.</p>' : ''}
     ${rows.length ? `<div class="table-shell"><table><thead><tr>
-      ${columns.map(name => `<th>${escapeHtml(name === "active" ? "Статус" : name)}</th>`).join("")}
+      ${columns.map(name => `<th>${escapeHtml(name === "active" ? "Статус" : name === "telegram_username" ? "Telegram @username" : name)}</th>`).join("")}
       <th>Доступ</th></tr></thead><tbody>${rows.map((row, i) => `<tr>
-      ${columns.map(name => `<td>${name === "active" && typeof row.active === "boolean"
+      ${columns.map(name => `<td>${name === "telegram_username" ? telegramCell(row) : name === "active" && typeof row.active === "boolean"
         ? (row.active ? "Активен" : "Отключён") : cell(row[name])}</td>`).join("")}
       <td>${permitted(row) ? `<button type="button" class="secondary" data-access-index="${i}">${row.access_control.active ? "Отключить" : "Восстановить"}</button>`
       : '<span class="muted">Только просмотр</span>'}</td></tr>`).join("")}</tbody></table></div>`

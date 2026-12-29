@@ -37,6 +37,8 @@ jobs:
           pytest -q
       - name: Admin API tests
         working-directory: admin-site
+        env:
+          POTAPOFF_ACCESS_TEST_POSTGRES: "1"
         run: |
           python3 -m venv "${RUNNER_TEMP}/admin"
           source "${RUNNER_TEMP}/admin/bin/activate"

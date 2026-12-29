@@ -13,6 +13,17 @@ on the configured PostgreSQL source id potapoff, role core, schema public, table
 users, with a genuine UUID, ordinary account and exact boolean/revision.
 Telegram TEST and other source projections cannot be mutated through this route.
 No attempt is made to match a username, wallet, Telegram id or a duplicate source.
+
+The Telegram @username column is an evidence-only display, distinct from the
+login. A canonical public handle is shown only when the exact canonical UUID,
+Telegram ID, latest successful signed initData audit event and stored provider
+handle match. Old metadata without verified username, unsigned overrides,
+missing handles and synthetic TEST fixtures are not presented as verified.
+Future successful signed Telegram login/link stores only the normalized public
+handle (or null) and a provenance marker in the existing auth audit metadata;
+this never links an identity, alters sessions, or stores raw initData. The
+separate TEST projection is not treated as an identity linkage and is not
+carried onto the canonical record without separately verified exact association.
 The API independently verifies account eligibility and CAS in Core. Configured
 Core/Control Center admin email, superuser and explicitly protected service IDs
 are excluded. SQLAdmin UserAdmin remains read-only.

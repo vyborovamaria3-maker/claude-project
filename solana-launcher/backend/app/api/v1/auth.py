@@ -37,6 +37,7 @@ from app.services.auth import (
     issue_token_for_user,
     lock_link_accounts,
     merge_user_records,
+    signed_telegram_handle_metadata,
     sync_login_metadata,
     verify_phantom_signature,
     verify_telegram_init_data,
@@ -322,7 +323,10 @@ async def telegram_verify(
             detail="Invalid credentials",
         ) from None
 
-    user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
+    user = await sync_login_metadata(
+        session, user, ip_address=ip_address, source="telegram",
+        telegram_username_from_verified_init_data=user_data.get("username"),
+    )
     result = await issue_token_for_user(session, user, settings)
     return _token_response(result)
 
@@ -475,7 +479,10 @@ async def link_identity(
             user_id=current_user.id,
             telegram_id=telegram_id,
             ip_address=ip_address,
-            metadata={"linked_to": "user"},
+            metadata={
+                "linked_to": "user",
+                **signed_telegram_handle_metadata(user_data.get("username")),
+            },
         )
         return UserRead.model_validate(current_user)
 
@@ -536,7 +543,10 @@ async def telegram_callback(
             detail="Invalid credentials",
         ) from None
 
-    user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
+    user = await sync_login_metadata(
+        session, user, ip_address=ip_address, source="telegram",
+        telegram_username_from_verified_init_data=user_data.get("username"),
+    )
     result = await issue_token_for_user(session, user, settings)
 
     # Bearer tokens stay in the response body and never enter browser-visible URLs.

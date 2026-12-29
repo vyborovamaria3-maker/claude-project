@@ -21,11 +21,15 @@ try {
       if (path === "/api/me") return reply({ username: "fixture" });
       if (path === "/api/overview") return reply({ sources: [], logs: [] });
       if (path === "/api/users/access-capability") return reply({ configured: true });
-      if (path.startsWith("/api/users?")) return reply({ total: 2, rows: [
+      if (path.startsWith("/api/users?")) return reply({ total: 3, rows: [
         { id, source_id: "potapoff", table: "users", login: "fixture", active: fixture.active,
+          telegram_username: "@VerifiedHandle", telegram_username_state: "verified",
           access_control: { id, active: fixture.active, generation: fixture.generation } },
         { id, source_id: "telegram-test", table: "users", login: "external", active: true,
-          access_control: { id, active: true, generation: 0 } }
+          telegram_username: "@SpoofedFixture", telegram_username_state: "test_fixture",
+          access_control: { id, active: true, generation: 0 } },
+        { id: "c4f83e1d-745c-466f-aaba-ee8aa2e4a626", source_id: "potapoff", table: "users",
+          login: "generic_login", telegram_username: "@SpoofedStore", telegram_username_state: "unverified" }
       ] });
       if (path === "/api/security/reauth") {
         assertFixture(JSON.parse(opts.body).password === "fixture-pass");
@@ -53,7 +57,13 @@ try {
   const disable = page.getByRole("button", { name: "Отключить", exact: true });
   await disable.waitFor();
   assert.equal(await page.locator("button[data-access-index]").count(), 1);
-  assert.equal(await page.getByText("Только просмотр").count(), 1);
+  assert.equal(await page.getByText("Только просмотр").count(), 2);
+  assert.equal(await page.getByRole("columnheader", { name: "Telegram @username" }).count(), 1);
+  assert.equal(await page.getByText("@VerifiedHandle", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("TEST fixture", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("Не подтверждён", { exact: true }).count(), 1);
+  assert.equal(await page.getByText("@SpoofedFixture", { exact: true }).count(), 0);
+  assert.equal(await page.getByText("@SpoofedStore", { exact: true }).count(), 0);
   page.once("dialog", dialog => dialog.dismiss());
   await disable.click();
   assert.equal(await page.evaluate(() => window.fixture.requests.length), 0);
