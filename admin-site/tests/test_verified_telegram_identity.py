@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import os
 import unittest
 from types import SimpleNamespace
 from uuid import uuid4
@@ -136,65 +135,3 @@ class VerifiedTelegramIdentityTest(unittest.TestCase):
             "telegram_username": None, "telegram_username_state": "unverified",
         })
 
-
-    @unittest.skipUnless(
-        os.getenv("POTAPOFF_ACCESS_TEST_POSTGRES") == "1", "isolated PostgreSQL fixture not enabled"
-    )
-    def test_real_postgres_latest_signed_proof_query(self):
-        import psycopg
-        from psycopg import sql
-        from psycopg.rows import dict_row
-
-        db = "telegram_proof_" + uuid4().hex
-        fixture = "postgresql://fixture:fixture@127.0.0.1:5432/fixture"
-        uid, other = uuid4(), uuid4()
-        with psycopg.connect(fixture, autocommit=True) as management:
-            management.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
-            try:
-                dsn = fixture.rsplit("/", 1)[0] + "/" + db
-                with psycopg.connect(dsn) as conn:
-                    conn.execute("""
-                        CREATE TABLE public.auth_logs (
-                            id uuid PRIMARY KEY, user_id uuid, telegram_id text,
-                            meta json, provider text, success boolean,
-                            event_type text, created_at timestamptz
-                        )
-                    """)
-                    # An older handle, a newer signed handle, a failed newer attempt,
-                    # and an unrelated identity must not be conflated.
-                    for user, tid, handle, success, delta in (
-                        (uid, "123456789", "OldSigned", True, 30),
-                        (uid, "123456789", "NewSigned", True, 20),
-                        (uid, "123456789", "FailedSpoof", False, 0),
-                        (uid, "999999999", "WrongId", True, 0),
-                        (other, "222222222", "OtherSigned", True, 0),
-                    ):
-                        conn.execute(
-                            """INSERT INTO auth_logs VALUES (
-                                %s,%s,%s,json_build_object(
-                                    'telegram_identity_source','signed_init_data',
-                                    'telegram_username',%s::text
-                                ),'telegram',%s,'telegram_login',now()-make_interval(secs=>%s)
-                            )""",
-                            (uuid4(), user, tid, handle, success, delta),
-                        )
-                row = self.row(uid, "123456789", "NewSigned")
-                source = Source("potapoff", [row], [])
-
-                @contextlib.contextmanager
-                def connect():
-                    with psycopg.connect(dsn, row_factory=dict_row) as conn:
-                        yield conn
-
-                source.connect = connect
-                confirmed = confirmed_telegram_handles(source, "users", [row])
-                self.assertEqual(confirmed, {(str(uid), "123456789"): "NewSigned"})
-                self.assertEqual(display_telegram_identity(
-                    source, "users", row, confirmed
-                )["telegram_username"], "@NewSigned")
-                row["telegram_username"] = "UnsignedOverride"
-                self.assertIsNone(display_telegram_identity(
-                    source, "users", row, confirmed
-                )["telegram_username"])
-            finally:
-                management.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(db)))

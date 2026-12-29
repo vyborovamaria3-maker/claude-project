@@ -44,6 +44,7 @@ jobs:
           source "${RUNNER_TEMP}/admin/bin/activate"
           pip install -r requirements.txt pytest
           python -m pytest -q tests
+          python -m pytest -q tests/telegram_identity_postgres.py
           node --check app/static/app.js
       - name: Browser UI and security challenge
         run: |
