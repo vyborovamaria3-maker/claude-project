@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {createHmac} from "node:crypto";
+import {normalizeXLive} from "./x-live-view.ts";
 import {normalizeXDossier} from "./x-dossier-view.ts";
 const TARGET="E6LZCrWqJTCG9ap3hFe956PRNkMgZ2Jyx2Btx3fBpump";
 const alphabet="123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
@@ -36,7 +37,7 @@ let child,output="",count=0;
 try{
   child=spawn(process.execPath,["/app/server.js"],{cwd:"/app",env:{
     NODE_ENV:"production",HOME:"/tmp",PATH:process.env.PATH||"/usr/bin:/usr/local/bin",
-    NEXT_TELEMETRY_DISABLED:"1",PORT:"3000",HOSTNAME:"127.0.0.1",BACKEND_URL:backend,
+    NEXT_TELEMETRY_DISABLED:"1",PORT:"3000",HOSTNAME:"127.0.0.1",BACKEND_URL:backend,X_PUBLIC_SEARCH_ENABLED:"1",
   },stdio:["ignore","pipe","pipe"]});
   for(const s of [child.stdout,child.stderr])s.on("data",b=>{output=(output+b.toString()).slice(-4000);});
   const base="http://127.0.0.1:3000",route=t=>base+"/api/trade/x-dossier?mint="+encodeURIComponent(t);
@@ -83,6 +84,16 @@ try{
   });
   await check("auth protected after prior success",route(TARGET),401);
   await check("stale generation still rejected after success",route(TARGET),401,stale,id(10));
+  const xlive=base+"/api/trade/x-live?mint="+TARGET,tglive=base+"/api/trade/telegram-public-query?mint="+TARGET;
+  async function liveCheck(url,status,token,ip,bodyCheck,site="same-origin"){
+    const r=await fetch(url,{method:"POST",headers:{...(token?{authorization:"Bearer "+token}:{}),origin:base,"sec-fetch-site":site,"x-real-ip":"192.0.2."+ip},signal:AbortSignal.timeout(45000)});
+    assert.equal(r.status,status,url);const body=await r.json();bodyCheck?.(body);count++;
+  }
+  await liveCheck(xlive,401,null,11);await liveCheck(xlive,403,expired,12);
+  await liveCheck(xlive,401,stale,13);await liveCheck(xlive,403,active,14,null,"cross-site");
+  await liveCheck(xlive,200,active,15,raw=>{const d=normalizeXLive(raw,TARGET);assert.equal(d.status,"evidence");assert.equal(d.rows[0].kind,"exact_mint");assert.equal(d.complete,false);});
+  await liveCheck(tglive,401,null,16);await liveCheck(tglive,401,stale,17);
+  await liveCheck(tglive,200,active,18,d=>{assert.equal(d.rows.length,0);assert.equal(d.global_public.rows.length,1);assert.equal(d.full_telegram_coverage,false);assert.equal(d.archive_saved,false);});
   console.log("PASS "+count+" real compiled Next -> installed FastAPI -> immutable X archive -> UI normalizer HTTP cases");
 }catch(err){console.error("X dossier canary failed:",err.message);console.error(output);process.exitCode=1;}
 finally{if(child&&child.exitCode==null){child.kill("SIGTERM");await Promise.race([new Promise(r=>child.once("exit",r)),wait(500)]);if(child.exitCode==null)child.kill("SIGKILL");}}

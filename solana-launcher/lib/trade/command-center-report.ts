@@ -183,10 +183,11 @@ function providerProfiles(k:UnifiedKolResponse|null,mint:string,rows:Trade[]):Do
 export function analysisReport(mint:string,data:AnalysisData|null,snap:SourceSnapshot<UnifiedValues>,synthesis:Synthesis):Dossier{
  const d=data?.mint===mint?data:null,s=snap.mint===mint?snap.slots:null;
  const x=scopeOk(s?.twitter.phase)&&s?.twitter.data?.mint===mint?s.twitter.data:null;
+ const fresh=scopeOk(s?.twitterLive?.phase)&&s?.twitterLive?.data?.mint===mint?s.twitterLive.data:null;
  const a=scopeOk(s?.telegramArchive.phase)?s?.telegramArchive.data??null:null;
  const t=scopeOk(s?.telegramLive.phase)&&s?.telegramLive.data?.verified_session&&s.telegramLive.data.mint===mint?s.telegramLive.data:null;
  const k=scopeOk(s?.kol.phase)&&s?.kol.data?.mint===mint?s.kol.data:null;
- const rows=chainRows(mint,d),publics=publicSources(mint,d,x,a,t),priced=campaignReport(mint,d,x);
+ const rows=chainRows(mint,d),publics=publicSources(mint,d,x,a,t,fresh),priced=campaignReport(mint,d,x);
  const priceCount=priced.witness.filter(w=>w.windows.length).length;
  const smart=smartRows(k,mint,"smart"),kol=smartRows(k,mint,"kol");
  const coverage=[rows.length?"Блокчейн: "+new Set(rows.map(r=>r.id)).size+" подписей":"Блокчейн: нет проверенных подписей",publics.x.length?"X: "+publics.x.length+" точных постов":"X: нет подтверждённых постов",publics.tg.length?"TG: "+publics.tg.length+" публичных совпадений":"TG: нет подтверждённых совпадений",smart.rows.length||kol.rows.length?"GMGN: частичная выборка":"GMGN: нет подтверждённых записей"].join(" · ");

@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_subscriber, get_current_superuser
+from app.api.v1.x_public_query import router as x_public_router
 from app.core.rate_limit import RateLimiterUnavailable
 from app.db.session import get_db
 from app.models.social_intelligence import TelegramMessage
@@ -516,7 +517,9 @@ async def public_telegram_query(
         raise HTTPException(status_code=403, detail="Same-origin request required")
     if not is_solana_address(mint):
         raise HTTPException(status_code=400, detail="Invalid Solana mint address")
-    code, report = await query_public_bridge(mint)
+    code, report = await query_public_bridge(
+        mint, request.headers.get("x-potapoff-tg-ticker-proof")
+    )
     return JSONResponse(report, status_code=code, headers={"Cache-Control": "private, no-store"})
 
 
@@ -590,3 +593,4 @@ def x_token_dossier(
         payload, headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
     )
 
+social_router.include_router(x_public_router)

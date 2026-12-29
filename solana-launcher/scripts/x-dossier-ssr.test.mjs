@@ -38,9 +38,9 @@ function moduleLoader(injectedSelection){
  }
  return read;
 }
-function render(raw,phase,selection=null){const read=moduleLoader(selection),{normalizeXDossier}=read(path.join(root,"lib/trade/x-dossier-view.ts")),Component=read(path.join(root,"components/trade/XIntelligencePanel.tsx")).default;
+function render(raw,phase,selection=null,live=null){const read=moduleLoader(selection),{normalizeXDossier}=read(path.join(root,"lib/trade/x-dossier-view.ts")),Component=read(path.join(root,"components/trade/XIntelligencePanel.tsx")).default;
  const data=raw===null?null:normalizeXDossier(raw,mint);
- const html=server.renderToStaticMarkup(React.createElement(Component,{mint,dossier:slot(phase,data),archive:slot(),telegram:slot(),chain:null,chainLoading:false,chainFailed:false}));
+ const html=server.renderToStaticMarkup(React.createElement(Component,{mint,dossier:slot(phase,data),archive:slot(),live:live?slot("partial",live):undefined,telegram:slot(),chain:null,chainLoading:false,chainFailed:false}));
  assert.ok(html.startsWith('<div class="workspace" data-tag="trade.analysis.x-intelligence"'));
  assert.ok(html.indexOf('aria-label="Общий вывод по X-анализу токена"')<html.indexOf("Авторы и досье"));
  return html;}
@@ -61,4 +61,11 @@ test("real SSR selected author dossier, proof URLs, stale acknowledged and no bu
 });
 test("real SSR X idle, empty, unavailable, cancelled retain conclusion and no fixture leak",()=>{
  for(const phase of ["idle","loading","unavailable","cancelled","empty"]){const html=render(phase==="empty"?emptyXDossier(mint):null,phase);assert.match(html,/Общий вывод по X-анализу токена/);assert.doesNotMatch(html,/fixture_x|NaN|Infinity/);}
+});
+
+test("real SSR X fresh exact evidence is first; ticker remains contextual",()=>{
+ const now="2026-12-30T00:00:00Z",live={version:1,mint,checkedAt:now,scope:"bounded_public_web_search",complete:false,archiveSaved:false,verifiedSession:true,ticker:"ZC",tickerVerified:true,fromCache:false,status:"evidence",rows:[{id:"123",url:"https://x.com/fixture/status/123",handle:"fixture",postedAt:now,kind:"exact_mint",visibility:"public_guest_verified"},{id:"124",url:"https://x.com/context/status/124",handle:"context",postedAt:now,kind:"ticker_context",visibility:"public_guest_verified"}]};
+ const html=render(null,"empty",null,live);assert.match(html,/Свежий публичный поиск подтвердил точный контракт/);
+ assert.match(html,/тикер, не доказательство токена/);assert.match(html,/https:\/\/x\.com\/fixture\/status\/123/);
+ assert.ok(html.indexOf("Общий вывод по X-анализу токена")<html.indexOf("Свежая публичная выборка X"));
 });

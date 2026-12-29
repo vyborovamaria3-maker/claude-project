@@ -1,5 +1,7 @@
 import type {KolResponse} from "@/components/trade/KolIntelligencePanel";
+import {normalizeTelegramLiveExtensions,type TelegramLiveExtensions} from "./telegram-live-extensions";
 import {normalizeTelegramArchive,publicPostUrl,type TelegramArchive} from "./telegram-archive-read";
+import {normalizeXLive,type XLiveReport} from "./x-live-view";
 import {normalizeXDossier,type XDossier} from "./x-dossier-view";
 import {normalizeTelegramDossier,type TelegramDossier} from "./telegram-dossier-view";
 import {rememberTgGraphReceipt,forgetTgGraphReceipt} from "./tg-observed-opt-in.mjs";
@@ -13,7 +15,7 @@ export type XRecordRow = {
 export type XArchive = {version:1;mint:string;provenance:"local_x_collector_archive";live:false;complete:false;riskClassificationAvailable:false;
   sampleCount:number;uniqueHandlesInSample:number;truncated:boolean;newestObservedAt:number|null;records:XRecordRow[];archiveStatus?:"evidence"|"empty";cached?:boolean;liveStatus?:"not_verified"};
 export type TgLiveSource={channel:string;status:string;checked:number;matching:number};
-export type TgLiveReport={status:string;mint:string;checked_at:string;verified_session:boolean;from_cache:boolean;full_telegram_coverage:false;archive_saved:false;
+export type TgLiveReport=TelegramLiveExtensions & {status:string;mint:string;checked_at:string;verified_session:boolean;from_cache:boolean;full_telegram_coverage:false;archive_saved:false;
   sources:TgLiveSource[];rows:{source_url:string;occurred_at:string}[]};
 
 export type LocalKolWindow = {buyers:number|null;sellers:number|null;buy_event_count:number|null;sell_event_count:number|null};
@@ -27,6 +29,7 @@ export type UnifiedValues = {
   telegramLive:TgLiveReport;
   twitter:XArchive;
   twitterDossier:XDossier;
+  twitterLive:XLiveReport;
   kol:UnifiedKolResponse;
 };
 const obj=(v:unknown):Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
@@ -112,7 +115,7 @@ export function normalizeTgReport(raw:unknown,mint:string):TgLiveReport{
     if(!url||!at||!Number.isFinite(Date.parse(at)))invalid();
     return {source_url:url,occurred_at:at};
   });
-  return {status,mint,checked_at:checkedAt,verified_session:v.verified_session,from_cache:v.from_cache,full_telegram_coverage:false,archive_saved:false,sources,rows};
+  return {...normalizeTelegramLiveExtensions(v),status,mint,checked_at:checkedAt,verified_session:v.verified_session,from_cache:v.from_cache,full_telegram_coverage:false,archive_saved:false,sources,rows};
 }
 function normalizeLocalKol(value:unknown):LocalKol|undefined{
  if(value===undefined)return undefined;
@@ -155,7 +158,7 @@ function normalizeKol(raw:unknown,mint:string):UnifiedKolResponse{
 }
 
 // Fetcher injection is only for local fixtures. Main user click starts exactly
-// these bounded local endpoints. No X live scraping / AI / market extra calls.
+// these bounded local endpoints. Live X is feature-gated and initiated only by this click; no AI.
 export function makeUnifiedLoaders(get:typeof fetch=fetch):SourceLoaders<UnifiedValues>{
   return {
     telegramArchive:ctx=>request(ctx,"/api/trade/social-token?"+new URLSearchParams({mint:ctx.mint,platform:"telegram",limit:"100"}),"GET",(raw)=>{
@@ -171,8 +174,9 @@ export function makeUnifiedLoaders(get:typeof fetch=fetch):SourceLoaders<Unified
       return request(ctx,"/api/trade/telegram-public-query?mint="+encodeURIComponent(ctx.mint),"POST",(raw,response)=>{
         const data=normalizeTgReport(raw,ctx.mint);
         if(!ctx.signal.aborted)rememberTgGraphReceipt(ctx.mint,response.headers.get("X-Potapoff-TG-Observation"));
-        const checked=data.verified_session&&data.sources.some(s=>s.status==="checked_bounded");
-        return {phase:!checked?"unavailable":data.rows.length===0?"empty":"partial",data,reason:checked?undefined:"unavailable"};
+        const checked=data.verified_session&&(data.sources.some(s=>s.status==="checked_bounded")||data.global_public?.status==="checked_bounded");
+        const evidence=data.rows.length+(data.global_public?.rows.length??0)+(data.ticker?.candidates.length??0);
+        return {phase:!checked?"unavailable":evidence===0?"empty":"partial",data,reason:checked?undefined:"unavailable"};
       },get);
     },
     twitter:ctx=>{
@@ -181,6 +185,11 @@ export function makeUnifiedLoaders(get:typeof fetch=fetch):SourceLoaders<Unified
         const data=normalizeXArchive(raw,ctx.mint);return {phase:data.records.length?"partial":"empty",data};
       },get);
     },
+    twitterLive:ctx=>request(ctx,"/api/trade/x-live?mint="+encodeURIComponent(ctx.mint),"POST",raw=>{
+      const data=normalizeXLive(raw,ctx.mint);
+      const phase=data.status==="evidence"?"partial":data.status==="empty"?"empty":"unavailable";
+      return {phase,data,reason:phase==="unavailable"?"unavailable":undefined};
+    },get),
     twitterDossier:ctx=>request(ctx,"/api/trade/x-dossier?mint="+encodeURIComponent(ctx.mint),"GET",raw=>{
       const data=normalizeXDossier(raw,ctx.mint);
       return {phase:data.status==="evidence"?"partial":data.status==="empty"?"empty":"unavailable",data,reason:data.status==="unavailable"?"unavailable":undefined};
@@ -197,3 +206,4 @@ export function makeUnifiedLoaders(get:typeof fetch=fetch):SourceLoaders<Unified
     },get),
   };
 }
+

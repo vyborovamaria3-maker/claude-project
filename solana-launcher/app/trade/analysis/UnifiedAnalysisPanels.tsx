@@ -115,7 +115,7 @@ export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevisio
   return (
     <div className="space-y-4" data-tag="trade.analysis.unified">
       {activeTab!=="overview" && activeTab!=="telegram" && activeTab!=="twitter" && <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Общий анализ — состояния источников" data-tag="trade.analysis.source-status">
-        {([["Блокчейн",analysisLoading?"Загрузка…":data?"Получена выборка.":"Результат не получен."],["Telegram",sourceStatusText(sources.slots.telegramLive)+" Архив: "+sourceStatusText(sources.slots.telegramArchive)+" Досье: "+sourceStatusText(sources.slots.telegramDossier)],["X / Twitter",sourceStatusText(sources.slots.twitter)+" Досье: "+sourceStatusText(sources.slots.twitterDossier)],["KOL / Smart Money",sourceStatusText(sources.slots.kol)]] as const).map(([label,text])=><div key={label} className="rounded-lg border border-bg-border p-3 text-xs" role="status"><strong>{label}</strong><p className="text-content-muted mt-1">{text}</p></div>)}
+        {([["Блокчейн",analysisLoading?"Загрузка…":data?"Получена выборка.":"Результат не получен."],["Telegram",sourceStatusText(sources.slots.telegramLive)+" Архив: "+sourceStatusText(sources.slots.telegramArchive)+" Досье: "+sourceStatusText(sources.slots.telegramDossier)],["X / Twitter","Свежий поиск: "+sourceStatusText(sources.slots.twitterLive)+" Архив: "+sourceStatusText(sources.slots.twitter)+" Досье: "+sourceStatusText(sources.slots.twitterDossier)],["KOL / Smart Money",sourceStatusText(sources.slots.kol)]] as const).map(([label,text])=><div key={label} className="rounded-lg border border-bg-border p-3 text-xs" role="status"><strong>{label}</strong><p className="text-content-muted mt-1">{text}</p></div>)}
       </section>}
 
       {chainView && <AnalysisCommandCenter mint={mint} overview={activeTab==="overview"} data={data} sources={sources} loading={analysisLoading} failed={chainFailed} onTab={onTab} marketData={marketSnapshot}
@@ -152,7 +152,7 @@ export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevisio
         {kolAiRequestId && kolAiReady && kol.data && <KolAiAnalysis mint={mint} sourceOverride={kol.data} requestId={kolAiRequestId} />}
       </section>
 
-      {activeTab === "twitter" && <AnalysisPanelBoundary key={mint + ":x-workspace"} label="X / Twitter"><XIntelligencePanel key={mint} mint={mint} archive={sources.slots.twitter} dossier={sources.slots.twitterDossier} telegram={sources.slots.telegramDossier} chain={data} chainLoading={analysisLoading} chainFailed={chainFailed}/></AnalysisPanelBoundary>}
+      {activeTab === "twitter" && <AnalysisPanelBoundary key={mint + ":x-workspace"} label="X / Twitter"><XIntelligencePanel key={mint} mint={mint} archive={sources.slots.twitter} dossier={sources.slots.twitterDossier} live={sources.slots.twitterLive} telegram={sources.slots.telegramDossier} chain={data} chainLoading={analysisLoading} chainFailed={chainFailed}/></AnalysisPanelBoundary>}
 
       {activeTab === "telegram" && <AnalysisPanelBoundary key={mint + ":telegram-workspace"} label="Telegram"><TelegramArchivePanel key={mint} mint={mint} archive={sources.slots.telegramArchive} live={sources.slots.telegramLive} dossier={sources.slots.telegramDossier} twitter={sources.slots.twitter} chain={data} chainLoading={analysisLoading} chainFailed={chainFailed} /></AnalysisPanelBoundary>}
       {activeTab==="ai" && <section data-tag="trade.analysis.shared-social">

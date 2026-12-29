@@ -152,7 +152,7 @@ function PriceSamplesChart({windows}:{windows:ObservedPriceWindow[]}){
 function PublicRows({rows}:{rows:ObservedPost[]}){
  if(!rows.length)return <p className={styles.small}>Проверяемых публичных ссылок пока нет.</p>;
  return <ul className={styles.posts}>{rows.map(row=><li key={row.url.toLowerCase()}><div className={styles.heading}><EvidenceLink url={row.url}>{row.handle} · открыть публикацию ↗</EvidenceLink><span className={styles.small}>{row.at?stamp(row.at):"Время не установлено"}{row.editedAt?" · время наблюдаемой редакции":""}</span></div>
- <div className={styles.chips}><Badge>{row.explicit===true?"Явный колл":"Упоминание"}</Badge>{row.editedAt&&<Badge tone="warn">Зафиксирована редакция</Badge>}{row.forwardedFrom&&<Badge>Пересылка из {row.forwardedFrom}</Badge>}{row.sources.map(source=><Badge key={source}>{source==="dossier"?"Досье":source==="archive"?"Архив":"Публичная проверка"}</Badge>)}</div>
+ <div className={styles.chips}><Badge>{row.explicit===true?"Явный колл":"Упоминание"}</Badge>{row.editedAt&&<Badge tone="warn">Зафиксирована редакция</Badge>}{row.forwardedFrom&&<Badge>Пересылка из {row.forwardedFrom}</Badge>}{row.sources.map(source=><Badge key={source}>{source==="dossier"?"Досье":source==="archive"?"Архив":source==="global_live"?"Глобальная бесплатная проверка":"Публичная проверка"}</Badge>)}</div>
  {row.excerpt&&<p className={styles.excerpt}>{row.excerpt}</p>}</li>)}</ul>;
 }
 function ChannelDetails({channel,id,onClose}:{channel:ChannelView;id:string;onClose:()=>void}){
@@ -186,7 +186,7 @@ function ChannelCards({channels,active,onSelect,panelId}:{channels:ChannelView[]
  </button>;})}</div>}
  </section>;
 }
-function SourceCoverage({mint,dossier,archive,live,chain,chainLoading,chainFailed,twitter}:Props){
+function SourceCoverage({dossier,archive,live,chain,chainLoading,chainFailed,twitter}:Props){
  const a=archive.data,l=live.data,d=dossier.data;
  const cached=(s:SourceSlot<unknown>)=>s.cached?" · из кэша":"";
  const sourceNote=(s:SourceSlot<unknown>)=>sourceStatusText(s)+(s.phase==="busy"&&s.retryAt?" Повторить после "+stamp(s.retryAt)+".":"");
@@ -202,7 +202,7 @@ function SourceCoverage({mint,dossier,archive,live,chain,chainLoading,chainFaile
  {d?.coverage.reason&&<p className={styles.small}>{d.coverage.reason}</p>}
  {d&&(d.coverage.historyTruncated||d.coverage.postTruncated)&&<p className={styles.notice}>Архивная история или список постов ограничен. Отсутствующие записи не считаются отрицательными.</p>}
  {a&&completed(archive)&&<p className={styles.small}>Фоновый архив: {a.running===true?"сбор активен":a.running===false?"не запущен":"неизвестно"}.{a.truncated?" Показана ограниченная выборка.":""} Архив и живая проверка — разные источники.</p>}
- <Disclosure title="Живая проверка: состояние каждого канала" note="Только ранее полученные данные"><TelegramLivePublicPanel mint={mint} source={live}/></Disclosure>
+
  </section>;
 }
 function FeatureTable({data,history}:{data:TelegramDossier|null;history:DossierHistory|null}){
@@ -261,6 +261,14 @@ export default function TelegramArchivePanel(props:Props){
  const pending=dossier.phase==="loading"||archive.phase==="loading"||live.phase==="loading";
  const first=data?.token.firstCallAt??null;
  const headline=confirmed?(first?"Есть наблюдаемый явный колл; репутация зависит от истории":"Есть публичные упоминания; явный колл не подтверждён"):hasEvidence?"Есть публичные ссылки; качество коллов пока не установлено":pending?"Проверяем Telegram-источники…":dossier.phase==="idle"&&archive.phase==="idle"&&live.phase==="idle"?"Запустите общий анализ токена": "Подтверждённых публичных записей в полученной выборке пока нет";
+ const liveData=completed(live)&&live.data?.mint===mint&&live.data.verified_session?live.data:null;
+ const localChecked=liveData?.sources.filter(s=>s.status==="checked_bounded").length??0;
+ const globalChecked=liveData?.global_public?.status==="checked_bounded";
+ const liveHits=new Set([...(liveData?.rows??[]),...(globalChecked?liveData!.global_public!.rows:[])].map(r=>r.source_url.toLowerCase())).size;
+ const contextual=liveData?.ticker?.candidates.length??0;
+ const currentHeadline=liveHits>0?"Свежая проверка: найдены точные публичные упоминания mint":
+    liveData&&(localChecked>0||globalChecked)?"Свежая ограниченная проверка завершена: точных совпадений пока нет":
+    live.phase==="loading"?"Проверяем свежие публичные источники Telegram…":headline;
  const story=confirmed?data!.token.summary:[];
  return <div className={styles.workspace} data-tag="trade.analysis.telegram-archive" aria-label="Telegram Intelligence">
  {/* This section is always first. It is never a disclosure, and stays above
@@ -269,9 +277,11 @@ export default function TelegramArchivePanel(props:Props){
  <div className={styles.heading}><div className={styles.kicker}>01 / ОБЩИЙ ВЫВОД ПО ТОКЕНУ · TELEGRAM</div><Badge tone="warn">Ограниченный охват</Badge></div>
  <div className={styles.verdictGrid}>
  <div aria-live="polite">
- <h2 className={styles.verdictTitle}>{headline}</h2>
+ <h2 className={styles.verdictTitle}>{currentHeadline}</h2>
+ {liveData&&<p className={styles.muted}>Свежая выборка · {stamp(liveData.checked_at)}: {localChecked} настроенных публичных каналов; {globalChecked?"глобальная бесплатная выборка проверена":"глобальная проверка не подтверждена"}. Точных ссылок: {liveHits}. {contextual>0?("Совпадений по тикеру: "+contextual+" (не доказательство mint)."):""} {liveData.from_cache?"Результат из ограниченного кэша.":""}</p>}
+ {story.length>0&&<p className={styles.small}>Отдельно: исторические сохранённые доказательства (не свежая проверка).</p>}
  <NoteList items={story}/>
- {hasEvidence&&!confirmed&&<p className={styles.muted}>Сохранено {observed.length} уникальных публичных ссылок из доступной проверки. Без подтверждённого досье нельзя судить о качестве источника, оригинальности или исторической результативности.</p>}
+ {hasEvidence&&!confirmed&&<p className={styles.muted}>Получено {observed.length} уникальных публичных точных ссылок из доступных источников. Без подтверждённого досье нельзя судить о качестве источника, оригинальности или исторической результативности.</p>}
  {!hasEvidence&&<p className={styles.muted}>Пустая или недоступная выборка не означает отсутствия интереса во всём Telegram. Сначала оцениваем покрытие, затем делаем выводы.</p>}
  <p className={styles.small}>Хронология — не причинность. Анализ не является рекомендацией купить токен.</p>
  </div>
@@ -282,6 +292,7 @@ export default function TelegramArchivePanel(props:Props){
  <Kpi label="Координация (эвристика)" value={data?.token.coordinationRisk!=null?count(data.token.coordinationRisk)+" / 100":"—"} note="Не вероятность сговора"/>
  </div></div>
  <NoteList items={data?.token.limitations??[]}/>
+ <TelegramLivePublicPanel mint={mint} source={live}/>
  </section>
  <ChannelCards channels={channels} active={focused?.handle??null} panelId={panelId} onSelect={handle=>setSelected(prev=>prev===handle?null:handle)}/>
  {focused&&<ChannelDetails key={focused.handle} channel={focused} id={panelId} onClose={()=>{const target=panelId+"-"+focused.handle.slice(1);setSelected(null);requestAnimationFrame(()=>document.getElementById(target)?.focus());}}/>}
@@ -323,3 +334,4 @@ export default function TelegramArchivePanel(props:Props){
  <p className={styles.small}>Показаны только сохранённые публичные данные с наблюдаемым происхождением. Никаких скрытых запросов, AI-вызовов или обхода ограничений источников. Все времена UTC.</p>
  </div>;
 }
+

@@ -79,7 +79,7 @@ function describeChain(rows:Trade[],d:AnalysisData|null,market:MarketFields|null
  return out;
 }
 type S=UnifiedValues;
-export function publicSources(mint:string,d:AnalysisData|null,x:S["twitter"]|null,a:S["telegramArchive"]|null,t:S["telegramLive"]|null){
+export function publicSources(mint:string,d:AnalysisData|null,x:S["twitter"]|null,a:S["telegramArchive"]|null,t:S["telegramLive"]|null,fresh:S["twitterLive"]|null=null){
  const xs=new Map<string,Post>(),ts=new Map<string,Post>();
  for(const r of (x?.records??[])){if(!validTweet(r.id)||r.publicUrl!=="https://x.com/i/web/status/"+r.id||classifyXArchiveRow(r)!=="archive_literal")continue;
  xs.set(r.id,{at:stamp(r.postedAt),who:username(r.handle),url:r.publicUrl,topic:null});}
@@ -89,8 +89,10 @@ export function publicSources(mint:string,d:AnalysisData|null,x:S["twitter"]|nul
   const words=publicExcerpt(r.text,mint,xs.has(r.tweetId));if(!words)continue;
   matchedCampaignIds.add(r.tweetId);xs.set(r.tweetId,{at:stamp(r.postedAt),who:username(r.author),topic:observedTopic(words),url:"https://x.com/i/web/status/"+r.tweetId});
  }
+ for(const row of fresh?.rows??[]){if(row.kind!=="exact_mint"||row.visibility!=="public_guest_verified"||!validTweet(row.id))continue;if(!xs.has(row.id))xs.set(row.id,{at:iso(row.postedAt),who:username(row.handle),url:row.url,topic:null});}
  const channels=new Set(t?.sources.filter(s=>s.status==="checked_bounded").map(s=>s.channel.toLowerCase())??[]);
  for(const r of t?.rows??[]){const u=publicPostUrl(r.source_url);if(!u)continue;const who="@"+new URL(u).pathname.split("/")[1].toLowerCase();if(channels.has(who))ts.set(u.toLowerCase(),{url:u,who,at:iso(r.occurred_at),topic:null});}
+ if(t?.global_public?.status==="checked_bounded")for(const r of t.global_public.rows){const u=publicPostUrl(r.source_url);if(!u)continue;const who="@"+new URL(u).pathname.split("/")[1].toLowerCase();if(!ts.has(u.toLowerCase()))ts.set(u.toLowerCase(),{url:u,who,at:iso(r.occurred_at),topic:null});}
  if(a?.kind==="records")for(const post of a.posts??[]){const u=publicPostUrl(post.url);if(!u)continue;const p=ts.get(u.toLowerCase());if(p&&typeof post.publicExcerpt==="string")p.topic=observedTopic(post.publicExcerpt);}
  return {x:[...xs.values()],tg:[...ts.values()],channels,matchedCampaignIds};
 }
@@ -103,7 +105,7 @@ function sourceLines(rows:Post[],name:"X"|"Telegram",contextCount:number){
  else out.push(line("Распространение",authors.length?"Пока подтверждён только один "+(name==="X"?"автор":"канал")+". На этой основе нельзя говорить о широкой поддержке.":"Подтверждён адрес в посте, но автор не установлен."));
  if(knownTimes.length>=2){
   const mins=Math.round((knownTimes[knownTimes.length-1]-knownTimes[0])/60000);
-  out.push(line("Хронология",mins===0?"Доступные метки времени попадают в одну минуту. Это может быть повтор сообщения, а не новая волна интереса.":"Между первым и последним подтверждённым постом выборки "+(mins<120?mins+" мин":mins<2880?fmt(mins/60)+" ч":fmt(mins/1440)+" дн.")+". Это период архива, не возраст кампании."));
+  out.push(line("Хронология",mins===0?"Доступные метки времени попадают в одну минуту. Это может быть повтор сообщения, а не новая волна интереса.":"Между первым и последним подтверждённым постом выборки "+(mins<120?mins+" мин":mins<2880?fmt(mins/60)+" ч":fmt(mins/1440)+" дн.")+". Это период доступной выборки, не возраст кампании."));
  }
  const topics=frequency(rows.map(r=>r.topic).filter((r):r is string=>!!r));if(topics.length)out.push(line("О чём пишут",topics.slice(0,2).map(([v,n])=>"«"+v+"»"+(n>1?" ("+n+" упоминания)":"")).join("; ")+". Выделено из доступных текстов; это не подтверждает заявление."));
  return out;
@@ -143,10 +145,11 @@ function nearestIndependent<T extends {at:number|null}>(a:T[],b:T[],independent:
 export function deeper(mint:string,data:AnalysisData|null,snap:SourceSnapshot<UnifiedValues>,market:MarketFields|null=null){
  const d=data?.mint===mint?data:null,s=snap.mint===mint?snap.slots:null;
  const x=scopeOk(s?.twitter.phase)&&s?.twitter.data?.mint===mint?s.twitter.data:null;
+ const fresh=scopeOk(s?.twitterLive?.phase)&&s?.twitterLive?.data?.mint===mint?s.twitterLive.data:null;
  const a=scopeOk(s?.telegramArchive.phase)?s?.telegramArchive.data??null:null;
  const t=scopeOk(s?.telegramLive.phase)&&s?.telegramLive.data?.verified_session&&s.telegramLive.data.mint===mint?s.telegramLive.data:null;
  const k=scopeOk(s?.kol.phase)&&s?.kol.data?.mint===mint?s.kol.data:null;
- const chain=chainRows(mint,d),publics=publicSources(mint,d,x,a,t),gm=describeSmart(k,mint);
+ const chain=chainRows(mint,d),publics=publicSources(mint,d,x,a,t,fresh),gm=describeSmart(k,mint);
  const contextual=(x?.records??[]).filter(r=>classifyXArchiveRow(r)!=="archive_literal").length;
  const notes={blockchain:describeChain(chain,d,market),twitter:sourceLines(publics.x,"X",contextual),telegram:sourceLines(publics.tg,"Telegram",0),kols:gm.notes};
  const ca=d?.campaignAssessment;

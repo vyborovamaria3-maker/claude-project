@@ -9,6 +9,7 @@ import re
 from typing import Any
 
 from app.services import telegram_spool_protocol as spool
+from app.services.telegram_ticker_proof import verify_ticker
 
 HANDLE = re.compile(r"@[A-Za-z][A-Za-z0-9_]{3,31}")
 POST = re.compile(r"https://t\.me/([A-Za-z][A-Za-z0-9_]{3,31})/([1-9][0-9]{0,15})")
@@ -44,7 +45,7 @@ def time_value(v: Any) -> str:
     return t.astimezone(dt.UTC).isoformat()
 
 
-def verify_report(raw: Any, mint: str) -> dict:
+def verify_report(raw: Any, mint: str, ticker_info=None, ticker_sent=False) -> dict:
     if (
         not isinstance(raw, dict)
         or raw.get("mint") != mint
@@ -138,7 +139,9 @@ def verify_report(raw: Any, mint: str) -> dict:
         not out_sources or any(s["status"] != "checked_bounded" for s in out_sources)
     ):
         raise ValueError("bad_source_status")
+    extensions = verify_extensions(raw, allowed, urls, ticker_info, ticker_sent)
     return {
+        **extensions,
         "status": raw["status"],
         "mint": mint,
         "scope": "configured_public_broadcasts_only",
@@ -152,7 +155,153 @@ def verify_report(raw: Any, mint: str) -> dict:
     }
 
 
-async def query_public_bridge(mint: str) -> tuple[int, dict]:
+def verify_extensions(raw, allowed, exact_urls, ticker_info, ticker_sent):
+    """Project only signed, identity-checked public evidence. Keep ambiguous
+    ticker candidates and global exact-mint evidence separate from old rows."""
+    source_map = {s["channel"][1:].lower(): s for s in raw["sources"]}
+    symbol = ticker_info[0] if ticker_info else None
+    if ticker_sent and raw.get("ticker") != symbol:
+        raise ValueError("ticker_mismatch")
+    if not ticker_sent and (raw.get("ticker") is not None or raw.get("ticker_candidates")):
+        raise ValueError("unexpected_ticker")
+    candidates = []
+    observed = {}
+    seen = set(exact_urls)
+    rows = raw.get("ticker_candidates", [])
+    if not isinstance(rows, list) or len(rows) > 20:
+        raise ValueError("bad_ticker_rows")
+    for row in rows:
+        url = row.get("source_url") if isinstance(row, dict) else None
+        match = POST.fullmatch(url) if isinstance(url, str) else None
+        if not (
+            ticker_sent
+            and match
+            and row.get("platform") == "telegram"
+            and row.get("evidence_kind") == "ambiguous_verified_ticker"
+            and match[1].lower() in allowed
+            and url.lower() not in seen
+            and row.get("source_channel_id") == allowed[match[1].lower()][0]
+        ):
+            raise ValueError("bad_ticker_row")
+        handle = match[1].lower()
+        seen.add(url.lower())
+        observed[handle] = observed.get(handle, 0) + 1
+        candidates.append(
+            {
+                "source_url": url,
+                "occurred_at": time_value(row.get("occurred_at")),
+                "evidence_kind": "ambiguous_verified_ticker",
+            }
+        )
+    for handle, (_, n_exact) in allowed.items():
+        s = source_map[handle]
+        checked = count(s.get("ticker_checked", 0), s["checked"])
+        matches = count(s.get("ticker_matching", 0), checked)
+        if observed.get(handle, 0) != matches or n_exact + matches > s["checked"]:
+            raise ValueError("ticker_count_mismatch")
+        if not ticker_sent and (checked or matches):
+            raise ValueError("unexpected_ticker_count")
+    status = (
+        raw.get("ticker_status", "unavailable")
+        if ticker_sent
+        else ("bridge_upgrade_required" if ticker_info else "ticker_unavailable")
+    )
+    if status not in {
+        "checked_bounded",
+        "partial",
+        "unavailable",
+        "bridge_upgrade_required",
+        "ticker_unavailable",
+    }:
+        raise ValueError("bad_ticker_status")
+    global_raw = raw.get("global")
+    global_report = {"status": "unsupported", "quota": None, "rows": [], "checked": 0}
+    if global_raw is not None:
+        if not isinstance(global_raw, dict):
+            raise ValueError("bad_global_report")
+        gstatus = global_raw.get("status")
+        if gstatus not in {
+            "disabled",
+            "unsupported",
+            "quota_unavailable",
+            "free_quota_unavailable",
+            "checked_bounded",
+            "invalid_response",
+            "rate_limited",
+            "transport_unavailable",
+            "telegram_rejected",
+        }:
+            raise ValueError("bad_global_status")
+        checked = count(global_raw.get("checked"), 10)
+        g_rows = global_raw.get("rows")
+        if not isinstance(g_rows, list) or len(g_rows) > checked:
+            raise ValueError("bad_global_rows")
+        quota = global_raw.get("quota")
+        clean_quota = None
+        if quota is not None:
+            if not isinstance(quota, dict) or type(quota.get("query_is_free")) is not bool:
+                raise ValueError("bad_global_quota")
+            total = count(quota.get("total_daily"), 100000)
+            remains = count(quota.get("remaining"), total)
+            wait = quota.get("wait_till")
+            if wait is not None:
+                wait = count(wait, 4102444800)
+            clean_quota = {
+                "total_daily": total,
+                "remaining": remains,
+                "query_is_free": quota["query_is_free"],
+                "wait_till": wait,
+            }
+        if gstatus == "checked_bounded":
+            if clean_quota is None or raw["verified_session"] is not True:
+                raise ValueError("bad_global_session")
+        elif g_rows or checked:
+            raise ValueError("bad_global_failure")
+        clean_rows = []
+        seen_global = set()
+        for row in g_rows:
+            url = row.get("source_url") if isinstance(row, dict) else None
+            if not (
+                isinstance(url, str)
+                and POST.fullmatch(url)
+                and url.lower() not in seen_global
+                and row.get("platform") == "telegram"
+                and row.get("evidence_kind") == "exact_public_text"
+                and row.get("public_broadcast_verified") is True
+                and type(row.get("source_channel_id")) is int
+                and 0 < row["source_channel_id"] < 2**63
+            ):
+                raise ValueError("bad_global_row")
+            seen_global.add(url.lower())
+            clean_rows.append(
+                {
+                    "source_url": url,
+                    "occurred_at": time_value(row.get("occurred_at")),
+                    "evidence_kind": "exact_public_text",
+                }
+            )
+        global_report = {
+            "status": gstatus,
+            "quota": clean_quota,
+            "rows": clean_rows,
+            "checked": checked,
+            "checked_at": time_value(global_raw.get("checked_at"))
+            if gstatus == "checked_bounded"
+            else None,
+        }
+    return {
+        "ticker": {
+            "status": status,
+            "symbol": symbol,
+            "metadata_source": "dexscreener-exact-solana-base-pair" if ticker_info else None,
+            "metadata_at_ms": ticker_info[1] if ticker_info else None,
+            "candidates": candidates,
+        },
+        "global_public": global_report,
+    }
+
+
+async def query_public_bridge(mint: str, ticker_proof: str | None = None) -> tuple[int, dict]:
     bearer = os.environ.get("TG_PUBLIC_BRIDGE_BEARER", "")
     mode = os.environ.get("TG_PUBLIC_BRIDGE_TRANSPORT", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,100}", bearer):
@@ -162,12 +311,22 @@ async def query_public_bridge(mint: str) -> tuple[int, dict]:
         if root != "/run/potapoff-tg-spool":
             return 503, {"error": "public_bridge_not_configured"}
 
+        ticker_info = verify_ticker(mint, ticker_proof)
+
         def exchange():
-            ident, end = spool.request(root, bearer, mint)
-            return spool.await_response(root, bearer, ident, mint, end, seconds=40)
+            ticker_sent = False
+            if ticker_info:
+                try:
+                    state = spool.read_status(root, bearer)
+                    ticker_sent = state.get("ticker_query") is True
+                except (ValueError, OSError, TypeError):
+                    pass
+            ident, end = spool.request(root, bearer, mint, ticker_info[0] if ticker_sent else None)
+            code, raw = spool.await_response(root, bearer, ident, mint, end, seconds=40)
+            return code, raw, ticker_sent
 
         try:
-            code, raw = await asyncio.wait_for(asyncio.to_thread(exchange), timeout=41)
+            code, raw, ticker_sent = await asyncio.wait_for(asyncio.to_thread(exchange), timeout=41)
             if code == 429:
                 retry = raw.get("retry_after_seconds", 60)
                 return 429, {
@@ -178,7 +337,7 @@ async def query_public_bridge(mint: str) -> tuple[int, dict]:
                 }
             if code != 200:
                 return 503, {"error": "public_bridge_unavailable"}
-            return 200, verify_report(raw, mint)
+            return 200, verify_report(raw, mint, ticker_info, ticker_sent)
         except (TimeoutError, OSError, ValueError, TypeError, AttributeError, KeyError):
             return 503, {"error": "public_bridge_unavailable"}
     return 503, {"error": "public_bridge_not_configured"}
