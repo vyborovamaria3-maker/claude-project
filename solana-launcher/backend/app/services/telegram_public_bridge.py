@@ -321,7 +321,10 @@ async def query_public_bridge(mint: str, ticker_proof: str | None = None) -> tup
                     ticker_sent = state.get("ticker_query") is True
                 except (ValueError, OSError, TypeError):
                     pass
-            ident, end = spool.request(root, bearer, mint, ticker_info[0] if ticker_sent else None)
+            if ticker_sent and ticker_info:
+                ident, end = spool.request(root, bearer, mint, ticker_info[0])
+            else:
+                ident, end = spool.request(root, bearer, mint)
             code, raw = spool.await_response(root, bearer, ident, mint, end, seconds=40)
             return code, raw, ticker_sent
 

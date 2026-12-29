@@ -87,10 +87,13 @@ try{
   const xlive=base+"/api/trade/x-live?mint="+TARGET,tglive=base+"/api/trade/telegram-public-query?mint="+TARGET;
   async function liveCheck(url,status,token,ip,bodyCheck,site="same-origin"){
     const r=await fetch(url,{method:"POST",headers:{...(token?{authorization:"Bearer "+token}:{}),origin:base,"sec-fetch-site":site,"x-real-ip":"192.0.2."+ip},signal:AbortSignal.timeout(45000)});
-    assert.equal(r.status,status,url);const body=await r.json();bodyCheck?.(body);count++;
+    const body=await r.json();const reason=typeof body?.error==="string"&&/^[a-z_]{1,60}$/.test(body.error)?body.error:"fixture_status";
+    assert.equal(r.status,status,url+" "+reason);bodyCheck?.(body);count++;
   }
   await liveCheck(xlive,401,null,11);await liveCheck(xlive,403,expired,12);
   await liveCheck(xlive,401,stale,13);await liveCheck(xlive,403,active,14,null,"cross-site");
+  const bodyDenied=await fetch(xlive,{method:"POST",body:"{}",headers:{authorization:"Bearer "+active,origin:base,"sec-fetch-site":"same-origin","x-real-ip":"192.0.2.19"}});
+  assert.equal(bodyDenied.status,400,"X live rejects nonempty request body");count++;
   await liveCheck(xlive,200,active,15,raw=>{const d=normalizeXLive(raw,TARGET);assert.equal(d.status,"evidence");assert.equal(d.rows[0].kind,"exact_mint");assert.equal(d.complete,false);});
   await liveCheck(tglive,401,null,16);await liveCheck(tglive,401,stale,17);
   await liveCheck(tglive,200,active,18,d=>{assert.equal(d.rows.length,0);assert.equal(d.global_public.rows.length,1);assert.equal(d.full_telegram_coverage,false);assert.equal(d.archive_saved,false);});

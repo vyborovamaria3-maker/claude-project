@@ -17,8 +17,14 @@ export async function POST(req:NextRequest){
  catch{return deny(403,"same_origin_required");}
  const params=req.nextUrl.searchParams,mint=params.get("mint")||"";
  try{if([...params.keys()].length!==1||new PublicKey(mint).toBase58()!==mint)return deny(400,"invalid_mint");}catch{return deny(400,"invalid_mint");}
- if(req.body!==null||req.headers.get("content-length")&&req.headers.get("content-length")!=="0")return deny(400,"body_not_allowed");
+ const length=req.headers.get("content-length");
+ if((length!==null&&length!=="0")||req.headers.has("transfer-encoding"))return deny(400,"body_not_allowed");
  const authorized=await requireProdAuth(req,true);if(authorized)return authorized;
+ // Next may supply an empty ReadableStream even for a bodyless POST.
+ // Reject actual bytes, rather than incorrectly rejecting the stream object.
+ if(req.body){const reader=req.body.getReader();try{
+  const first=await reader.read();if(!first.done){await reader.cancel();return deny(400,"body_not_allowed");}
+ }finally{reader.releaseLock();}}
  if(!checkRateLimit("x-live:"+getClientIp(req),1,60).success)return deny(429,"collector_cooldown");
  try{
   const base=new URL(getBackendBaseUrl());

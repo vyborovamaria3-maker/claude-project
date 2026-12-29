@@ -517,9 +517,11 @@ async def public_telegram_query(
         raise HTTPException(status_code=403, detail="Same-origin request required")
     if not is_solana_address(mint):
         raise HTTPException(status_code=400, detail="Invalid Solana mint address")
-    code, report = await query_public_bridge(
-        mint, request.headers.get("x-potapoff-tg-ticker-proof")
-    )
+    ticker_proof = request.headers.get("x-potapoff-tg-ticker-proof")
+    if ticker_proof:
+        code, report = await query_public_bridge(mint, ticker_proof)
+    else:
+        code, report = await query_public_bridge(mint)
     return JSONResponse(report, status_code=code, headers={"Cache-Control": "private, no-store"})
 
 
