@@ -10,6 +10,8 @@ import { summarizeKolRows, type AnalysisTab } from "@/lib/trade/unified-analysis
 import type { AnalysisData } from "./page";
 import {finiteDisplayNumber, formatDisplayCount} from "@/lib/trade/display-number";
 import AnalysisPanelBoundary from "./AnalysisPanelBoundary";
+import AnalysisCommandCenter from "./AnalysisCommandCenter";
+import type {MarketFields} from "@/lib/trade/command-center-market";
 
 function Loading() {
   return <div className="glass rounded-2xl border border-bg-border p-6 text-sm text-content-muted">Загружаю раздел…</div>;
@@ -33,6 +35,8 @@ type Props = {
   activeTab: AnalysisTab;
   analysisRevision: number;
   analysisLoading: boolean;
+  chainFailed: boolean;
+  onTab: (tab: AnalysisTab) => void;
   sources:SourceSnapshot<UnifiedValues>;
   data: AnalysisData | null;
   results: ReactNode;
@@ -94,31 +98,29 @@ function KolOverviewCard({ state }: { state: KolState }) {
 // This component is keyed by the committed mint, never by the selected tab.
 // The chain stream itself belongs to TradeAnalysisPage. Each requested source
 // retains its response across mode switches; new mint cancels old work.
-export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevision, analysisLoading, sources, data, results }: Props) {
+export default function UnifiedAnalysisPanels({ mint, activeTab, analysisRevision, analysisLoading, chainFailed, onTab, sources, data, results }: Props) {
   
+  const [marketSnapshot,setMarketSnapshot]=useState<MarketFields|null>(null);
   const chainView = activeTab === "overview" || activeTab === "blockchain";
-  const [seenChain, setSeenChain] = useState(chainView);
   const [seenBlockchain, setSeenBlockchain] = useState(activeTab === "blockchain");
   const kol:KolState={data:sources.slots.kol.data,loading:sources.slots.kol.phase==="loading",error:sources.slots.kol.reason?sourceStatusText(sources.slots.kol):null};
   const [kolAiRequestId, setKolAiRequestId] = useState<string|null>(null);
   useEffect(() => {
-    if (chainView) setSeenChain(true);
     if (activeTab === "blockchain") setSeenBlockchain(true);
-  }, [chainView, activeTab]);
+  }, [activeTab]);
   useEffect(()=>setKolAiRequestId(null),[analysisRevision]);
   const kolAiReady = Boolean(kol.data?.available && kol.data.configured && !kol.data.stale && !kol.data.errors?.length && Number.isSafeInteger(kol.data.fetchedAt) && (kol.data.kolTrades.length || kol.data.smartMoneyTrades.length));
   return (
     <div className="space-y-4" data-tag="trade.analysis.unified">
-      <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Общий анализ — состояния источников" data-tag="trade.analysis.source-status">
+      {activeTab!=="overview" && <section className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Общий анализ — состояния источников" data-tag="trade.analysis.source-status">
         {([["Блокчейн",analysisLoading?"Загрузка…":data?"Получена выборка.":"Результат не получен."],["Telegram",sourceStatusText(sources.slots.telegramLive)+" Архив: "+sourceStatusText(sources.slots.telegramArchive)],["X / Twitter",sourceStatusText(sources.slots.twitter)],["KOL / Smart Money",sourceStatusText(sources.slots.kol)]] as const).map(([label,text])=><div key={label} className="rounded-lg border border-bg-border p-3 text-xs" role="status"><strong>{label}</strong><p className="text-content-muted mt-1">{text}</p></div>)}
-      </section>
+      </section>}
 
-      {chainView && <div className="space-y-4" data-tag="trade.analysis.market">
-        <AnalysisPanelBoundary key={mint + ":chart"} label="График"><PumpFunChart mint={mint} showBottomTabs={false} /></AnalysisPanelBoundary>
-        <AnalysisPanelBoundary key={mint + ":info"} label="Данные токена"><TokenInfo mint={mint} /></AnalysisPanelBoundary>
-      </div>}
+      {chainView && <AnalysisCommandCenter mint={mint} overview={activeTab==="overview"} data={data} sources={sources} loading={analysisLoading} failed={chainFailed} onTab={onTab} marketData={marketSnapshot}
+        chart={<AnalysisPanelBoundary key={mint + ":chart"} label="График"><PumpFunChart mint={mint} showBottomTabs={false} /></AnalysisPanelBoundary>}
+        market={<AnalysisPanelBoundary key={mint + ":info"} label="Данные токена"><TokenInfo mint={mint} compact={activeTab==="overview"} onMarket={setMarketSnapshot} /></AnalysisPanelBoundary>}/>}
 
-      {(seenChain || chainView) && <section hidden={!chainView} className={chainView ? "space-y-4" : undefined} data-tag="trade.analysis.tab.overview">
+      {(seenBlockchain || activeTab === "blockchain") && <section hidden={activeTab !== "blockchain"} className={activeTab === "blockchain" ? "space-y-4" : undefined} data-tag="trade.analysis.chain-details">
         <div className="grid gap-4 xl:grid-cols-[0.85fr_1.15fr]">
           <div className="min-w-0"><AnalysisPanelBoundary key={mint + ":dev"} label="DEV"><DevAnalysis mint={mint} /></AnalysisPanelBoundary></div>
           <KolOverviewCard state={kol} />
