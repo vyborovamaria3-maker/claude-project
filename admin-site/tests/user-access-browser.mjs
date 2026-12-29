@@ -48,6 +48,7 @@ try {
   }, id);
   await page.addScriptTag({ content: await staticFile("security-ui-v7.js") });
   await page.addScriptTag({ content: await staticFile("app.js") });
+  await page.getByText("Состояние баз", { exact: true }).waitFor();
   await page.getByText("Users", { exact: true }).click();
   const disable = page.getByRole("button", { name: "Отключить", exact: true });
   await disable.waitFor();

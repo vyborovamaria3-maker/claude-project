@@ -1,15 +1,16 @@
+import asyncio
+import os
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import jwt
 import pytest
-from sqlalchemy import select
-
 from app.api.v1.web_subscription_renewal_auth import AUD, ISS, RENEW_COOKIE, TTL
 from app.core.security import create_access_token, get_password_hash
 from app.core.user_access import generation_matches
 from app.models.auth_log import AuthLog
 from app.models.user import User
+from sqlalchemy import select
 
 KEY = "test-user-access-key-" + "c" * 36
 PW = "x" * 32
@@ -128,9 +129,8 @@ async def test_renewal_cookie_cannot_resurrect(client, test_app, monkeypatch):
     monkeypatch.setenv("POTAPOFF_WEB_SUBSCRIPTION_ORIGIN", ORIGIN)
     # A test-only endpoint mounts the real checkout authorization dependency,
     # independent of feature pricing/payment verifier configuration.
-    from fastapi import Depends
-
     from app.api.v1.web_subscription_renewal_auth import get_checkout_user
+    from fastapi import Depends
 
     @test_app.get("/test-renewal")
     async def probe(user=Depends(get_checkout_user)):
@@ -193,3 +193,53 @@ async def test_protect_disabled_identity_and_wallet_nonce(client, test_app, monk
         assert src is not None and dst is not None
         with pytest.raises(ValueError):
             merge_user_records(dst, src)
+
+
+@pytest.mark.asyncio
+async def test_real_postgres_concurrent_generation_cas(test_app, monkeypatch):
+    """Two independent transactions contend for the same synthetic account."""
+    if os.getenv("POTAPOFF_ACCESS_TEST_POSTGRES") != "1":
+        pytest.skip("isolated PostgreSQL fixture not enabled")
+    from app.main import create_app
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    dsn = "postgresql+asyncpg://fixture:fixture@127.0.0.1:5432/fixture"
+    schema = "access_race_" + uuid4().hex
+    management = create_async_engine(dsn)
+    async with management.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    engine = create_async_engine(dsn, connect_args={"server_settings": {"search_path": schema}})
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(User.__table__.create)
+            await conn.run_sync(AuthLog.__table__.create)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        cfg = test_app.state.settings
+        monkeypatch.setattr(cfg, "user_access_admin_key", KEY)
+        app = create_app(settings=cfg, engine=engine, sessionmaker=sessions)
+        uid, _, _ = await make_user(app)
+        path = f"/api/v1/users/admin/{uid}/access"
+        key = {"X-User-Access-Admin-Key": KEY}
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as api:
+            outcomes = await asyncio.gather(*[
+                api.put(path, json=body(False, True, 0), headers=key)
+                for _ in range(2)
+            ])
+        assert sorted(response.status_code for response in outcomes) == [200, 409]
+        async with sessions() as session:
+            user = await session.get(User, uid)
+            assert user is not None
+            assert not user.is_active and user.auth_generation == 1
+            logs = (await session.scalars(
+                select(AuthLog).where(AuthLog.user_id == uid)
+            )).all()
+            assert [log.event_type for log in logs] == ["account_disabled"]
+    finally:
+        await engine.dispose()
+        async with management.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        await management.dispose()
