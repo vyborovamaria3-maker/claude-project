@@ -17,13 +17,15 @@ try {
     await page.waitForLoadState("load");
     let requestedMint = null;
     let analysisRequests = 0;
+    let dossierRequests=0;
     // Keep the entire fixture local. All non-analysis trade sources report
     // unavailable, so no provider or paid AI result is required by this test.
     await page.route(url => url.pathname.startsWith("/api/trade/") &&
-      url.pathname !== "/api/trade/analyze-stream", route => route.fulfill({
-      status: 503, contentType: "application/json",
-      body: JSON.stringify({error:"offline_fixture_source_unavailable"}),
-    }));
+      url.pathname !== "/api/trade/analyze-stream", route => {
+      const u=new URL(route.request().url());
+      if(u.pathname==="/api/trade/dev-history"&&u.searchParams.get("view")==="dossier")dossierRequests++;
+      return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"offline_fixture_source_unavailable"})});
+    });
     const fixtures = ["5", "6", "7"].map(c => c.repeat(32));
     const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
     const now = Math.floor(Date.now()/1000);
@@ -78,11 +80,29 @@ try {
     await report.getByText(/Блокчейн: 137 подписей/).waitFor({state:"visible"});
     await report.getByText("Кошельки и качество входов", {exact:true}).click();
     await report.getByRole("link",{name:/55555…5555/}).waitFor({state:"visible"});
-    // The old statistics remain available in the blockchain detail tab.
+    // The evidence-first workspace opens on wallet profiles. All observed wallets
+    // and the old detailed trade statistics remain accessible without new streams.
     await page.getByRole("button",{name:"Подробнее: Блокчейн"}).click();
     await page.waitForURL(url => url.searchParams.get("mint") === MINT &&
       url.searchParams.get("tab") === "blockchain");
-    await page.getByRole("button", { name: /Trades\s+137\b/ })
+    const chain=page.locator('[data-tag="trade.analysis.tab.blockchain"]');
+    await chain.getByRole("heading",{name:"Кто стоит за сделками"}).waitFor({state:"visible"});
+    assert.equal(await chain.getByRole("tab",{name:"Профили кошельков"}).getAttribute("aria-selected"),"true");
+    assert.equal(await chain.locator('[data-tag="trade.analysis.wallet-profile"]').count(),3);
+    await chain.getByText("137 валидных отображаемых операций",{exact:true}).waitFor({state:"visible"});
+    const participants=chain.locator('[data-tag="trade.analysis.wallet-table"]');
+    assert.equal(await participants.evaluate(e=>e.open),false,"Full wallet table must start collapsed");
+    await participants.locator("summary").press("Enter");
+    assert.equal(await participants.evaluate(e=>e.open),true);
+    assert.equal(await participants.locator("tbody tr").count(),3);
+    await participants.locator("summary").press("Enter");
+    assert.equal(await participants.evaluate(e=>e.open),false);
+    assert.equal(dossierRequests,0,"Opening wallets must not request the DEV archive");
+    await chain.getByRole("tab",{name:"DEV · досье"}).click();
+    await chain.getByText(/Локальный DEV-архив не вернул проверяемый ответ/).waitFor({state:"visible"});
+    assert.equal(dossierRequests,1,"DEV archive is requested explicitly, exactly once");
+    await chain.getByRole("tab",{name:"Транзакции",exact:true}).click();
+    await chain.getByRole("button", { name: /Trades\s+137\b/ })
       .waitFor({ state: "visible" });
     assert.equal(analysisRequests,1,"Opening details must use the existing analysis, without a new stream");
 
