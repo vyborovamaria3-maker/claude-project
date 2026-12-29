@@ -22,6 +22,7 @@ from app.api.deps import SESSION_COOKIE, get_current_user, oauth2_scheme
 from app.api.v1.auth import _rate_limit
 from app.core.rate_limit import make_limit_key
 from app.core.security import pwd_context, verify_password
+from app.core.user_access import generation_matches
 from app.db.session import get_db
 from app.middleware.client_ip import get_client_ip
 from app.models.user import User
@@ -105,6 +106,7 @@ async def renewal_login(
             "iss": ISS,
             "scope": "renew",
             "sub": str(user.id),
+            "auth_generation": user.auth_generation,
             "iat": now,
             "nbf": now,
             "exp": now + TTL,
@@ -164,6 +166,6 @@ async def get_checkout_user(
     except (jwt.PyJWTError, ValueError, TypeError, KeyError):
         raise unauth from None
     user = await get_user_by_id(session, uid)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not generation_matches(claims, user.auth_generation):
         raise unauth
     return user

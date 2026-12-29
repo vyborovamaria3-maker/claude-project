@@ -25,6 +25,7 @@ from .x_collector_admin import build_x_collector_router
 from .fomo_evaluation import build_fomo_evaluation_router
 from .author_outcomes import build_author_outcomes_router
 from .subscription_admin import build_subscription_admin_router
+from .user_access_admin import build_user_access_router
 from . import security_v2
 from .services import TELEGRAM_TABLES
 from .task_queue import AdminTaskQueue
@@ -192,6 +193,7 @@ def create_app() -> FastAPI:
     app.include_router(build_analysis_editor_router())
     app.include_router(build_intelligence_router())
     app.include_router(build_subscription_admin_router())
+    app.include_router(build_user_access_router())
     app.include_router(build_x_collector_router())
     app.include_router(build_fomo_evaluation_router())
     app.include_router(build_author_outcomes_router())

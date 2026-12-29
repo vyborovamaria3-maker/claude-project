@@ -135,6 +135,8 @@ services:
       REQUIRE_SUBSCRIPTION_INTERNAL_KEY: "true"
       SUBSCRIPTION_ADMIN_KEY: ${SUBSCRIPTION_ADMIN_KEY:-}
       REQUIRE_SUBSCRIPTION_ADMIN_KEY: "true"
+      USER_ACCESS_ADMIN_KEY: ${USER_ACCESS_ADMIN_KEY:-}
+      USER_ACCESS_PROTECTED_IDS: ${USER_ACCESS_PROTECTED_IDS:-}
     # Production migrations are owned by deploy-production.sh. Overriding the
     # image CMD keeps rollback compatible after a newer Alembic revision has
     # already been recorded in the database.

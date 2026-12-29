@@ -18,13 +18,15 @@ def get_password_hash(password: str) -> str:
 
 
 def create_access_token(
-    *, subject: str, settings: Settings, expires_delta: timedelta | None = None
+    *, subject: str, settings: Settings, expires_delta: timedelta | None = None,
+    auth_generation: int = 0,
 ) -> str:
     expire = datetime.now(UTC) + (
         expires_delta or timedelta(minutes=settings.access_token_expire_minutes)
     )
     payload = {
         "sub": subject,
+        "auth_generation": auth_generation,
         "exp": int(expire.timestamp()),
         "iat": int(datetime.now(UTC).timestamp()),
         "jti": str(uuid4()),

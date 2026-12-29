@@ -8,6 +8,7 @@ from jwt.exceptions import InvalidTokenError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.core.user_access import generation_matches
 from app.db.session import get_db
 from app.models.user import User
 from app.services.users import get_user_by_id
@@ -47,7 +48,7 @@ async def get_current_user(
         raise credentials_exception from None
 
     user = await get_user_by_id(session, user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not generation_matches(payload, user.auth_generation):
         raise credentials_exception
     return user
 

@@ -222,6 +222,8 @@ class Settings(BaseSettings):
     # The main admin gets its own key. It can update subscription settings but
     # is never injected into the public-facing Next.js application container.
     subscription_admin_key: str = Field(default="", alias="SUBSCRIPTION_ADMIN_KEY")
+    user_access_admin_key: str = Field(default="", alias="USER_ACCESS_ADMIN_KEY")
+    user_access_protected_ids: str = Field(default="", alias="USER_ACCESS_PROTECTED_IDS")
     # Only the API process needs the checkout/admin credentials. Worker
     # processes can keep these false and start without receiving either key.
     require_subscription_internal_key: bool = Field(

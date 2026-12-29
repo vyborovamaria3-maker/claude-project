@@ -402,7 +402,37 @@ def can_merge_accounts(source: User, target: User) -> bool:
     return source_identity_count <= 1 and target_identity_count >= 1
 
 
+async def lock_link_accounts(
+    session: AsyncSession, target: User, source: User | None,
+) -> tuple[User, User | None]:
+    """Serialize identity merges with account access changes."""
+    target_id = target.id
+    generation = target.auth_generation
+    source_id = source.id if source is not None else None
+    ids = {target_id}
+    if source_id is not None:
+        ids.add(source_id)
+    rows = (await session.scalars(
+        select(User).where(User.id.in_(ids)).order_by(User.id)
+        .with_for_update().execution_options(populate_existing=True)
+    )).all()
+    locked = {user.id: user for user in rows}
+    current = locked.get(target_id)
+    candidate = locked.get(source_id) if source_id is not None else None
+    if (
+        current is None or not current.is_active or current.auth_generation != generation
+        or (source_id is not None and (candidate is None or not candidate.is_active))
+    ):
+        raise ValueError("Account state changed")
+    return current, candidate
+
+
 def merge_user_records(target: User, source: User) -> User:
+    if (
+        not target.is_active or not source.is_active or source.is_superuser
+        or (source.auth_generation or 0) > 0
+    ):
+        raise ValueError("Protected or inactive account cannot be merged")
     for field in (
         "email",
         "full_name",
@@ -438,5 +468,8 @@ async def issue_token_for_user(
     session: AsyncSession, user: User, settings: Settings
 ) -> LoginResult:
     expires = timedelta(minutes=settings.access_token_expire_minutes)
-    token = create_access_token(subject=str(user.id), settings=settings, expires_delta=expires)
+    token = create_access_token(
+        subject=str(user.id), settings=settings, expires_delta=expires,
+        auth_generation=user.auth_generation,
+    )
     return LoginResult(user=user, access_token=token, expires_in=int(expires.total_seconds()))

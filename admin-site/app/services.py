@@ -5,6 +5,7 @@ from typing import Any
 
 from .config import LogConfig
 from .database import DataSource, SourceRegistry
+from .user_access_policy import canonical_account
 
 USER_TABLES = {"user", "users", "app_users", "telegram_users", "clients"}
 BLOCKCHAIN_TABLES = [
@@ -104,6 +105,7 @@ def _normalize_user(source: DataSource, table: str, row: dict[str, Any]) -> dict
         "last_login_at": _first(row, ("lastLoginAt", "last_login_at")),
         "subscription_expires_at": _first(row, ("subscriptionEnd", "subscription_expires_at", "endsAt")),
         "active": _first(row, ("isActive", "is_active", "status")),
+        "access_control": canonical_account(source, table, row),
         "raw": row,
     }
 
