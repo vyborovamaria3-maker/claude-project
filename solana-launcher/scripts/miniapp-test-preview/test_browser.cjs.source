@@ -28,7 +28,7 @@ const api=http.createServer((q,s)=>{
    if(body.initData!==fixtureInit){calls.invalid++;return out(403,{});}
    if(q.url==="/api/miniapp/verify-session"){calls.verify++;return out(200,{verified:true});}
    if(q.url==="/api/miniapp/create-invoice"&&body.method==="DEMO"&&body.login==="fixture_only"){
-      calls.issue++;return out(200,{mode:"DEMO",status:"paid",login:body.login,password:fixturePassword,payload,subscriptionExpiresAt:"2026-12-30T00:00:00Z",handoffAvailable:true});
+      calls.issue++;return setTimeout(()=>out(200,{mode:"DEMO",status:"paid",login:body.login,password:fixturePassword,payload,subscriptionExpiresAt:"2026-12-30T00:00:00Z",handoffAvailable:true}),1400);
    }
    calls.invalid++;return out(403,{});
  });
@@ -109,8 +109,21 @@ Object.assign(uiEnv,{NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",POTAPOFF_
      }
    }
    await resize();
+   const animated=page.locator("[data-access-phase]");
+   assert.equal(await animated.getAttribute("data-access-phase"),"ready");
+   assert.equal(await animated.locator("[data-access-tick]").count(),7);
+   assert.equal(await animated.isEnabled(),true);
+   await page.emulateMedia({reducedMotion:"no-preference"});
    await page.getByRole("button",{name:"Try for free · 7 days"}).click();
+   await page.waitForFunction(()=>document.querySelector("[data-access-phase=pending]")?.getAttribute("aria-busy")==="true");
+   assert.equal(await animated.isDisabled(),true);
+   await page.waitForFunction(()=>{const b=document.querySelector("[data-access-phase=pending]");return b && Number(b.style.getPropertyValue("--middle"))>.9;});
+   assert.equal(await page.locator("#miniapp-password").inputValue(),"");
    await page.getByText("Save your password",{exact:true}).waitFor();
+   await page.waitForFunction(()=>{const b=document.querySelector("[data-access-phase=success]");return b && b.style.getPropertyValue("--done")==="1" && b.style.getPropertyValue("--reveal")==="0%";});
+   assert.equal(await animated.getAttribute("aria-label"),"Access granted");assert.equal(await animated.isDisabled(),true);
+   await page.emulateMedia({reducedMotion:"reduce"});
+   await page.waitForFunction(()=>{const b=document.querySelector("[data-access-phase=success]");return b && b.style.getPropertyValue("--flash")==="0" && b.style.getPropertyValue("--press")==="1";});
    assert.equal(calls.issue,1);assert.equal(await page.locator("#miniapp-password").inputValue(),fixturePassword);
    // Even fixture API advertising handoff does not enable it in the packaged
    // runtime. No actual auto-login is implied by this verification.
@@ -130,7 +143,7 @@ Object.assign(uiEnv,{NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",POTAPOFF_
    assert(staticResponses.some(r=>r.path.endsWith(".css")),"no CSS fetched");
    assert(staticResponses.some(r=>r.path.endsWith(".js")),"no JS fetched");
    assert(staticResponses.every(r=>r.status===200),"compiled asset failed "+JSON.stringify(staticResponses));
-   const result={verified:true,windows:true,standalone:true,relocated:true,lockNext:manifest.next_version,node:process.version,bothLanguages:true,responsive:true,testsOnly:true,zeroRealLogins:true,calls,noPageErrors:true,geometry,staticResponses:staticResponses.length};
+   const result={verified:true,windows:true,standalone:true,relocated:true,lockNext:manifest.next_version,node:process.version,bothLanguages:true,responsive:true,accessAnimation:true,testsOnly:true,zeroRealLogins:true,calls,noPageErrors:true,geometry,staticResponses:staticResponses.length};
    fs.writeFileSync(path.join(artifact,"smoke-verified.json"),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
    await context.close();
  }finally{if(browser)await browser.close();if(ui&&ui.exitCode===null){ui.kill();await new Promise(r=>{const t=setTimeout(r,5000);ui.once("exit",()=>{clearTimeout(t);r()})})}await close(relay);await close(api);}
