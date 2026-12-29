@@ -25,7 +25,7 @@ def migration():
 @pytest.mark.parametrize("dialect", ["sqlite", "postgres"])
 def test_additive_default_and_guarded_downgrade(dialect):
     module = migration()
-    assert module.down_revision == "0036_web_subscription_claims"
+    assert module.down_revision == "0035_subscription_order_audit"
     if dialect == "postgres":
         if os.getenv("POTAPOFF_ACCESS_TEST_POSTGRES") != "1":
             pytest.skip("isolated PostgreSQL fixture not enabled")

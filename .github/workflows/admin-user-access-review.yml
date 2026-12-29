@@ -9,7 +9,7 @@ jobs:
   verify:
     if: github.event.pull_request.head.ref == 'review/admin-user-access-20261229' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16-bookworm
@@ -32,7 +32,7 @@ jobs:
           python3 -m venv "${RUNNER_TEMP}/core"
           source "${RUNNER_TEMP}/core/bin/activate"
           pip install -e '.[dev]' 'psycopg[binary]==3.2.9'
-          ruff check app tests alembic/versions/0037_user_auth_generation.py
+          ruff check app tests alembic/versions/0037_user_auth_generation.py alembic/versions/0038_user_access_web_merge.py
           mypy app
           pytest -q
       - name: Admin API tests
@@ -54,7 +54,7 @@ jobs:
     if: github.event.pull_request.head.ref == 'review/admin-user-access-20261229' && github.event.pull_request.head.repo.full_name == github.repository
     needs: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:

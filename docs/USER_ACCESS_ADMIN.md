@@ -21,9 +21,25 @@ are excluded. SQLAdmin UserAdmin remains read-only.
 
 1. Take a verified product DB backup and review existing auth/session consumers.
    Use the existing migrator, not the Admin read-only connection.
-2. Apply Alembic **0037_user_auth_generation** after 0036. It is an additive
-   non-null BigInteger with default 0. Existing sessions for untouched users can
-   continue: old signed JWTs without auth_generation mean exactly generation 0.
+2. Verify the actual deployed Alembic revision. On the local deployment at
+   **0035_subscription_order_audit**, apply **only**
+   `alembic upgrade 0037_user_auth_generation` following a verified backup and
+   isolated restore/rehearsal. This revision is a sibling of
+   0036_web_subscription_claims, not its descendant. It adds only the
+   non-null BigInteger auth_generation with default 0; it does not introduce
+   web order/payment tables or backfill legacy payment claims. Do not execute
+   `upgrade heads`, stamp, or apply unrelated payment changes for this local
+   account-access rollout. If already at 0036, the full release may apply
+   0037 and merge revision 0038; if already at the independent 0037 head, a
+   separately approved future full release can apply 0036 and merge 0038.
+   Existing sessions for untouched users continue: old signed JWTs without
+   auth_generation mean exactly generation 0.
+
+   The 0037 parent change is safe only while the original #402 draft with the
+   older 0036 parent has never been applied to a real environment. Verify this
+   prerequisite before adopting this graph. Do not apply a revised migration
+   history over an already deployed contradictory 0037 revision. The prior
+   deployed 0035/0036 revision IDs and source remain unchanged.
 3. Build and verify the Core and Control Center images together, including the
    actual DB migration/upgrade and authentication regressions. Deploy **every**
    authenticator/backend replica with generation-aware verification first.
@@ -69,7 +85,9 @@ old generation-unaware Core** while valid old tokens exist: that could resurrect
 an old token after restore. A full rollback of this security change requires a
 planned, separately authorized global signing-key/session invalidation and
 verification of all auth consumers; do not do this automatically. Keep additive
-schema. Migration downgrade explicitly refuses while any user's generation is
+schema. Never downgrade a merged release just to remove this feature; its other
+branch owns payment data and its own downgrade guard. Migration downgrade
+explicitly refuses while any user's generation is
 nonzero. No rollback changes is_active or history. Recover individual access via
 the audited restore action. If a timeout/transport error occurs, re-read exact
 account state; do not blindly retry stale operations. A no-op with the current

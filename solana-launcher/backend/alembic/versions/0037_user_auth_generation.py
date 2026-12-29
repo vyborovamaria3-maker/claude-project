@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0037_user_auth_generation"
-down_revision = "0036_web_subscription_claims"
+down_revision = "0035_subscription_order_audit"
 branch_labels = None
 depends_on = None
 
