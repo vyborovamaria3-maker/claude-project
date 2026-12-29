@@ -108,7 +108,9 @@ export async function readPublicX({mint,ticker=null,storageState,chromium,execut
        if(a.querySelector('[data-testid="icon-lock"],[aria-label*="Protected"],[aria-label*="protected"]'))continue;
        const times=[...a.querySelectorAll('a[href]')].filter(x=>x.getAttribute("href")===link&&x.querySelector("time"));
        if(times.length!==1)continue;
-       const text=a.querySelector('[data-testid="tweetText"]')?.innerText;
+       const texts=a.querySelectorAll('[data-testid="tweetText"]');
+       if(texts.length!==1||a.querySelector('article,[data-testid="quoteTweet"],[data-testid="card.wrapper"]'))continue;
+       const text=texts[0].innerText;
        if(typeof text==="string")return {text:text.slice(0,4096),handle,id,time:times[0].querySelector("time")?.getAttribute("datetime"),visibility:"public_guest_verified"};
       }
       return null;

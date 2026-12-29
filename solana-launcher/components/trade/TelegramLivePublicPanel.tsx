@@ -5,11 +5,12 @@ import type {TgLiveReport} from "@/lib/trade/unified-source-loaders";
 
 export default function TelegramLivePublicPanel({mint,source}:{mint:string;source:SourceSlot<TgLiveReport>}){
  const d=source.data?.mint===mint?source.data:null;
+ const localChecked=!!d?.verified_session&&d.sources.some(s=>s.status==="checked_bounded");
  return <div data-tag="telegram-live-public" className="space-y-2 rounded-xl border border-bg-border p-3">
   <div className="flex items-center justify-between gap-2"><h3 className="text-xs font-semibold">Живая проверка публичных каналов</h3></div>
-  <p className="text-xs text-content-muted">Настроенные публичные каналы: до 5 проверенных сообщений на канал по mint/тикеру вместе. Глобальный поиск только при подтверждённой бесплатной квоте, не более 10 результатов. Охват неполный; архив не меняется.</p>
+  <p className="text-xs text-content-muted">Настроенные публичные каналы: до 5 проверенных сообщений на канал по mint/тикеру вместе. Глобальный поиск только при подтверждённой бесплатной квоте, не более 10 результатов. Не весь Telegram; архив не меняется.</p>
   <div aria-live="polite" role="status" className="text-xs">
-    {d?"Проверка: "+(d.verified_session?"сессия подтверждена":"сессия не подтверждена")+". Публичных совпадений: "+d.rows.length+". "+(d.status==="checked_configured_subset"?"Настроенная выборка проверена.":"Проверка ограничена или не завершена.")+(d.from_cache||source.cached?" Свежий результат из кэша.":""):sourceStatusText(source)}
+    {d?"Проверка: "+(d.verified_session?"сессия подтверждена":"сессия не подтверждена")+(localChecked?". Точных публичных совпадений в проверенных каналах: "+d.rows.length+". ":". Точные совпадения неизвестны (проверенных каналов нет). ")+(d.status==="checked_configured_subset"?"Настроенная выборка проверена.":"Проверка ограничена или не завершена.")+(d.from_cache||source.cached?" Свежий результат из кэша.":""):sourceStatusText(source)}
     {source.phase==="busy"&&source.retryAt&&<span> Повторить после {new Date(source.retryAt).toLocaleTimeString("ru-RU",{timeZone:"UTC"})+" UTC"}.</span>}
   </div>
   {d&&<ul className="text-xs text-content-muted">{d.sources.map(s=><li key={s.channel}>{s.channel}: {s.status==="checked_bounded"?"проверено "+s.checked+"; найдено совпадений "+s.matching:"проверка недоступна"}</li>)}</ul>}

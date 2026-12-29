@@ -2,7 +2,7 @@ export type XLiveRow={id:string;url:string;handle:string;postedAt:string;kind:"e
 export type XLiveReport={version:1;mint:string;checkedAt:string;scope:"bounded_public_web_search";complete:false;archiveSaved:false;verifiedSession:boolean;ticker:string|null;tickerVerified:boolean;fromCache:boolean;status:"evidence"|"empty"|"inconclusive"|"challenge"|"rate_limited"|"session_not_authorized";rows:XLiveRow[]};
 const invalid=():never=>{throw Error("invalid_response");};
 const obj=(x:unknown):Record<string,unknown>=>x!==null&&typeof x==="object"&&!Array.isArray(x)?x as Record<string,unknown>:invalid();
-const iso=(x:unknown):x is string=>typeof x==="string"&&x.length<=40&&Number.isFinite(Date.parse(x));
+const iso=(x:unknown):x is string=>typeof x==="string"&&x.length<=40&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(x)&&Number.isFinite(Date.parse(x))&&Date.parse(x)>=946684800000&&Date.parse(x)<4102444800000;
 export function normalizeXLive(raw:unknown,mint:string):XLiveReport{
  const x=obj(raw);const ticker=x.ticker;
  if(x.version!==1||x.mint!==mint||x.scope!=="bounded_public_web_search"||x.complete!==false||x.archiveSaved!==false||
@@ -14,7 +14,7 @@ export function normalizeXLive(raw:unknown,mint:string):XLiveReport{
  const rows=(x.rows as unknown[]).map((value):XLiveRow=>{
   const r=obj(value),id=r.id,handle=r.handle,kind=r.kind;
   if(typeof id!=="string"||!/^[1-9][0-9]{0,23}$/.test(id)||seen.has(id)||typeof handle!=="string"||!/^[A-Za-z0-9_]{1,15}$/.test(handle)||
-    r.url!=="https://x.com/"+handle+"/status/"+id||!iso(r.postedAt)||r.visibility!=="public_guest_verified"||
+    r.url!=="https://x.com/"+handle+"/status/"+id||!iso(r.postedAt)||Date.parse(r.postedAt as string)>Date.parse(x.checkedAt as string)||r.visibility!=="public_guest_verified"||
     !(kind==="exact_mint"||kind==="ticker_context"&&ticker!==null))invalid();
   seen.add(id as string);return {id:id as string,url:r.url as string,handle:handle as string,postedAt:r.postedAt as string,kind:kind as XLiveRow["kind"],visibility:"public_guest_verified"};
  });

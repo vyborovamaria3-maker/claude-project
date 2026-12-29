@@ -79,6 +79,17 @@ class LiveExtensionsTests(unittest.TestCase):
             self.assertIsNone(verify_ticker(MINT, proof, NOW + 61000))
             self.assertIsNone(verify_ticker(MINT, proof.replace("ZC", "FAKE"), NOW))
 
+    def test_independent_x_ticker_key_and_purpose(self):
+        xkey = "x-test-separate-key-not-production"
+        mac = hmac.new(
+            xkey.encode(), f"x-ticker-v1|{MINT}|ZC|{NOW}".encode(), hashlib.sha256
+        ).hexdigest()
+        proof = f"ZC.{NOW}.{mac}"
+        with patch.dict(os.environ, {"BACKEND_API_KEY": KEY, "X_PUBLIC_TICKER_PROOF_KEY": xkey}):
+            self.assertEqual(verify_ticker(MINT, proof, NOW, purpose="x"), ("ZC", NOW))
+            self.assertIsNone(verify_ticker(MINT, proof, NOW))
+            self.assertIsNone(verify_ticker("other", proof, NOW, purpose="x"))
+
     def test_separate_protected_evidence(self):
         r = verify_report(report(), MINT, ("ZC", NOW), True)
         self.assertEqual(r["rows"], [])

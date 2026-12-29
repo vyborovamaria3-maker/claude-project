@@ -47,7 +47,8 @@ def timestamp(v: object) -> bool:
     if not isinstance(v, str) or len(v) > 40:
         return False
     try:
-        return dt.datetime.fromisoformat(v.replace("Z", "+00:00")).tzinfo is not None
+        value = dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return value.tzinfo is not None and 2000 <= value.year < 2100 and "T" in v
     except ValueError:
         return False
 
@@ -82,6 +83,8 @@ def verify_report(raw: object, mint: str) -> dict:
             or not isinstance(handle, str) or not HANDLE.fullmatch(handle)
             or row["url"] != f"https://x.com/{handle}/status/{ident}"
             or not timestamp(row["postedAt"])
+            or dt.datetime.fromisoformat(row["postedAt"].replace("Z", "+00:00"))
+            > dt.datetime.fromisoformat(raw["checkedAt"].replace("Z", "+00:00"))
             or row["visibility"] != "public_guest_verified"
             or not (kind == "exact_mint" or (kind == "ticker_context" and ticker is not None))
         ):
