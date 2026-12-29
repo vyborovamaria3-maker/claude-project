@@ -24,12 +24,16 @@ export function overviewModel(mint: string, data: AnalysisData | null, snapshot:
   // Don't mix one mint's snapshot into another, even during a route change.
   const blank = { phase: "idle", data: null, checkedAt: null, cached: false } as const;
   const slots = snapshot.mint === mint ? snapshot.slots : null;
-  const tx = slots?.twitter ?? blank, ta = slots?.telegramArchive ?? blank, tl = slots?.telegramLive ?? blank, ko = slots?.kol ?? blank;
+  const tx = slots?.twitter ?? blank, xl=slots?.twitterLive??blank, ta = slots?.telegramArchive ?? blank, tl = slots?.telegramLive ?? blank, ko = slots?.kol ?? blank;
   const x = hasResult(tx.phase) && tx.data?.mint === mint ? tx.data : null;
   const a = hasResult(ta.phase) ? ta.data : null;
   const live = hasResult(tl.phase) && tl.data?.mint === mint && tl.data.verified_session ? tl.data : null;
   const channels = new Set(live?.sources.filter(s => s.status === "checked_bounded").map(s => s.channel.toLowerCase()) ?? []);
-  const checkedLive = channels.size > 0;
+  const checkedGlobal=live?.global_public?.status==="checked_bounded";
+  const checkedLive = channels.size > 0 || checkedGlobal;
+  const freshX=hasResult(xl.phase)&&xl.data?.mint===mint?xl.data:null;
+  const exactFreshX=freshX?.rows.filter(v=>v.kind==="exact_mint")??[];
+  const contextFreshX=freshX?.rows.filter(v=>v.kind==="ticker_context")??[];
   const k = hasResult(ko.phase) && ko.data?.mint === mint ? ko.data : null;
   const gmgn = !!(k?.available && k?.configured && !["not_configured","unavailable","cache_miss"].includes(k.gmgnStatus ?? ""));
   const gmgnCount = (rows?: unknown[]) => gmgn && rows && (rows.length || (!k?.errors?.length && !k?.stale && k?.gmgnStatus !== "partial")) ? count(rows.length) : "—";
@@ -46,6 +50,11 @@ export function overviewModel(mint: string, data: AnalysisData | null, snapshot:
     const at = parseTime(row.occurred_at);
     if (at) add({ id:"tg:"+href.toLowerCase(), source:"telegram", at, label:"Публичный пост · @"+new URL(href).pathname.split("/")[1], href });
   }
+  if(checkedGlobal)for(const row of live?.global_public?.rows??[]){
+    const href=publicPostUrl(row.source_url),at=parseTime(row.occurred_at);
+    if(href&&at){livePosts.add(href.toLowerCase());add({id:"tg:"+href.toLowerCase(),source:"telegram",at,label:"Telegram · глобальный точный mint",href});}
+  }
+  for(const row of exactFreshX){const at=parseTime(row.postedAt);if(at&&row.visibility==="public_guest_verified")add({id:"x:"+row.id,source:"twitter",at,label:"X · свежий точный контракт",href:row.url});}
   for (const row of literal) {
     const at=time(row.postedAt);
     if (at && /^[1-9][0-9]{0,23}$/.test(row.id) && row.publicUrl === "https://x.com/i/web/status/"+row.id)
@@ -69,11 +78,11 @@ export function overviewModel(mint: string, data: AnalysisData | null, snapshot:
       metrics: p ? [["Транзакции",count(p.recordsRead)],["Сделки в SOL",count(p.verifiedSolSwaps)],["Иная котировка",count(p.verifiedOtherQuoteSwaps)]]
         : [["Сделки",count(summary?.totalTrades)],["Кошельки",count(summary?.uniqueWallets)],["Объём, SOL",typeof summary?.totalVolumeSol === "number" && Number.isFinite(summary.totalVolumeSol) && summary.totalVolumeSol >= 0 ? number.format(summary.totalVolumeSol):"—"]],
       note:p ? "Helius · активность по адресу, не вся история токена."+(p.hasMore ? " Есть следующая страница." : "") : d ? "Показатели полученной истории; не полный охват рынка." : "Результата по этому адресу пока нет." },
-    twitter: { ...state(tx), cached:tx.cached || !!x?.cached, metrics:[["Архивные связи",count(x?.sampleCount)],["Точные адреса",x ? count(literal.length) : "—"],["Авторы",count(x?.uniqueHandlesInSample)]],
-      note:"Локальный архив X. Связь по контексту не равна упоминанию адреса."+(x?.truncated ? " Выборка обрезана." : "") },
+    twitter: { ...state(slots?.twitterLive&&xl.phase!=="idle"?xl:tx), cached:xl.cached||tx.cached || !!x?.cached||!!freshX?.fromCache, metrics:[["Архивные связи",count(x?.sampleCount)],[slots?.twitterLive?"Точные адреса в архиве":"Точные адреса",x ? count(literal.length) : "—"],["Авторы",count(x?.uniqueHandlesInSample)],...(slots?.twitterLive?[["Свежие точные адреса",freshX?count(exactFreshX.length):"—"] as const,["Контекст по тикеру",freshX?count(contextFreshX.length):"—"] as const]:[])],
+      note:"Локальный архив X. Связь по контексту не равна упоминанию адреса."+(x?.truncated ? " Выборка обрезана." : "")+(slots?.twitterLive?" Свежая публичная проверка: "+phaseTitle[xl.phase].toLowerCase()+". Архив и поиск не суммируются.":"") },
     telegram: { state:phaseTitle[tgPhase], tone:tone(tgPhase), checkedAt:time(Math.max(tl.checkedAt ?? 0,ta.checkedAt ?? 0)), cached:tl.cached || ta.cached || !!live?.from_cache,
-      metrics:[["Проверено каналов",checkedLive ? count(channels.size) : "—"],["Публичные посты",checkedLive ? count(livePosts.size) : "—"],["Строки архива",archiveAvailable ? count(a?.returned) : "—"]],
-      note:"Публичная проверка: "+phaseTitle[tl.phase].toLowerCase()+". Архив: "+phaseTitle[ta.phase].toLowerCase()+". Только настроенные каналы." },
+      metrics:[["Проверено каналов",channels.size>0 ? count(channels.size) : "—"],["Публичные посты",checkedLive ? count(livePosts.size) : "—"],["Строки архива",archiveAvailable ? count(a?.returned) : "—"]],
+      note:"Публичная проверка: "+phaseTitle[tl.phase].toLowerCase()+". Архив: "+phaseTitle[ta.phase].toLowerCase()+". "+(live?.global_public?"Глобальная выборка: "+(checkedGlobal?"проверена ограниченная страница":"не подтверждена")+".":"Только настроенные каналы.") },
     kols: { ...state(ko), cached:ko.cached || !!k?.stale || k?.gmgnStatus==="cached",
       metrics:[["Сделки KOL",gmgnCount(k?.kolTrades)],["Smart Money",gmgnCount(k?.smartMoneyTrades)],["События архива",count(local?.historicalEventCount)]],
       note:"Источники: GMGN и локальный архив KOL. "+(k?.stale ? "Снимок устарел." : gmgn ? "Данные выборочные; PnL не рассчитан." : "Подтверждённой выборки GMGN нет.") }

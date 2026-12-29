@@ -115,7 +115,7 @@ export default function TradeAnalysisPage() {
   const [sourceSnapshot,setSourceSnapshot] = useState<SourceSnapshot<UnifiedValues>|null>(null);
   const sourceCoordinatorRef = useRef<UnifiedSourceCoordinator<UnifiedValues>|null>(null);
   if (!sourceCoordinatorRef.current) sourceCoordinatorRef.current = new UnifiedSourceCoordinator(makeUnifiedLoaders(),setSourceSnapshot,{
-    ttlMs:90000,maxMints:4,timeoutMs:{telegramArchive:12000,telegramDossier:15000,telegramLive:45000,twitter:15000,twitterDossier:15000,kol:20000}
+    ttlMs:90000,maxMints:4,timeoutMs:{telegramArchive:12000,telegramDossier:15000,telegramLive:45000,twitter:15000,twitterDossier:15000,twitterLive:45000,kol:20000}
   });
   const sourceCoordinator = sourceCoordinatorRef.current;
   const sharedSources = sourceSnapshot?.mint===mint ? sourceSnapshot : sourceCoordinator.cached(mint);

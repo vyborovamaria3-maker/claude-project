@@ -239,3 +239,18 @@ test("empty or incompatible sources report unknown coverage rather than false ri
  const r=dossier({mint:other,campaignAssessment:campaign()},{kol:slot("ready",gm([{...gmRow,tokenAddress:other}]))});assert.match(r.coverage,/Блокчейн: нет проверенных подписей/);assert.ok(r.sections.every(s=>s.rows.length===0));assert.match(r.scenarios[0].text,/независимую подписанную/);
  const ui=read("app/trade/analysis/AnalysisCommandCenter.tsx"),src=read("lib/trade/command-center-report.ts");assert.match(ui,/Аналитическое досье по токену/);assert.match(ui,/условия изменения вывода/);assert.doesNotMatch(src,/\bfetch\(|XMLHttpRequest|new WebSocket|runAnalysis\(/);
 });
+
+
+test("single-click fresh public exact evidence stays separate from contextual ticker and archive",()=>{
+ const now=new Date(t).toISOString();
+ const fresh={version:1,mint,checkedAt:now,scope:"bounded_public_web_search",complete:false,archiveSaved:false,verifiedSession:true,ticker:"ZC",tickerVerified:true,fromCache:false,status:"evidence",rows:[
+ {id:"123",url:"https://x.com/fixture/status/123",handle:"fixture",postedAt:now,kind:"exact_mint",visibility:"public_guest_verified"},
+ {id:"124",url:"https://x.com/context/status/124",handle:"context",postedAt:now,kind:"ticker_context",visibility:"public_guest_verified"}]};
+ const tg={mint,status:"checked_configured_subset",checked_at:now,verified_session:true,from_cache:false,full_telegram_coverage:false,archive_saved:false,sources:[],rows:[],global_public:{status:"checked_bounded",quota:null,checked:1,checked_at:now,rows:[{source_url:"https://t.me/fixturepublic/12",occurred_at:now}]}};
+ const m=model(null,{twitterLive:slot("partial",fresh),telegramLive:slot("partial",tg)});
+ assert.equal(values(m.cards.twitter)["Свежие точные адреса"],"1");
+ assert.equal(values(m.cards.twitter)["Контекст по тикеру"],"1");
+ assert.deepEqual(m.events.map(e=>e.id).sort(),["tg:https://t.me/fixturepublic/12","x:123"]);
+ assert.match(m.findings.twitter.headline,/Свежий публичный поиск/);
+ assert.match(m.findings.telegram.headline,/fixturepublic/);
+});

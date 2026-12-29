@@ -15,28 +15,29 @@ const mint="E6LZCrWqJTCG9ap3hFe956PRNkMgZ2Jyx2Btx3fBpump",second="So111111111111
 const firstId="a0000000-0000-4000-8000-000000000001",nextId="a0000000-0000-4000-8000-000000000002",thirdId="a0000000-0000-4000-8000-000000000003";
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 let now=1000,updates=[],calls=[],pending=new Map();
-const names=["telegramArchive","telegramDossier","telegramLive","twitter","twitterDossier","kol"];
+const names=["telegramArchive","telegramDossier","telegramLive","twitter","twitterDossier","twitterLive","kol"];
 const loaders=Object.fromEntries(names.map(name=>[name,ctx=>new Promise(resolve=>{
  calls.push({name,ctx});pending.set(ctx.requestId+":"+name,resolve);
 })]));
 const coordinator=new UnifiedSourceCoordinator(loaders,state=>updates.push(state),{ttlMs:10000,maxMints:3,timeoutMs:{},now:()=>now});
 const phase=(name)=>updates.at(-1).slots[name].phase;
 const resolve=(id,name,result)=>pending.get(id+":"+name)(result);
-coordinator.start(mint,firstId);assert.equal(calls.length,6);assert.ok(names.every(name=>phase(name)==="loading"));
-coordinator.start(mint,nextId);assert.equal(calls.length,6,"rapid same-mint click deduplicated");
+coordinator.start(mint,firstId);assert.equal(calls.length,7);assert.ok(names.every(name=>phase(name)==="loading"));
+coordinator.start(mint,nextId);assert.equal(calls.length,7,"rapid same-mint click deduplicated");
 resolve(firstId,"twitter",{phase:"partial",data:{sampleCount:1}});await flush();
 assert.equal(phase("twitter"),"partial");assert.equal(phase("telegramLive"),"loading");
 assert.equal(coordinator.cached(mint).slots.twitter.data.sampleCount,1,"first response cached before other sources settle");
 resolve(firstId,"telegramArchive",{phase:"empty",data:{posts:[]}});await flush();
 resolve(firstId,"telegramDossier",{phase:"partial",data:{posts:[]}});await flush();
 resolve(firstId,"twitterDossier",{phase:"partial",data:{posts:[]}});await flush();
+resolve(firstId,"twitterLive",{phase:"unavailable",data:null,reason:"unavailable"});await flush();
 resolve(firstId,"kol",{phase:"unavailable",data:null,reason:"unavailable"});await flush();
 resolve(firstId,"telegramLive",{phase:"busy",data:null,reason:"busy",retryAfterMs:5000});await flush();
 assert.equal(phase("telegramArchive"),"empty");assert.equal(phase("kol"),"unavailable");assert.equal(phase("telegramLive"),"busy");
 assert.ok(sourceStatusText(updates.at(-1).slots.telegramArchive).includes("не означает"));
 assert.equal(coordinator.isPending(mint),false);
 now+=500;
-coordinator.start(mint,nextId,true);assert.equal(calls.filter(c=>c.ctx.requestId===nextId).length,5,"force respects 429 cooldown");
+coordinator.start(mint,nextId,true);assert.equal(calls.filter(c=>c.ctx.requestId===nextId).length,6,"force respects 429 cooldown");
 assert.equal(phase("telegramLive"),"busy");
 coordinator.start(second,thirdId);assert.equal(calls.filter(c=>c.ctx.requestId===nextId).every(c=>c.ctx.signal.aborted),true);
 assert.equal(updates.at(-1).mint,second);
@@ -65,6 +66,8 @@ const xDossierView=loadTs("lib/trade/x-dossier-view.ts");
 const {makeUnifiedLoaders}=loadTs("lib/trade/unified-source-loaders.ts",{
  "./telegram-dossier-view":dossierView,
  "./x-dossier-view":xDossierView,
+ "./x-live-view":loadTs("lib/trade/x-live-view.ts"),
+ "./telegram-live-extensions":loadTs("lib/trade/telegram-live-extensions.ts",{"./telegram-archive-read.ts":archive}),
  "./telegram-archive-read":archive,
  "./tg-observed-opt-in.mjs":{forgetTgGraphReceipt:m=>receipts.push(["forget",m]),rememberTgGraphReceipt:(m,v)=>receipts.push(["remember",m,!!v])},
  "./x-archive-opt-in.mjs":{setXArchiveOptIn:(m,v)=>optIns.push([m,v])},
@@ -77,6 +80,7 @@ const mocked=async(url,init)=>{
  url.startsWith("/api/trade/telegram-public-query")?{mint,status:"checked_configured_subset",checked_at:"2026-12-28T19:00:00Z",verified_session:true,from_cache:false,full_telegram_coverage:false,archive_saved:false,sources:[{channel:"@public_test_channel",status:"checked_bounded",checked:5,matching:0}],rows:[]}:
  url.startsWith("/api/trade/x-archive-evidence")?{version:1,mint,provenance:"local_x_collector_archive",live:false,complete:false,riskClassificationAvailable:false,sampleCount:0,uniqueHandlesInSample:0,truncated:false,newestObservedAt:null,records:[]}:
  url.startsWith("/api/trade/x-dossier")?xDossierFixture(mint):
+ url.startsWith("/api/trade/x-live")?{version:1,mint,checkedAt:"2026-12-30T00:00:00Z",scope:"bounded_public_web_search",complete:false,archiveSaved:false,verifiedSession:true,ticker:null,tickerVerified:false,fromCache:false,status:"inconclusive",rows:[]}:
  url.startsWith("/api/trade/kols")?{mint,available:false,configured:false,kolTrades:[],smartMoneyTrades:[],liveSignals:[],gmgnStatus:"not_configured",liveCoverage:false,localKol:{status:"evidence",source:"kol_trade_events",complete:false,actors:[{handle:"public_actor",trades:2,verified:true,lastActivityAt:"2026-12-28T18:00:00Z"}],historicalEventCount:2,windows:{"1h":{buyers:null,sellers:null,buy_event_count:null,sell_event_count:null}}}}:null;
  assert.ok(body,"no unexpected outbound API");
  const headers={"Content-Type":"application/json","X-Potapoff-TG-Observation":"fixture-receipt"};
@@ -85,13 +89,14 @@ const mocked=async(url,init)=>{
 const realAdapters=makeUnifiedLoaders(mocked),controller=new AbortController(),ctx={mint,requestId:firstId,signal:controller.signal};
 const results={};
 for(const name of names)results[name]=await realAdapters[name](ctx);
-assert.equal(mockedCalls.length,6);
+assert.equal(mockedCalls.length,7);
 assert.ok(mockedCalls.every(c=>c.headers["x-analysis-request-id"]===firstId));
-assert.deepEqual(mockedCalls.map(c=>c.method),["GET","GET","POST","GET","GET","GET"]);
+assert.deepEqual(mockedCalls.map(c=>c.method),["GET","GET","POST","GET","GET","POST","GET"]);
 assert.ok(mockedCalls.every(c=>!/social-ai|dev-twitter/.test(c.url)));
 assert.equal(results.telegramDossier.phase,"partial");assert.equal(results.telegramDossier.data.channels[0].history.uniqueMints,12);
 assert.equal(results.twitterDossier.phase,"partial");assert.equal(results.twitterDossier.data.authors[0].history.uniqueMints,20);
 assert.equal(results.telegramLive.phase,"empty");assert.equal(results.telegramLive.data.verified_session,true);assert.equal(results.twitter.phase,"empty");
+assert.equal(results.twitterLive.phase,"unavailable");assert.equal(results.twitterLive.data.status,"inconclusive");
 assert.equal(results.kol.phase,"partial");assert.equal(results.kol.data.localKol.actors[0].trades,2);assert.equal(results.kol.data.gmgnStatus,"not_configured");
 assert.deepEqual(receipts.map(r=>r[0]),["forget","remember"]);
 assert.deepEqual(optIns,[[mint,false]]);

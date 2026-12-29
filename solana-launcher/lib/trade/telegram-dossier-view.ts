@@ -187,7 +187,7 @@ export function normalizeTelegramDossier(value:unknown,mint:string):TelegramDoss
 // Construct a display-only union of exact public links. Each retained item keeps
 // source provenance. Legacy archive and live results aren't merged into a total
 // coverage percentage, and a public mention is not necessarily a trade call.
-export type ObservedPost={url:string;handle:string;at:string|null;explicit:boolean|null;excerpt:string|null;editedAt:string|null;forwardedFrom:string|null;sources:("dossier"|"archive"|"live")[]};
+export type ObservedPost={url:string;handle:string;at:string|null;explicit:boolean|null;excerpt:string|null;editedAt:string|null;forwardedFrom:string|null;sources:("dossier"|"archive"|"live"|"global_live")[]};
 const completed=(s:SourceSlot<unknown>)=>["ready","partial","empty"].includes(s.phase);
 export function observedTelegramPosts(mint:string,dossier:SourceSlot<TelegramDossier>,archive:SourceSlot<TelegramArchive>,live:SourceSlot<TgLiveReport>):ObservedPost[]{
   const map=new Map<string,ObservedPost>();
@@ -205,6 +205,7 @@ export function observedTelegramPosts(mint:string,dossier:SourceSlot<TelegramDos
   if(completed(live)&&l?.mint===mint&&l.verified_session&&l.full_telegram_coverage===false){
     const checked=new Set(l.sources.filter(s=>s.status==="checked_bounded").map(s=>canonicalHandle(s.channel)));
     for(const r of l.rows){const safe=publicPostUrl(r.source_url);if(safe&&checked.has(urlHandle(safe)))add(safe,r.occurred_at,"live");}
+    if(l.global_public?.status==="checked_bounded")for(const r of l.global_public.rows)add(r.source_url,r.occurred_at,"global_live");
   }
   return [...map.values()].sort((a,b)=>(a.at??"9999").localeCompare(b.at??"9999")||a.url.localeCompare(b.url));
 }
@@ -261,3 +262,4 @@ export function observedPriceWindows(mint:string,firstCallAt:string|null,observe
   }
   return windows;
 }
+

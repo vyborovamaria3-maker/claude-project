@@ -22,12 +22,20 @@ try {
     let dossierRequests=0;
     let telegramDossierRequests=0;
     let xDossierRequests=0;
+    let xLiveRequests=0,telegramLiveRequests=0;
     // Keep the entire fixture local. All non-analysis trade sources report
     // unavailable, so no provider or paid AI result is required by this test.
     await page.route(url => url.pathname.startsWith("/api/trade/") &&
       url.pathname !== "/api/trade/analyze-stream", route => {
       const u=new URL(route.request().url());
       if(u.pathname==="/api/trade/dev-history"&&u.searchParams.get("view")==="dossier")dossierRequests++;
+      if(u.pathname==="/api/trade/x-live"){
+        xLiveRequests++;assert.equal(route.request().method(),"POST");assert.equal(u.searchParams.get("mint"),MINT);
+        return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify({version:1,mint:MINT,checkedAt:"2026-12-30T00:00:00Z",scope:"bounded_public_web_search",complete:false,archiveSaved:false,verifiedSession:true,ticker:null,tickerVerified:false,fromCache:false,status:"inconclusive",rows:[]})});
+      }
+      if(u.pathname==="/api/trade/telegram-public-query"){
+        telegramLiveRequests++;assert.equal(route.request().method(),"POST");assert.equal(u.searchParams.get("mint"),MINT);
+      }
       if(u.pathname==="/api/trade/x-dossier"){
         xDossierRequests++;assert.equal(route.request().method(),"GET");assert.equal(u.searchParams.get("mint"),MINT);
         return route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(xDossierFixture(MINT))});
@@ -162,6 +170,9 @@ try {
     await authorDossier.getByRole("button",{name:"Свернуть досье"}).click();
     assert.equal(await author.getAttribute("aria-expanded"),"false");
     assert.equal(xDossierRequests,1,"Only main Analyze owns X dossier GET");
+    assert.equal(xLiveRequests,1,"Only main Analyze owns X live POST");
+    assert.equal(telegramLiveRequests,1,"Only main Analyze owns Telegram live POST");
+    await page.getByRole("region",{name:"Свежая публичная выборка X"}).waitFor();
     assert.equal(analysisRequests,1,"No additional chain stream on X navigation");
 
     // Test invalid input on a fresh tab to avoid state persisted by the

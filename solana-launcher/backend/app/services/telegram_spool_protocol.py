@@ -111,7 +111,7 @@ def remove_exact(path):
         pass
 
 
-def request(root, key, mint):
+def request(root, key, mint, ticker=None):
     p = root_path(root)
     ident = secrets.token_hex(16)
     created = int(time.time())
@@ -125,6 +125,10 @@ def request(root, key, mint):
         "created": created,
         "expires": end,
     }
+    if ticker is not None:
+        if not isinstance(ticker, str) or not re.fullmatch(r"[A-Z0-9][A-Z0-9_]{1,14}", ticker):
+            raise ValueError("invalid_ticker")
+        payload["ticker"] = ticker
     atomic(file_path(p, "requests", ident), signed(payload, key), MAX_REQUEST)
     return ident, end
 
@@ -133,7 +137,18 @@ def check_request(v, key, ident):
     p = verify(v, key)
     now = int(time.time())
     if (
-        set(p) != {"kind", "id", "mint", "created", "expires"}
+        set(p)
+        not in (
+            {"kind", "id", "mint", "created", "expires"},
+            {"kind", "id", "mint", "created", "expires", "ticker"},
+        )
+        or (
+            "ticker" in p
+            and (
+                not isinstance(p["ticker"], str)
+                or not re.fullmatch(r"[A-Z0-9][A-Z0-9_]{1,14}", p["ticker"])
+            )
+        )
         or p.get("kind") != "telegram-public-mint"
         or p.get("id") != ident
         or type(p.get("created")) is not int
@@ -190,7 +205,11 @@ def host_once(root, key, limiter, mint_ok, seen=None):
                 if ident in seen or len(seen) >= 128:
                     continue
                 seen[ident] = data["expires"]
-            code, body = limiter.get(data["mint"])
+            code, body = (
+                limiter.get(data["mint"], data["ticker"])
+                if "ticker" in data
+                else limiter.get(data["mint"])
+            )
             envelope = {
                 "kind": "telegram-public-result",
                 "id": ident,
@@ -252,6 +271,8 @@ def publish_status(root, key, limiter):
         "last_public_check": state["last_public_check"],
         "full_telegram_coverage": False,
     }
+    if state.get("ticker_query") is True:
+        fresh["ticker_query"] = True
     atomic(p / "status.json", signed(fresh, key), MAX_REQUEST * 4)
 
 
@@ -260,7 +281,7 @@ def read_status(root, key):
     state = verify(read_file(p / "status.json", MAX_REQUEST * 4), key)
     now = int(time.time())
     if (
-        set(state)
+        set(state) - {"ticker_query"}
         != {
             "kind",
             "created",
@@ -270,6 +291,7 @@ def read_status(root, key):
             "last_public_check",
             "full_telegram_coverage",
         }
+        or ("ticker_query" in state and state["ticker_query"] is not True)
         or state.get("kind") != "telegram-public-status"
         or state.get("mode") != "on_demand_only"
         or state.get("full_telegram_coverage") is not False

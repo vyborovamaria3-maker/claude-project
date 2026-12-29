@@ -48,7 +48,9 @@ function chain(mint:string,d:AnalysisData|null):Finding{
     limit:devExit?"Сверьте объём выхода в деталях; одна продажа не объясняет намерения.":suspicious||cluster?"Это признак по данным классификатора, а не доказанная координация.":smart?"Smart — метка классификатора, не гарантия прибыли.":"История сделок не доказывает распределение владения или безопасность покупки.",scope:d.truncated||d.summary?.historyTruncated?"История сделок · выборка ограничена":"История сделок по этому адресу"};
 }
 type PublicRef={who:string;href:string;text:string|null;topic:string|null;postJump?:boolean;at:number};
-function xFinding(mint:string,d:AnalysisData|null,x:XArchive|null):Finding{
+function xFinding(mint:string,d:AnalysisData|null,x:XArchive|null,live:import("./x-live-view").XLiveReport|null=null):Finding{
+  const fresh=live?.rows.filter(r=>r.kind==="exact_mint"&&r.visibility==="public_guest_verified")??[];
+  if(fresh.length)return {headline:"Свежий публичный поиск X подтверждает точный адрес токена.",evidence:fresh.slice(0,2).map(r=>({text:"@"+r.handle+" · точный контракт",href:r.url})),limit:"Ограниченная публично подтверждённая выборка. Тикер и архивные связи отдельно; не подтверждает позицию автора или доходность.",scope:"X · свежий публичный поиск, не весь X"};
   const c=d?.campaignAssessment, records=c?.version==="token-campaign-v1"&&c.mint===mint&&c.available===true&&c.status==="available"&&Array.isArray(c.records)?c.records.slice(0,12):[];
   const xrows=(x?.records??[]).filter(r=>twId(r.id)&&r.publicUrl===postUrl(r.id)),exact=xrows.filter(r=>classifyXArchiveRow(r)==="archive_literal");
   const exactIDs=new Set(exact.map(r=>r.id));const found=new Map<string,PublicRef>();
@@ -73,12 +75,13 @@ function tgFinding(a:TelegramArchive|null,t:TgLiveReport|null):Finding{
   const channels=new Set(t?.sources.filter(s=>s.status==="checked_bounded").map(s=>s.channel.toLowerCase())??[]);
   const getChannel=(u:string)=>"@"+new URL(u).pathname.split("/")[1];
   const checked=new Set<string>();for(const row of t?.rows??[]){const u=publicPostUrl(row.source_url);if(u&&channels.has(getChannel(u).toLowerCase()))checked.add(u.toLowerCase());}
+  if(t?.global_public?.status==="checked_bounded")for(const row of t.global_public.rows){const u=publicPostUrl(row.source_url);if(u)checked.add(u.toLowerCase());}
   // Only surface archived words if an independent checked public result confirms the exact same public post.
   const posts=new Map<string,PublicRef>();
   if(a?.kind==="records")for(const e of a.posts??[]){const u=publicPostUrl(e.url);if(!u)continue;const text=checked.has(u.toLowerCase())&&typeof e.publicExcerpt==="string"?e.publicExcerpt:null;posts.set(u.toLowerCase(),{who:getChannel(u),href:u,text,topic:text?observedTopic(text):null,at:e.at?Date.parse(e.at)||0:0});}
   for(const u of checked)if(!posts.has(u))posts.set(u,{who:getChannel(u),href:u,text:null,topic:null,at:0});
   const top=[...posts.values()].sort((a,b)=>Number(!!b.text)-Number(!!a.text)||Number(checked.has(b.href.toLowerCase()))-Number(checked.has(a.href.toLowerCase()))||b.at-a.at).slice(0,2);
-  const scope=channels.size?"Telegram · проверено публичных каналов: "+channels.size:"Telegram · только доступный архив";
+  const scope=channels.size?"Telegram · проверено публичных каналов: "+channels.size+(t?.global_public?.status==="checked_bounded"?" + глобальная ограниченная страница":""):t?.global_public?.status==="checked_bounded"?"Telegram · глобальная ограниченная страница":"Telegram · только доступный архив";
   if(!top.length)return no(channels.size?"В проверенных публичных каналах упоминаний адреса не найдено.":"Не подтверждено, какие Telegram-каналы обсуждают этот токен.",channels.size?"За пределами этих каналов активность неизвестна.":"Пустой или недоступный архив не означает тишину в Telegram.",scope);
   const v=top[0],live=checked.has(v.href.toLowerCase());
   return {headline:v.topic?v.who+" пишет на тему «"+v.topic+"».":live?v.who+" опубликовал адрес токена.":"В архиве сохранена публикация канала "+v.who+".",
@@ -120,8 +123,9 @@ export function insights(mint:string,data:AnalysisData|null,snap:SourceSnapshot<
   const d=data?.mint===mint?data:null,s=snap.mint===mint?snap.slots:null;
   const usable=(ph?:string)=>ph==="ready"||ph==="partial"||ph==="empty";
   const x=usable(s?.twitter.phase)&&s?.twitter.data?.mint===mint?s.twitter.data:null;
+  const fresh=usable(s?.twitterLive?.phase)&&s?.twitterLive?.data?.mint===mint?s.twitterLive.data:null;
   const a=usable(s?.telegramArchive.phase)?s?.telegramArchive.data??null:null;
   const t=usable(s?.telegramLive.phase)&&s?.telegramLive.data?.verified_session&&s.telegramLive.data.mint===mint?s.telegramLive.data:null;
   const k=usable(s?.kol.phase)&&s?.kol.data?.mint===mint?s.kol.data:null;
-  return {blockchain:chain(mint,d),twitter:xFinding(mint,d,x),telegram:tgFinding(a,t),kols:flowFinding(mint,k)};
+  return {blockchain:chain(mint,d),twitter:xFinding(mint,d,x,fresh),telegram:tgFinding(a,t),kols:flowFinding(mint,k)};
 }
