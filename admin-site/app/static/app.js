@@ -78,7 +78,70 @@ function renderDomainData(data, emptyText) { if (!data.sections?.length) return 
 async function renderBlockchain() { loading(); const data = await api("/api/blockchain?limit=100"); content.innerHTML = `<section class="section full"><div class="section-head"><div><h3>Solana RPC lookup</h3></div></div><div class="lookup"><select id="rpcMode"><option value="address">Адрес</option><option value="signature">Транзакция</option></select><input id="rpcValue" placeholder="Solana address или signature" /><button id="rpcButton" class="primary">Проверить</button></div><pre id="rpcResult" class="pre hidden"></pre></section><div style="height:18px"></div>${renderDomainData(data, "On-chain таблицы ещё не подключены.")}`; $("#rpcButton").addEventListener("click", async () => { const value = $("#rpcValue").value.trim(); if (!value) return; const result = $("#rpcResult"); result.classList.remove("hidden"); result.textContent = "Запрос к Solana RPC…"; try { const data = await api("/api/solana/lookup", { method: "POST", body: JSON.stringify({ value, mode: $("#rpcMode").value }) }); result.textContent = JSON.stringify(data, null, 2); } catch (error) { result.textContent = error.message; } }); }
 async function renderTelegram() { loading(); const data = await api("/api/social/telegram?limit=100"); const users = data.users || []; content.innerHTML = `<div class="cards">${renderMetric("Telegram users", formatNumber(users.length))}${renderMetric("Telegram таблицы", data.sections.length)}</div><section class="domain-card"><h3>Пользователи Telegram</h3>${genericTable(users, ["source", "id", "login", "telegram_id", "telegram_username", "created_at", "last_login_at", "subscription_expires_at", "active"])}</section><div style="height:18px"></div>${renderDomainData(data, "Telegram таблицы пока не найдены.")}`; }
 async function renderX() { loading(); const data = await api("/api/social/x?limit=100"); const total = Object.values(data.counts || {}).reduce((sum, value) => sum + Number(value || 0), 0); content.innerHTML = `<div class="cards">${renderMetric("X/Twitter записей", formatNumber(total))}${renderMetric("Наборы данных", data.sections.length)}</div>${renderDomainData(data, "Таблицы X/Twitter пока не подключены.")}`; }
-async function renderUsers() { loading(); const data = await api("/api/users?limit=2000"); content.innerHTML = `<div class="cards">${renderMetric("Всего найдено", formatNumber(data.total))}</div><section class="section full"><div class="section-head"><div><h3>Объединённые пользователи</h3></div></div>${genericTable(data.rows, ["source", "id", "login", "name", "telegram_id", "telegram_username", "wallet", "created_at", "last_login_at", "subscription_expires_at", "active"])}</section>`; }
+async function renderUsers() {
+  loading();
+  const [data, capability] = await Promise.all([
+    api("/api/users?limit=2000"),
+    api("/api/users/access-capability").catch(() => ({ configured: false })),
+  ]);
+  if (state.view !== "users") return;
+  const rows = data.rows || [];
+  const columns = ["source", "id", "login", "telegram_username", "name", "telegram_id", "wallet",
+    "created_at", "last_login_at", "subscription_expires_at", "active"];
+  const telegramCell = (row) => {
+    if (row.telegram_username_state === "verified" && /^@[A-Za-z0-9_]{1,32}$/.test(row.telegram_username || "")) {
+      return cell(row.telegram_username);
+    }
+    const labels = {
+      missing: "Не указан", unverified: "Не подтверждён", test_fixture: "TEST fixture",
+      test_missing: "TEST · не указан", test_unverified: "TEST · не подтверждён",
+    };
+    return '<span class="muted">' + escapeHtml(labels[row.telegram_username_state] || "Не подтверждён") + '</span>';
+  };
+  const permitted = (row) => capability.configured === true
+    && row.source_id === "potapoff" && row.table === "users"
+    && row.access_control && row.access_control.id === String(row.id)
+    && typeof row.access_control.active === "boolean"
+    && Number.isSafeInteger(row.access_control.generation)
+    && row.access_control.generation >= 0;
+  content.innerHTML = `<div class="cards">${renderMetric("Всего найдено", formatNumber(data.total))}</div>
+    <section class="section full"><div class="section-head"><div><h3>Объединённые пользователи</h3>
+    <p>Отключение закрывает доступ. История и платежи сохраняются. Внешние источники доступны только для просмотра.</p>
+    </div></div>
+    ${!capability.configured ? '<p class="muted">Управление доступом не настроено.</p>' : ''}
+    ${rows.length ? `<div class="table-shell"><table><thead><tr>
+      ${columns.map(name => `<th>${escapeHtml(name === "active" ? "Статус" : name === "telegram_username" ? "Telegram @username" : name)}</th>`).join("")}
+      <th>Доступ</th></tr></thead><tbody>${rows.map((row, i) => `<tr>
+      ${columns.map(name => `<td>${name === "telegram_username" ? telegramCell(row) : name === "active" && typeof row.active === "boolean"
+        ? (row.active ? "Активен" : "Отключён") : cell(row[name])}</td>`).join("")}
+      <td>${permitted(row) ? `<button type="button" class="secondary" data-access-index="${i}">${row.access_control.active ? "Отключить" : "Восстановить"}</button>`
+      : '<span class="muted">Только просмотр</span>'}</td></tr>`).join("")}</tbody></table></div>`
+      : '<div class="empty">Пользователи не найдены.</div>'}</section>`;
+  for (const button of content.querySelectorAll("button[data-access-index]")) {
+    button.addEventListener("click", async () => {
+      const row = rows[Number(button.dataset.accessIndex)];
+      if (!row || !permitted(row) || button.disabled) return;
+      const access = row.access_control;
+      const active = !access.active;
+      const description = String(row.login || row.id);
+      if (!window.confirm(active
+        ? `Восстановить доступ пользователя ${description}? Старые сессии останутся недействительными.`
+        : `Отключить пользователя ${description}? Вход и активные сессии будут закрыты, история и платежи сохранятся.`)) return;
+      button.disabled = true;
+      try {
+        await api(`/api/users/potapoff/users/${encodeURIComponent(access.id)}/access`, {
+          method: "PUT",
+          body: JSON.stringify({ active, expected_active: access.active, expected_generation: access.generation }),
+        });
+        toast(active ? "Доступ восстановлен" : "Доступ отключён");
+      } catch (error) {
+        toast(error.message || "Результат не подтверждён; обновите список", true);
+      } finally {
+        if (state.view === "users") await renderUsers();
+      }
+    });
+  }
+}
 async function renderLogs() { loading(); const params = new URLSearchParams({ lines: state.logs.lines, search: state.logs.search }); if (state.logs.id) params.set("log_id", state.logs.id); const data = await api(`/api/logs?${params}`); if (!state.logs.id && data.catalog[0]) { state.logs.id = data.catalog[0].id; return renderLogs(); } content.innerHTML = `<section class="section full"><div class="toolbar compact"><select id="logSource">${data.catalog.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === state.logs.id ? "selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select><input id="logSearch" value="${escapeHtml(state.logs.search)}" placeholder="Фильтр…"/><button id="logSearchButton" class="secondary">Применить</button></div><pre class="pre log-view">${escapeHtml(data.log?.lines?.join("\n") || data.log?.error || "Лог пуст")}</pre></section>`; $("#logSource")?.addEventListener("change", async (e) => { state.logs.id = e.target.value; await renderLogs(); }); const filter = async () => { state.logs.search = $("#logSearch").value.trim(); await renderLogs(); }; $("#logSearchButton")?.addEventListener("click", filter); }
 async function renderAudit() { loading(); const data = await api("/api/audit?limit=500"); content.innerHTML = `<section class="section full">${genericTable(data.rows.map((row) => ({ ...row, created_at: formatDate(row.created_at) })), ["created_at", "username", "ip_address", "action", "resource", "success", "details"])}</section>`; }
 async function renderSearch() { content.innerHTML = `<section class="section full"><div class="lookup"><input id="globalQuery" placeholder="wallet, contract, username, ticker…"/><button id="globalRun" class="primary">Искать</button></div><div id="globalResults" class="empty">Введите запрос.</div></section>`; $("#globalRun").addEventListener("click", async () => { const q = $("#globalQuery").value.trim(); if (q.length < 2) return; const data = await api(`/api/search?q=${encodeURIComponent(q)}`); $("#globalResults").className = ""; $("#globalResults").innerHTML = genericTable(data.results.map((item) => ({ source: item.source_label, table: item.table, ...item.row }))); }); }

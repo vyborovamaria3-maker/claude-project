@@ -35,7 +35,9 @@ from app.services.auth import (
     get_user_by_telegram_id,
     get_user_by_wallet,
     issue_token_for_user,
+    lock_link_accounts,
     merge_user_records,
+    signed_telegram_handle_metadata,
     sync_login_metadata,
     verify_phantom_signature,
     verify_telegram_init_data,
@@ -159,10 +161,16 @@ async def phantom_nonce(
         window_seconds=settings.auth_rate_limit_window_seconds,
     )
 
-    user = await get_user_by_wallet(session, payload.wallet_address)
-    if user is None:
-        from app.models.user import User
+    from sqlalchemy import select
 
+    from app.models.user import User
+
+    user = await session.scalar(
+        select(User).where(User.wallet_address == payload.wallet_address).with_for_update()
+    )
+    if user is not None and not user.is_active:
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    if user is None:
         user = User(wallet_address=payload.wallet_address, is_active=True)
         session.add(user)
 
@@ -315,7 +323,10 @@ async def telegram_verify(
             detail="Invalid credentials",
         ) from None
 
-    user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
+    user = await sync_login_metadata(
+        session, user, ip_address=ip_address, source="telegram",
+        telegram_username_from_verified_init_data=user_data.get("username"),
+    )
     result = await issue_token_for_user(session, user, settings)
     return _token_response(result)
 
@@ -341,7 +352,16 @@ async def link_identity(
         )
 
         wallet_user = await get_user_by_wallet(session, payload.wallet_address)
-        if wallet_user is None or wallet_user.nonce is None or wallet_user.nonce_expires_at is None:
+        try:
+            current_user, wallet_user = await lock_link_accounts(
+                session, current_user, wallet_user
+            )
+        except ValueError:
+            raise HTTPException(409, "Account state changed; sign in again") from None
+        if (
+            wallet_user is None or wallet_user.wallet_address != payload.wallet_address
+            or wallet_user.nonce is None or wallet_user.nonce_expires_at is None
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials"
             ) from None
@@ -421,6 +441,12 @@ async def link_identity(
 
         telegram_id = str(user_data["id"])
         existing = await get_user_by_telegram_id(session, telegram_id)
+        try:
+            current_user, existing = await lock_link_accounts(session, current_user, existing)
+        except ValueError:
+            raise HTTPException(409, "Account state changed; sign in again") from None
+        if existing is not None and existing.telegram_id != telegram_id:
+            raise HTTPException(409, "Account state changed; sign in again")
         if existing is not None and existing.id != current_user.id:
             if not current_user.telegram_id:
                 try:
@@ -453,7 +479,10 @@ async def link_identity(
             user_id=current_user.id,
             telegram_id=telegram_id,
             ip_address=ip_address,
-            metadata={"linked_to": "user"},
+            metadata={
+                "linked_to": "user",
+                **signed_telegram_handle_metadata(user_data.get("username")),
+            },
         )
         return UserRead.model_validate(current_user)
 
@@ -514,7 +543,10 @@ async def telegram_callback(
             detail="Invalid credentials",
         ) from None
 
-    user = await sync_login_metadata(session, user, ip_address=ip_address, source="telegram")
+    user = await sync_login_metadata(
+        session, user, ip_address=ip_address, source="telegram",
+        telegram_username_from_verified_init_data=user_data.get("username"),
+    )
     result = await issue_token_for_user(session, user, settings)
 
     # Bearer tokens stay in the response body and never enter browser-visible URLs.
@@ -552,7 +584,13 @@ async def register_password(
 
     # Check if user exists. Never provision credentials or extend access
     # for an account that has been explicitly disabled.
-    user = await get_user_by_telegram_id(session, telegram_id)
+    from sqlalchemy import select
+
+    from app.models.user import User
+
+    user = await session.scalar(
+        select(User).where(User.telegram_id == telegram_id).with_for_update()
+    )
     if user is not None and not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -568,8 +606,6 @@ async def register_password(
         user.email = payload.login
         user.telegram_username = payload.telegram_username
     else:
-        from app.models.user import User
-
         user = User(
             telegram_id=telegram_id,
             email=payload.login,

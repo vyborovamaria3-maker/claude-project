@@ -5,6 +5,8 @@ from typing import Any
 
 from .config import LogConfig
 from .database import DataSource, SourceRegistry
+from .telegram_identity import confirmed_telegram_handles, display_telegram_identity
+from .user_access_policy import canonical_account
 
 USER_TABLES = {"user", "users", "app_users", "telegram_users", "clients"}
 BLOCKCHAIN_TABLES = [
@@ -76,8 +78,9 @@ def combined_users(registry: SourceRegistry, limit_per_source: int = 250) -> lis
                 rows = source.recent(table, limit=limit_per_source)
             except Exception:
                 continue
+            proofs = confirmed_telegram_handles(source, table, rows)
             for row in rows:
-                result.append(_normalize_user(source, table, row))
+                result.append(_normalize_user(source, table, row, proofs))
     result.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
     return result
 
@@ -89,7 +92,10 @@ def _first(row: dict[str, Any], names: tuple[str, ...]) -> Any:
     return None
 
 
-def _normalize_user(source: DataSource, table: str, row: dict[str, Any]) -> dict[str, Any]:
+def _normalize_user(
+    source: DataSource, table: str, row: dict[str, Any],
+    telegram_proofs: dict[tuple[str, str], str | None] | None = None,
+) -> dict[str, Any]:
     return {
         "source": source.config.label,
         "source_id": source.config.id,
@@ -98,12 +104,13 @@ def _normalize_user(source: DataSource, table: str, row: dict[str, Any]) -> dict
         "login": _first(row, ("email", "login", "username", "telegramUsername", "telegram_username")),
         "name": _first(row, ("full_name", "firstName", "first_name", "name")),
         "telegram_id": _first(row, ("telegramId", "telegram_id")),
-        "telegram_username": _first(row, ("telegramUsername", "telegram_username", "username")),
+        **display_telegram_identity(source, table, row, telegram_proofs),
         "wallet": _first(row, ("wallet_address", "walletAddress", "publicKey", "public_key")),
         "created_at": _first(row, ("createdAt", "created_at")),
         "last_login_at": _first(row, ("lastLoginAt", "last_login_at")),
         "subscription_expires_at": _first(row, ("subscriptionEnd", "subscription_expires_at", "endsAt")),
         "active": _first(row, ("isActive", "is_active", "status")),
+        "access_control": canonical_account(source, table, row),
         "raw": row,
     }
 

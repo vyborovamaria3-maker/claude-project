@@ -1,0 +1,88 @@
+name: Admin account access isolated review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [review/telegram-intelligence-dossier-v4-20261229]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.pull_request.head.ref == 'review/admin-user-access-20261229' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_DB: fixture
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U fixture -d fixture" --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Core tests and isolated SQLite/PostgreSQL migration
+        working-directory: solana-launcher/backend
+        env:
+          POTAPOFF_ACCESS_TEST_POSTGRES: "1"
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/core"
+          source "${RUNNER_TEMP}/core/bin/activate"
+          pip install -e '.[dev]' 'psycopg[binary]==3.2.9'
+          ruff check app tests alembic/versions/0037_user_auth_generation.py alembic/versions/0038_user_access_web_merge.py
+          mypy app
+          pytest -q
+      - name: Admin API tests
+        working-directory: admin-site
+        env:
+          POTAPOFF_ACCESS_TEST_POSTGRES: "1"
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/admin"
+          source "${RUNNER_TEMP}/admin/bin/activate"
+          pip install -r requirements.txt pytest
+          python -m pytest -q tests
+          python -m pytest -q tests/telegram_identity_postgres.py
+          node --check app/static/app.js
+      - name: Browser UI and security challenge
+        run: |
+          npm ci --prefix solana-launcher --legacy-peer-deps
+          cd solana-launcher
+          npx playwright install --with-deps chromium
+          cd ..
+          node admin-site/tests/user-access-browser.mjs
+  images:
+    if: github.event.pull_request.head.ref == 'review/admin-user-access-20261229' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build exact non-root Core and Control Center images
+        env:
+          REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p review-images
+          for pair in core:solana-launcher/backend admin:admin-site; do
+            name="${pair%%:*}"; context="${pair#*:}"; tag="potapoff-review/user-access-${name}:${REVIEW_SHA}"
+            docker build --platform linux/amd64 -t "$tag" "$context"
+            test -n "$(docker image inspect --format '{{.Config.User}}' "$tag")"
+            docker image inspect --format '{{.Id}} {{.Config.User}} {{.Architecture}}' "$tag" > "review-images/${name}.identity"
+            docker save "$tag" | gzip -n > "${RUNNER_TEMP}/${name}.tar.gz"
+            sha256sum "${RUNNER_TEMP}/${name}.tar.gz" | sed "s#${RUNNER_TEMP}/##" > "review-images/${name}.archive.sha256"
+            split -b 16M "${RUNNER_TEMP}/${name}.tar.gz" "review-images/${name}.part."
+          done
+          echo "$REVIEW_SHA" > review-images/source.sha
+          (cd review-images; sha256sum *.part.* > parts.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: user-access-core-admin-review
+          path: review-images/
+          retention-days: 7
+          compression-level: 0
