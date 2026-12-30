@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
+from sqlalchemy.exc import DBAPIError, OperationalError
+
 from app.core.config import get_settings
 from app.db.session import create_engine_and_sessionmaker
 from app.services.etl import (
@@ -39,11 +41,26 @@ def refresh_metrics() -> dict[str, int]:
     return asyncio.run(_run_with_session(lambda session: sync_metrics_for_active_tokens(session)))
 
 
-@celery_app.task(name="app.tasks.etl.refresh_links")
-def refresh_links() -> dict[str, int]:
-    return asyncio.run(
-        _run_with_session(lambda session: sync_wallet_links_and_top_wallets(session))
-    )
+@celery_app.task(
+    name="app.tasks.etl.refresh_links",
+    bind=True,
+    acks_late=True,
+    reject_on_worker_lost=True,
+    autoretry_for=(OperationalError, OSError),
+    retry_backoff=2,
+    retry_backoff_max=30,
+    retry_jitter=True,
+    max_retries=3,
+)
+def refresh_links(self) -> int:
+    try:
+        return asyncio.run(
+            _run_with_session(lambda session: sync_wallet_links_and_top_wallets(session))
+        )
+    except DBAPIError as error:
+        if error.connection_invalidated:
+            raise self.retry(exc=error, countdown=2) from error
+        raise
 
 
 @celery_app.task(name="app.tasks.etl.bootstrap_jobs")

@@ -25,8 +25,12 @@ Source: `solana-launcher/backend/app/tasks/celery_app.py`.
 - JSON task and result serializers.
 - JSON-only accepted content.
 - UTC scheduling enabled.
-- No explicit task queues, exchanges, routing rules, late-ack policy, worker-lost rejection policy, prefetch multiplier, or delivery-mode override is declared in this module.
-- Do not assume a custom acknowledgement policy exists. Validate effective Celery defaults and broker queue properties in a disposable integration environment before designing replay.
+- The default celery queue and exchange are explicitly durable. Messages use
+  persistent delivery mode and worker prefetch is one. Publisher retries are
+  bounded, and broker connection recovery is enabled at startup.
+- Early acknowledgement remains the default. Only the verified wallet-link
+  projection uses late acknowledgement, worker-loss redelivery and bounded
+  retry of connection failures. No global replay safety is assumed.
 
 ### Beat schedule declared in source
 
