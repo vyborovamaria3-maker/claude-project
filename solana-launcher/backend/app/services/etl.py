@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -373,71 +374,106 @@ async def sync_metrics_for_active_tokens(
 
 
 async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
-    tokens_result = await session.execute(select(Token.id))
-    token_ids = [row[0] for row in tokens_result.all()]
-    if not token_ids:
-        return 0
+    """Rebuild wallet-pair aggregates deterministically from distinct shared tokens.
 
-    wallet_rows = await session.execute(select(Wallet.id))
-    wallet_ids = [row[0] for row in wallet_rows.all()]
-    if len(wallet_ids) < 2:
-        return 0
-
-    # Simple first-pass cluster builder based on shared token participation.
+    The function is intentionally safe to run repeatedly: stored counts and scores
+    are derived from the current WalletTrade rows rather than incremented per run.
+    """
     trade_rows = await session.execute(
-        select(WalletTrade.wallet_id, WalletTrade.token_id, WalletTrade.buy_timestamp).where(
-            WalletTrade.token_id.in_(token_ids)
-        )
+        select(WalletTrade.wallet_id, WalletTrade.token_id, WalletTrade.buy_timestamp)
     )
-    token_to_wallets: dict[int, set[int]] = defaultdict(set)
-    token_to_first_seen: dict[int, datetime] = {}
+
+    # Keep the earliest participation timestamp for each wallet/token pair.
+    wallet_token_first_seen: dict[tuple[int, int], datetime] = {}
     for wallet_id, token_id, buy_timestamp in trade_rows.all():
-        token_to_wallets[int(token_id)].add(int(wallet_id))
-        token_to_first_seen[token_id] = (
-            min(token_to_first_seen.get(token_id, buy_timestamp), buy_timestamp)
-            if token_id in token_to_first_seen
-            else buy_timestamp
-        )
+        key = (int(wallet_id), int(token_id))
+        previous = wallet_token_first_seen.get(key)
+        if previous is None or buy_timestamp < previous:
+            wallet_token_first_seen[key] = buy_timestamp
+
+    token_to_wallets: dict[int, list[int]] = defaultdict(list)
+    for wallet_id, token_id in wallet_token_first_seen:
+        token_to_wallets[token_id].append(wallet_id)
+
+    # Aggregate each canonical wallet pair once per distinct shared token.
+    pair_tokens: dict[tuple[int, int], list[int]] = defaultdict(list)
+    pair_first_interaction: dict[tuple[int, int], datetime] = {}
+    for token_id, wallet_ids in token_to_wallets.items():
+        wallets = sorted(set(wallet_ids))
+        for index, wallet_a_id in enumerate(wallets):
+            for wallet_b_id in wallets[index + 1 :]:
+                pair = (wallet_a_id, wallet_b_id)
+                pair_tokens[pair].append(token_id)
+                # The pair can only share this token once both wallets have
+                # participated. Use the later of their first-seen timestamps.
+                interaction_at = max(
+                    wallet_token_first_seen[(wallet_a_id, token_id)],
+                    wallet_token_first_seen[(wallet_b_id, token_id)],
+                )
+                previous = pair_first_interaction.get(pair)
+                if previous is None or interaction_at < previous:
+                    pair_first_interaction[pair] = interaction_at
+
+    existing_rows = (
+        await session.execute(select(WalletLink))
+    ).scalars().all()
+    existing_by_pair = {
+        (int(link.wallet_a_id), int(link.wallet_b_id)): link for link in existing_rows
+    }
 
     created = 0
-    for token_id, wallets in token_to_wallets.items():
-        wallets_list = sorted(wallets)
-        for i, wallet_a_id in enumerate(wallets_list):
-            for wallet_b_id in wallets_list[i + 1 :]:
-                if wallet_a_id == wallet_b_id:
-                    continue
-                existing = await session.execute(
-                    select(WalletLink).where(
-                        WalletLink.wallet_a_id == wallet_a_id,
-                        WalletLink.wallet_b_id == wallet_b_id,
-                    )
-                )
-                link = existing.scalar_one_or_none()
-                if link is None:
-                    link = WalletLink(
-                        wallet_a_id=wallet_a_id,
-                        wallet_b_id=wallet_b_id,
-                        shared_tokens_count=1,
-                        first_interaction_date=token_to_first_seen.get(token_id),
-                        similarity_score=1.0,
-                        details={"token_id": token_id},
-                    )
-                    session.add(link)
-                    created += 1
-                else:
-                    link.shared_tokens_count += 1
-                    link.first_interaction_date = (
-                        min(
-                            filter(
-                                None,
-                                [link.first_interaction_date, token_to_first_seen.get(token_id)],
-                            )
+    # Update existing pairs and create new ones. A nested transaction isolates
+    # the unique-pair race when two workers discover the same new pair together.
+    for pair, token_ids in pair_tokens.items():
+        wallet_a_id, wallet_b_id = pair
+        distinct_token_ids = sorted(set(token_ids))
+        count = len(distinct_token_ids)
+        first_interaction = pair_first_interaction[pair]
+        link = existing_by_pair.get(pair)
+
+        if link is None:
+            candidate = WalletLink(
+                wallet_a_id=wallet_a_id,
+                wallet_b_id=wallet_b_id,
+                shared_tokens_count=count,
+                first_interaction_date=first_interaction,
+                similarity_score=float(count),
+                details={"token_ids": distinct_token_ids},
+            )
+            try:
+                async with session.begin_nested():
+                    session.add(candidate)
+                    await session.flush()
+                existing_by_pair[pair] = candidate
+                created += 1
+                continue
+            except IntegrityError:
+                link = (
+                    await session.execute(
+                        select(WalletLink).where(
+                            WalletLink.wallet_a_id == wallet_a_id,
+                            WalletLink.wallet_b_id == wallet_b_id,
                         )
-                        if token_to_first_seen.get(token_id)
-                        else link.first_interaction_date
                     )
-                    link.similarity_score = float(link.shared_tokens_count)
-                    link.details = {**(link.details or {}), "last_token_id": token_id}
+                ).scalar_one_or_none()
+                if link is None:
+                    raise
+
+        link.shared_tokens_count = count
+        link.first_interaction_date = first_interaction
+        link.similarity_score = float(count)
+        link.details = {**(link.details or {}), "token_ids": distinct_token_ids}
+
+    # Keep historical pair rows for consumers, but zero pairs that no longer
+    # share any token. This avoids stale inflated counts without destructive deletes.
+    for pair, link in existing_by_pair.items():
+        if pair in pair_tokens:
+            continue
+        link.shared_tokens_count = 0
+        link.first_interaction_date = None
+        link.similarity_score = 0.0
+        link.details = {**(link.details or {}), "token_ids": []}
+
     WALLET_LINKS_CREATED.inc(created)
     return created
 
