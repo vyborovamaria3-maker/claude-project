@@ -379,8 +379,21 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
     The function is intentionally safe to run repeatedly: stored counts and scores
     are derived from the current WalletTrade rows rather than incremented per run.
     """
+    if session.get_bind().dialect.name == "postgresql":
+        # A savepoint only resolves insert conflicts. Serialize the entire
+        # read/derive/write transaction so an older snapshot cannot overwrite
+        # a newer refresh, including the stale-pair cleanup.
+        isolation = await session.scalar(text("SHOW transaction_isolation"))
+        if isolation != "read committed":
+            raise RuntimeError("Wallet-link refresh requires READ COMMITTED isolation")
+        await session.execute(text("SELECT pg_advisory_xact_lock(21804, 1)"))
+    await session.flush()
     trade_rows = await session.execute(
-        select(WalletTrade.wallet_id, WalletTrade.token_id, WalletTrade.buy_timestamp)
+        select(
+            WalletTrade.wallet_id,
+            WalletTrade.token_id,
+            func.min(WalletTrade.buy_timestamp),
+        ).group_by(WalletTrade.wallet_id, WalletTrade.token_id)
     )
 
     # Keep the earliest participation timestamp for each wallet/token pair.
@@ -415,8 +428,10 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
                     pair_first_interaction[pair] = interaction_at
 
     existing_rows = (
-        await session.execute(select(WalletLink))
-    ).scalars().all()
+        (await session.execute(select(WalletLink).execution_options(populate_existing=True)))
+        .scalars()
+        .all()
+    )
     existing_by_pair = {
         (int(link.wallet_a_id), int(link.wallet_b_id)): link for link in existing_rows
     }
@@ -424,7 +439,7 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
     created = 0
     # Update existing pairs and create new ones. A nested transaction isolates
     # the unique-pair race when two workers discover the same new pair together.
-    for pair, token_ids in pair_tokens.items():
+    for pair, token_ids in sorted(pair_tokens.items()):
         wallet_a_id, wallet_b_id = pair
         distinct_token_ids = sorted(set(token_ids))
         count = len(distinct_token_ids)

@@ -3,10 +3,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from app.models.analytics import Token, Wallet, WalletLink, WalletTrade
-from app.services.etl import sync_wallet_links_and_top_wallets
-
+from app.services.etl import run_full_collection, sync_wallet_links_and_top_wallets
 from sqlalchemy import delete, select
 
 
@@ -61,6 +59,8 @@ async def test_wallet_link_refresh_is_idempotent_and_counts_distinct_shared_toke
         assert link.shared_tokens_count == 2
         assert link.similarity_score == 2.0
         assert link.details["token_ids"] == sorted([token_a.id, token_b.id])
+        assert link.wallet_a_id < link.wallet_b_id
+        assert link.first_interaction_date.replace(tzinfo=UTC) == now - timedelta(minutes=5)
 
         second_created = await sync_wallet_links_and_top_wallets(session)
         await session.flush()
@@ -134,8 +134,6 @@ async def test_wallet_link_refresh_zeros_pairs_without_shared_tokens(test_app):
         assert link.details["token_ids"] == []
 
 
-
-
 @pytest.mark.asyncio
 async def test_wallet_link_refresh_repairs_legacy_inflated_values(test_app):
     now = datetime.now(UTC)
@@ -180,3 +178,54 @@ async def test_wallet_link_refresh_repairs_legacy_inflated_values(test_app):
         assert link.shared_tokens_count == 2
         assert link.similarity_score == 2.0
         assert link.details["token_ids"] == sorted([token_a.id, token_b.id])
+        assert link.first_interaction_date.replace(tzinfo=UTC) == now - timedelta(minutes=4)
+        assert link.details["legacy"] is True
+
+
+@pytest.mark.asyncio
+async def test_full_collection_rerun_commits_exact_links_and_rolls_back_failure(
+    test_app, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    import app.services.etl as etl
+
+    monkeypatch.setattr(etl, "sync_pumpfun_tokens", AsyncMock(return_value=2))
+    monkeypatch.setattr(etl, "sync_metrics_for_active_tokens", AsyncMock(return_value=0))
+    now = datetime.now(UTC)
+    async with test_app.state.sessionmaker() as session:
+        wallets = [
+            Wallet(wallet_address="full-a", first_seen_date=now, tags=[]),
+            Wallet(wallet_address="full-b", first_seen_date=now, tags=[]),
+            Wallet(wallet_address="full-c", first_seen_date=now, tags=[]),
+        ]
+        token = Token(mint_address="full-token")
+        session.add_all([*wallets, token])
+        await session.flush()
+        # Reverse source ordering exercises canonical pairs.
+        session.add_all([_trade(w.id, token.id, now) for w in reversed(wallets)])
+        await session.commit()
+        assert await run_full_collection(session) == {"tokens": 2, "metrics": 0, "links": 3}
+        assert await run_full_collection(session) == {"tokens": 2, "metrics": 0, "links": 0}
+    async with test_app.state.sessionmaker() as session:
+        links = (await session.scalars(select(WalletLink))).all()
+        assert len(links) == 3
+        assert all(link.shared_tokens_count == 1 for link in links)
+        assert all(link.wallet_a_id < link.wallet_b_id for link in links)
+        await session.execute(delete(WalletTrade))
+        assert await run_full_collection(session) == {"tokens": 2, "metrics": 0, "links": 0}
+        assert all(link.shared_tokens_count == 0 for link in links)
+
+    async def failing_metrics(session, settings):
+        session.add(Token(mint_address="must-rollback"))
+        await session.flush()
+        raise RuntimeError("fixture failure")
+
+    monkeypatch.setattr(etl, "sync_metrics_for_active_tokens", failing_metrics)
+    async with test_app.state.sessionmaker() as session:
+        with pytest.raises(RuntimeError, match="fixture failure"):
+            await run_full_collection(session)
+    async with test_app.state.sessionmaker() as session:
+        assert (
+            await session.scalar(select(Token).where(Token.mint_address == "must-rollback")) is None
+        )
