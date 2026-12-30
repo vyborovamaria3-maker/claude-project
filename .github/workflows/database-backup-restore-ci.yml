@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - "scripts/postgres-backup.sh"
+      - ".github/scripts/test-backup-bundle-concurrency.sh"
       - "scripts/postgres-restore-check.sh"
       - "memecoin-intelligence/scripts/backup-postgres.sh"
       - "memecoin-intelligence/scripts/restore-check-postgres.sh"
@@ -28,6 +29,7 @@ on:
     branches: [main]
     paths:
       - "scripts/postgres-backup.sh"
+      - ".github/scripts/test-backup-bundle-concurrency.sh"
       - "scripts/postgres-restore-check.sh"
       - "memecoin-intelligence/scripts/backup-postgres.sh"
       - "memecoin-intelligence/scripts/restore-check-postgres.sh"
@@ -149,6 +151,13 @@ jobs:
           SQL
           RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-memecoin.sql" \
             bash memecoin-intelligence/scripts/restore-check-postgres.sh "$archive"
+
+      - name: Concurrent PostgreSQL bundles with identical clock
+        shell: bash
+        run: |
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci%3Aonly%2Abackup%5Cpassword@127.0.0.1:5432/memecoin_ci"
+          export RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-memecoin.sql"
+          bash .github/scripts/test-backup-bundle-concurrency.sh postgres
 
       - name: SolSub encrypted remote-copy and isolated restore
         shell: bash
@@ -362,6 +371,8 @@ jobs:
           REDIS_RESTORE_CHECK_KEY=backup:marker \
           REDIS_RESTORE_CHECK_DB=0 \
             bash memecoin-intelligence/scripts/restore-check-redis.sh "$remote_archive"
+          REDIS_RESTORE_CHECK_KEY=backup:marker \
+            bash .github/scripts/test-backup-bundle-concurrency.sh redis
 
       - name: Reject remote publication without age encryption
         shell: bash

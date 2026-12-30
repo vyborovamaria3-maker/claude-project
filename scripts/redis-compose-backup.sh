@@ -120,7 +120,7 @@ chmod 0700 "$BACKUP_DIR"
 BACKUP_DIR="$(cd -- "$BACKUP_DIR" && pwd -P)"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-BUNDLE_NAME="$LABEL-redis-$STAMP"
+BUNDLE_NAME="$LABEL-redis-$STAMP-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
 FINAL_DIR="$BACKUP_DIR/$BUNDLE_NAME"
 [[ ! -e "$FINAL_DIR" ]] || { echo "Backup destination already exists: $FINAL_DIR" >&2; exit 1; }
 WORK="$(mktemp -d "$BACKUP_DIR/.incomplete-$BUNDLE_NAME.XXXXXX")"
@@ -201,7 +201,7 @@ if [[ -n "$RCLONE_REMOTE" ]]; then
   REMOTE_COPY="byte_verified"
 fi
 
-mv -- "$WORK" "$FINAL_DIR"
+mv -T -- "$WORK" "$FINAL_DIR"
 WORK=""
 if [[ "$ENCRYPTION" == "none" ]]; then
   echo "WARNING: local Redis RDB is not encrypted; do not copy it to shared/off-host storage." >&2
