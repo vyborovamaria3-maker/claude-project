@@ -24,7 +24,23 @@ ARCHIVE_DIR="$(cd -- "$(dirname -- "$ARCHIVE")" && pwd -P)"
 ARCHIVE="$ARCHIVE_DIR/$(basename -- "$ARCHIVE")"
 CHECKSUM="$ARCHIVE.sha256"
 [[ -f "$CHECKSUM" && ! -L "$CHECKSUM" ]] || { echo "Required SHA-256 sidecar is missing" >&2; exit 1; }
-command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required" >&2; exit 1; }
+for tool in sha256sum python3; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "$tool is required" >&2; exit 1; }
+done
+python3 - "$CHECKSUM" "$(basename -- "$ARCHIVE")" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+lines = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+if len(lines) != 1:
+    raise SystemExit("SHA-256 sidecar must contain exactly one entry")
+parts = lines[0].split(maxsplit=1)
+if len(parts) != 2 or not re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+    raise SystemExit("SHA-256 sidecar has an invalid digest entry")
+if parts[1].lstrip("*") != sys.argv[2]:
+    raise SystemExit("SHA-256 sidecar must name exactly the selected archive")
+PY
 (
   cd -- "$ARCHIVE_DIR"
   sha256sum --check -- "$(basename -- "$CHECKSUM")"
