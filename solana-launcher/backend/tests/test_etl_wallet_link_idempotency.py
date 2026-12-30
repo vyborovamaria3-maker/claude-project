@@ -50,7 +50,10 @@ async def test_wallet_link_refresh_is_idempotent_and_counts_distinct_shared_toke
         first_created = await sync_wallet_links_and_top_wallets(session)
         link = (
             await session.execute(
-                select(WalletLink).where(\n                    WalletLink.wallet_a_id == wallet_a.id,\n                    WalletLink.wallet_b_id == wallet_b.id,\n                )
+                select(WalletLink).where(
+                    WalletLink.wallet_a_id == wallet_a.id,
+                    WalletLink.wallet_b_id == wallet_b.id,
+                )
             )
         ).scalar_one()
         assert first_created == 1
@@ -103,13 +106,19 @@ async def test_wallet_link_refresh_zeros_pairs_without_shared_tokens(test_app):
         await sync_wallet_links_and_top_wallets(session)
         link = (
             await session.execute(
-                select_wallet_link(wallet_a.id, wallet_b.id)
+                select(WalletLink).where(
+                    WalletLink.wallet_a_id == wallet_a.id,
+                    WalletLink.wallet_b_id == wallet_b.id,
+                )
             )
         ).scalar_one()
         assert link.shared_tokens_count == 1
 
         await session.execute(
-            delete(WalletTrade).where(\n                WalletTrade.wallet_id == wallet_a.id,\n                WalletTrade.token_id == token.id,\n            )
+            delete(WalletTrade).where(
+                WalletTrade.wallet_id == wallet_a.id,
+                WalletTrade.token_id == token.id,
+            )
         )
         await session.flush()
         await sync_wallet_links_and_top_wallets(session)
