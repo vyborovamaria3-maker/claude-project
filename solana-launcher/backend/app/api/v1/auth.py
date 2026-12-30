@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.config import Settings
-from app.core.rate_limit import RateLimitResult, make_limit_key
+from app.core.rate_limit import RateLimiterUnavailable, RateLimitResult, make_limit_key
 from app.core.security import get_password_hash, verify_password
 from app.db.session import get_db
 from app.middleware.client_ip import get_client_ip
@@ -44,8 +44,21 @@ router = APIRouter()
 
 
 async def _rate_limit(request: Request, *, key: str, limit: int, window_seconds: int) -> None:
+    settings: Settings = request.app.state.settings
+    production = settings.environment.strip().lower() in {"production", "prod"}
     limiter = request.app.state.rate_limiter
-    result: RateLimitResult = await limiter.allow(key, limit=limit, window_seconds=window_seconds)
+    try:
+        result: RateLimitResult = await limiter.allow(
+            key,
+            limit=limit,
+            window_seconds=window_seconds,
+            require_shared=production,
+        )
+    except RateLimiterUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication protection unavailable",
+        ) from exc
     if not result.allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -65,7 +78,19 @@ def _as_utc(value: datetime) -> datetime:
 
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-async def register_user(user_in: UserCreate, session: AsyncSession = Depends(get_db)) -> UserRead:
+async def register_user(
+    request: Request,
+    user_in: UserCreate,
+    session: AsyncSession = Depends(get_db),
+) -> UserRead:
+    settings: Settings = request.app.state.settings
+    ip_address = get_client_ip(request)
+    await _rate_limit(
+        request,
+        key=make_limit_key("auth", "register", ip_address or "unknown"),
+        limit=settings.auth_verify_rate_limit,
+        window_seconds=settings.auth_rate_limit_window_seconds,
+    )
     try:
         user = await create_user(session, user_in)
     except ValueError as exc:
@@ -83,7 +108,7 @@ async def login(
     ip_address = get_client_ip(request)
     await _rate_limit(
         request,
-        key=make_limit_key("login", "password", ip_address or "unknown"),
+        key=make_limit_key("auth", "login", ip_address or "unknown"),
         limit=settings.auth_verify_rate_limit,
         window_seconds=settings.auth_rate_limit_window_seconds,
     )
@@ -108,7 +133,7 @@ async def login_json(
     ip_address = get_client_ip(request)
     await _rate_limit(
         request,
-        key=make_limit_key("login", "json", ip_address or "unknown"),
+        key=make_limit_key("auth", "login", ip_address or "unknown"),
         limit=settings.auth_verify_rate_limit,
         window_seconds=settings.auth_rate_limit_window_seconds,
     )
