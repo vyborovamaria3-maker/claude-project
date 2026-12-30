@@ -212,7 +212,13 @@ services:
       SOLANA_TRACKER_API_BASE: ${SOLANA_TRACKER_API_BASE:-https://data.solanatracker.io}
       KOL_TRADE_SYNC_INTERVAL_SECONDS: ${KOL_TRADE_SYNC_INTERVAL_SECONDS:-1200}
       KOL_TRADE_SYNC_WALLETS_PER_RUN: ${KOL_TRADE_SYNC_WALLETS_PER_RUN:-1}
-    command: ["celery", "-A", "app.tasks.celery_app:celery_app", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+    command: ["celery", "-A", "app.tasks.celery_app:celery_app", "beat", "--loglevel=info"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.cli.celery_beat_health"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
     networks:
       - default
       - data-network

@@ -1,7 +1,7 @@
 # RabbitMQ and Celery recovery inventory
 
 **Audit date:** 2026-12-30  
-**Scope:** repository source/configuration review only. No production host, live broker, database, queue, credential, or backup artifact was accessed. This document is not evidence of a live deployment or successful production recovery.
+**Scope:** repository review and owned synthetic Docker recovery fixtures. No production host, live broker, database, queue, credential, or backup artifact was accessed. This document is not evidence of a live deployment or successful production recovery. Current implementation and fixture evidence are in [periodic recovery](PERIODIC_OUTBOX_RECOVERY.md).
 
 ## 1. Topology found in source
 
@@ -11,7 +11,7 @@ The production Compose file is `solana-launcher/docker-compose.production.yml`.
 |---|---|---|
 | RabbitMQ | `rabbitmq:3-management-alpine`, named volume `rabbitmq-data:/var/lib/rabbitmq` | Persistent local broker state, not an independent backup |
 | Celery worker | Backend image; `celery -A app.tasks.celery_app:celery_app worker` | Consumes broker tasks |
-| Celery Beat | Same backend image; schedule at `/tmp/celerybeat-schedule` | Beat schedule file is ephemeral and recreated with container |
+| Celery Beat | DatabaseScheduler with PostgreSQL dispatch/completion ledger | PostgreSQL fences publisher ticks and reconstructs pending periodic work |
 | Celery broker | `amqp://potapoff:…@rabbitmq:5672//` | RabbitMQ is the task transport |
 | Celery result backend | Redis DB 1 | Results are separate from task messages |
 | Application Redis | Redis DB 0 | Separate application state; do not confuse it with the Celery broker |
@@ -28,9 +28,9 @@ Source: `solana-launcher/backend/app/tasks/celery_app.py`.
 - The default celery queue and exchange are explicitly durable. Messages use
   persistent delivery mode and worker prefetch is one. Publisher retries are
   bounded, and broker connection recovery is enabled at startup.
-- Early acknowledgement remains the default. Only the verified wallet-link
-  projection uses late acknowledgement, worker-loss redelivery and bounded
-  retry of connection failures. No global replay safety is assumed.
+- Early acknowledgement remains the default. The verified wallet-link
+  projection and transactional periodic wrapper use late acknowledgement and
+  worker-loss redelivery. No global replay safety is assumed.
 
 ### Beat schedule declared in source
 
@@ -44,7 +44,7 @@ Source: `solana-launcher/backend/app/tasks/celery_app.py`.
 | `app.tasks.kols.sync_trade_events` | configurable, default 1200 s | Periodic/reconstructible trigger; task source documents unique event-key deduplication |
 | `app.tasks.kols.refresh_metrics` | 300 s | Periodic/reconstructible trigger; uses Redis lock with TTL |
 
-The Beat schedule is configured in Python, while its runtime state file is written to `/tmp/celerybeat-schedule`. Recreating the Beat container therefore recreates its schedule state. Operational deployment must still guarantee a single active Beat instance to avoid duplicate periodic dispatch.
+The Beat schedule is configured in Python. Runtime intent and completion now live in PostgreSQL. A transaction lock admits one publisher tick across multiple processes. Two actual Beat subprocesses and replacement were tested. The approved rollout must replace all old file-backed publishers so they cannot bypass the ledger. Interval timing and coalescing are documented in the periodic recovery runbook.
 
 ## 3. Task implementation notes
 
@@ -75,7 +75,7 @@ Source: `solana-launcher/backend/app/tasks/notifications.py` and `solana-launche
 
 - The inspected notification task is a demo implementation that returns a queued-demo status; it does not send an external notification.
 - The inspected API producer calls `send_demo_notification.delay(...)`.
-- Repository code search found this `.delay()` producer and no indexed `apply_async()` or `send_task()` call sites. Code-search indexing is not a substitute for a complete runtime producer inventory; search the complete checked-out source and runtime integrations before sign-off.
+- Complete local application-source search finds this `.delay()` API producer and the new outbox scheduler's `send_task()` producer. Its payload is only an authoritative ledger key. The seven Python Beat entries enter that scheduler. The direct wallet refresh uses a bounded two-second connection retry and configured backoff. No other application `apply_async()` or explicit ETA producer was found. External runtime producers remain unverified.
 
 ## 4. What a broker backup does and does not preserve
 
@@ -139,4 +139,4 @@ Therefore a retry or ordinary rerun against unchanged source trades can inflate 
 
 Tracking: [Issue #419](https://github.com/vyborovamaria3-maker/claude-project/issues/419).
 
-Until fixed and covered by repeat-run/concurrency tests, classify `refresh_links` and `run_full_collection` as **not safely replayable**. A recovery process must not blindly requeue them. The fix should make counts a deterministic aggregate of distinct shared tokens, preserve canonical wallet-pair ordering, and provide a migration/backfill plan for potentially inflated existing values.
+PR #420 corrected this defect and verified repeat runs, concurrent PostgreSQL workers and full-collection rollback. The distinct-token projection, canonical pairs and private preview/reconciliation procedure replace the former increment behavior. PR #418 now routes periodic projection work through the completion ledger. The full-collection management task stays outside automated periodic replay. No historical production repair was applied.

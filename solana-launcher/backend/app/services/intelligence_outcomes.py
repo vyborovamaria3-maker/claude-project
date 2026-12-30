@@ -361,6 +361,7 @@ async def evaluate_matured_outcomes(
     horizons: Iterable[int] = DEFAULT_HORIZONS,
     now: datetime | None = None,
     limit: int = MAX_SNAPSHOTS_PER_RUN,
+    commit: bool = True,
 ) -> dict[str, int]:
     now = now or datetime.now(UTC)
     horizons = tuple(sorted({int(value) for value in horizons if int(value) > 0}))
@@ -437,7 +438,8 @@ async def evaluate_matured_outcomes(
             else:
                 skipped += 1
 
-    await session.commit()
+    if commit:
+        await session.commit()
     return {
         "snapshots": len(selected),
         "candidates_scanned": len(candidates),
