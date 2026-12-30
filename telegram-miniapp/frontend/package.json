@@ -5,10 +5,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@hookform/resolvers": "^3.0.0",
+    "@hookform/resolvers": "7.0.29",
     "@telegram-apps/telegram-ui": "^2.1.13",
     "clsx": "^2.0.0",
     "framer-motion": "^11.0.0",
@@ -16,7 +18,7 @@
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-hook-form": "^7.48.0",
-    "zod": "^3.22.0"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/react": "^18.2.0",
