@@ -14,7 +14,7 @@ pydantic-settings==2.1.0
 python-dotenv==1.0.0
 bcrypt==4.0.1
 cryptography==41.0.3
-python-telegram-bot==20.7
+python-telegram-bot==22.8
 http-induced-proxy==1.4.0
 aiohttp==3.9.1
 numpy==1.26.3
