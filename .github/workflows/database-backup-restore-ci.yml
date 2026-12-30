@@ -303,7 +303,6 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          set -x
           compose_dir="$RUNNER_TEMP/redis-private-port"
           mkdir -m 0700 -p "$compose_dir"
           cat > "$compose_dir/compose.yml" <<'YAML'
