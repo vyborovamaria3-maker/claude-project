@@ -32,6 +32,12 @@ They are not reused as proof of this candidate's correctness.
 | Full source/provider/analytics acceptance | NOT VERIFIED | No live provider, paid account, wallet transaction or historical production backfill was used. |
 | Complete production image exposure and unfixed CVEs | NOT VERIFIED | Applicable image gates passed their configured fixable HIGH/CRITICAL policy. Existing `ignore-unfixed: true` does not establish absence or approval of unfixed vulnerabilities. Every deployed service/broker image still needs inventory and qualification. |
 | Independent off-host restore and production RPO/RTO | NOT VERIFIED | No external storage exists. Fixture copy/restore results do not establish production recovery. |
+| Redis connection reused after a Celery event loop closed | FIXED AND VERIFIED | #418 scopes cache clients to one invocation and closes them on success and failure. A real Redis fixture reproduced the second-loop failure and passed cold, warm and cleanup checks after correction. |
+| Confirmed periodic sends rolled back after a later publisher error | FIXED AND VERIFIED | #418 commits each confirmation separately. A received generation can repair an ambiguous send atomically with task effects. PostgreSQL replay and real RabbitMQ loss/replacement passed. Dispatch counts measure confirmed or received logical generations. Unobserved transport attempts cannot be counted reliably. |
+| Production API could pass Compose health with unavailable stores | FIXED AND VERIFIED | #425 checks PostgreSQL and Redis within five seconds, with a seven-second curl deadline. A TLS fixture stopped and restored each dependency separately. Readiness returned 503 during loss and 200 on recovery while liveness stayed at 200. Both deadlines require load validation. |
+| Provider JSON and counters could abort the entire metric transaction | FIXED AND VERIFIED | #426 reproduced invalid PostgreSQL JSON, integer overflow and null price payloads. Nested nonfinite floats become null. Invalid numeric observations and non-integer or out-of-range counts are omitted from typed fields. No historical rows are rewritten. |
+| Audit error or inconsistent package severities could pass on zero totals | FIXED AND VERIFIED | #426 checks npm v2 findings against all severity counts and rejects an error or failed exit with no findings. Two new regressions failed before the fix. All six policy tests passed locally. |
+| Existing localhost staging identifies different builds | NOT VERIFIED | Read-only TLS checks on ports 28443 and 28444 returned 200 for Launcher and Admin readiness. Their reported build IDs start with `e657e0d6` and `1f44b728`. Neither proves a complete rehearsal of #426. No running stack was replaced. |
 
 No finding has status ACCEPTED RISK. Passing a severity threshold does not
 silently accept the remaining findings.
@@ -45,7 +51,7 @@ The work is split for review
 | C | #418 | Durable broker policy, periodic outbox/completion and actual Beat/worker recovery |
 | D | #412 | Independent-store tools and backup publication corrections |
 | E | #423 | Outcome and calibration integrity |
-| F | #425 | Worker readiness, graceful shutdown and startup redaction |
+| F | #425 | Worker health, API readiness, graceful shutdown and startup redaction |
 | G | #426 | Combined source, repository-wide dependency gate and final CI qualification |
 
 The review stack is #420 → #423 → #418 → #425. Dependency and backup PRs are
@@ -118,7 +124,7 @@ ten-root audit matrix, backup restore, security/image scans, predeploy and
 actual broker recovery. One conditional workflow was skipped. The later
 preview and periodic-ledger changes require a new exact-source CI result.
 
-That final code qualification is now complete on
+An earlier code qualification completed on
 `912137516e869a9499a687fab8c2a63eb593fd29`, with base main still
 `e9b2407f93e2123ef2596ce0caa4df3dc21bb12e`.
 All 25 active workflow runs and all 53 active checks succeeded. The only
@@ -130,8 +136,25 @@ This includes [predeploy, migration and production-image checks](https://github.
 [actual Celery/Beat recovery](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537580),
 [independent-store fixture restore](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537651)
 and [PostgreSQL/SQLite WAL full restore](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537686).
-The final documentation-only follow-up must also finish its checks before
-merge. Its exact head is tracked in #426 and the delivered evidence packet.
+The subsequent head `0666fd53` also passed all 53 active checks. Repeating the
+broker exercise locally still exposed an intermittent confirmation failure.
+The current changes require fresh CI. See [PR #426](https://github.com/vyborovamaria3-maker/claude-project/pull/426)
+and the evidence packet for the exact tested head and workflow results.
+
+The follow-up generic backend run passed 393 tests with two deprecation
+warnings. Its 15 infrastructure skips were covered by dedicated runs.
+The dedicated suites passed 19 PostgreSQL/SQLite cases and a separate
+19-case suite including actual RabbitMQ, Redis, PostgreSQL, Celery, Beat
+and localhost TLS. Ruff and mypy passed on the integrated backend.
+The disposable TLS test ran Alembic up, down to `0029_tg_dataset_ckpt` and
+back to heads on an empty fixture. This exercise must never be used to
+drop ledger rows in a live environment.
+
+The predeploy workflow now starts both release image entrypoints with
+isolated stores on a Docker internal network. It checks the root Launcher
+pages, CI build identity and Mini App configuration through the API.
+This covers the selected root UI. The legacy frontend remains outside release.
+Real provider, payment and operator acceptance remain separate gates.
 PR #426 remains a draft and GitHub requires review. No merge was performed.
 
 | Store | Repository mechanism | Production evidence and RPO/RTO |

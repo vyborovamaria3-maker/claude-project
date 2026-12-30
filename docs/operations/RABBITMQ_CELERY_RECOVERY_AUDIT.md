@@ -1,6 +1,6 @@
 # RabbitMQ and Celery recovery inventory
 
-**Audit date:** 2026-12-30  
+**Audit date:** 2026-12-30
 **Scope:** repository review and owned synthetic Docker recovery fixtures. No production host, live broker, database, queue, credential, or backup artifact was accessed. This document is not evidence of a live deployment or successful production recovery. Current implementation and fixture evidence are in [periodic recovery](PERIODIC_OUTBOX_RECOVERY.md).
 
 ## 1. Topology found in source
