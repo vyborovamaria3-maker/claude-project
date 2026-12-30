@@ -195,7 +195,9 @@ For **each** deployed store attach:
 - scheduled backup configuration and last successful run timestamp (the procedure above is manual and installs no schedule);
 - exact off-host artifact name, independently recorded SHA-256 and byte-comparison result;
 - age encryption recipient/key custody evidence and object-store access/retention controls;
-- isolated PostgreSQL 16 restore log and restricted role-cutover inventory;\n- isolated Redis 7 RDB restore log, known-key assertion and evidence that ACL/configuration is reconstituted from reviewed configuration;\n- RabbitMQ durable-queue inventory and approved idempotent replay/reconciliation evidence where queued messages are durable business state;
+- isolated PostgreSQL 16 restore log and restricted role-cutover inventory;
+- isolated Redis 7 RDB restore log, known-key assertion and evidence that ACL/configuration is reconstituted from reviewed configuration;
+- RabbitMQ durable-queue inventory and approved idempotent replay/reconciliation evidence where queued messages are durable business state;
 - reviewed object-owner transfer allowlist, migration/app/read-only/rollback rehearsal;
 - application/worker readiness evidence and measured per-store RPO/RTO;
 - named operator and independent reviewer sign-off.
