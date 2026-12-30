@@ -14,6 +14,15 @@ on:
       - "intelligence/scripts/backup-postgres.sh"
       - "intelligence/scripts/restore-check-postgres.sh"
       - "intelligence/package.json"
+      - "scripts/redis-compose-backup.sh"
+      - "scripts/redis-restore-check.sh"
+      - "memecoin-intelligence/scripts/backup-redis.sh"
+      - "memecoin-intelligence/scripts/restore-check-redis.sh"
+      - "solana-subscription-service/scripts/backup-redis.sh"
+      - "solana-subscription-service/scripts/restore-check-redis.sh"
+      - "solana-launcher/scripts/backup-redis.sh"
+      - "solana-launcher/scripts/restore-check-redis.sh"
+      - "solana-launcher/package.json"
       - ".github/workflows/database-backup-restore-ci.yml"
   push:
     branches: [main]
@@ -29,6 +38,15 @@ on:
       - "intelligence/scripts/backup-postgres.sh"
       - "intelligence/scripts/restore-check-postgres.sh"
       - "intelligence/package.json"
+      - "scripts/redis-compose-backup.sh"
+      - "scripts/redis-restore-check.sh"
+      - "memecoin-intelligence/scripts/backup-redis.sh"
+      - "memecoin-intelligence/scripts/restore-check-redis.sh"
+      - "solana-subscription-service/scripts/backup-redis.sh"
+      - "solana-subscription-service/scripts/restore-check-redis.sh"
+      - "solana-launcher/scripts/backup-redis.sh"
+      - "solana-launcher/scripts/restore-check-redis.sh"
+      - "solana-launcher/package.json"
       - ".github/workflows/database-backup-restore-ci.yml"
 
 permissions:
@@ -79,6 +97,10 @@ jobs:
           bash -n memecoin-intelligence/scripts/backup-postgres.sh memecoin-intelligence/scripts/restore-check-postgres.sh
           bash -n solana-subscription-service/scripts/backup-postgres.sh solana-subscription-service/scripts/restore-check-postgres.sh
           bash -n intelligence/scripts/backup-postgres.sh intelligence/scripts/restore-check-postgres.sh
+          bash -n scripts/redis-compose-backup.sh scripts/redis-restore-check.sh
+          bash -n memecoin-intelligence/scripts/backup-redis.sh memecoin-intelligence/scripts/restore-check-redis.sh
+          bash -n solana-subscription-service/scripts/backup-redis.sh solana-subscription-service/scripts/restore-check-redis.sh
+          bash -n solana-launcher/scripts/backup-redis.sh solana-launcher/scripts/restore-check-redis.sh
 
       - name: Prepare isolated fixtures and age identity
         shell: bash
@@ -276,6 +298,70 @@ jobs:
           SQL
           RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-private-port.sql" \
             bash memecoin-intelligence/scripts/restore-check-postgres.sh "$archive"
+
+      - name: Redis encrypted RDB backup and isolated restore
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose_dir="$RUNNER_TEMP/redis-private-port"
+          mkdir -m 0700 -p "$compose_dir"
+          cat > "$compose_dir/compose.yml" <<'YAML'
+          services:
+            redis:
+              image: redis:7-alpine
+              command: ["redis-server", "--appendonly", "yes", "--requirepass", "redis-ci-password"]
+              tmpfs:
+                - /data
+              healthcheck:
+                test: ["CMD-SHELL", "REDISCLI_AUTH=redis-ci-password redis-cli ping | grep -q PONG"]
+                interval: 2s
+                timeout: 2s
+                retries: 30
+          YAML
+          export COMPOSE_PROJECT_NAME=redis-backup-restore-ci
+          export BACKUP_COMPOSE_PROJECT_DIR="$compose_dir"
+          export BACKUP_COMPOSE_FILE="$compose_dir/compose.yml"
+          export BACKUP_COMPOSE_SERVICE=redis
+          cleanup() {
+            docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+              -f "$BACKUP_COMPOSE_FILE" down --remove-orphans >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+            -f "$BACKUP_COMPOSE_FILE" up -d redis
+          ready=0
+          for _ in $(seq 1 60); do
+            if docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+              -f "$BACKUP_COMPOSE_FILE" exec -T redis redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+
+          printf '%s\\n' "redis-ci-password" | docker compose \
+            --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" -f "$BACKUP_COMPOSE_FILE" \
+            exec -T redis sh -ec '
+              IFS= read -r REDISCLI_AUTH
+              export REDISCLI_AUTH
+              redis-cli -h 127.0.0.1 SET backup:marker restored-from-redis-rdb
+            '
+
+          export REDIS_BACKUP_PASSWORD=redis-ci-password
+          export BACKUP_DIR="$RUNNER_TEMP/redis-backups"
+          export AGE_RECIPIENT="$AGE_TEST_RECIPIENT"
+          export RCLONE_REMOTE="$RUNNER_TEMP/redis-offhost-copy"
+          archive="$(bash memecoin-intelligence/scripts/backup-redis.sh)"
+          bundle="$(basename "$(dirname "$archive")")"
+          remote_archive="$RCLONE_REMOTE/$bundle/$(basename "$archive")"
+          test -s "$remote_archive"
+          cmp -- "$archive" "$remote_archive"
+          cmp -- "$archive.sha256" "$remote_archive.sha256"
+          AGE_IDENTITY_FILE="$RUNNER_TEMP/age.identity" \
+          REDIS_RESTORE_CHECK_KEY=backup:marker \
+          REDIS_RESTORE_CHECK_DB=0 \
+            bash memecoin-intelligence/scripts/restore-check-redis.sh "$remote_archive"
 
       - name: Reject remote publication without age encryption
         shell: bash
