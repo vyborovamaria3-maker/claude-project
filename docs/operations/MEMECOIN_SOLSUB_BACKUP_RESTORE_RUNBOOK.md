@@ -112,7 +112,7 @@ export POSTGRES_RESTORE_IMAGE="postgres:16-alpine" # must match the source major
 npm run --silent db:backup:verify -- "/private/restore-copy/memecoin.dump.age"
 ```
 
-The verifier checks that the sidecar names exactly the selected archive and that its digest matches, decrypts the archive, then restores it into a fresh disposable PostgreSQL container using `--network none`, no published ports and no persistent volumes. The container is removed on exit. Set `RESTORE_CHECK_SQL_FILE` to a reviewed, read-only SQL assertion file when a known application-level marker or schema invariant can be checked.
+The verifier checks that the sidecar names exactly the selected archive and that its digest matches, decrypts the archive, then restores it into a fresh disposable PostgreSQL container using `--network none`, no published ports and no persistent volumes. The container is removed on exit. Set `RESTORE_CHECK_SQL_FILE` to a reviewed SQL assertion file when a known application-level marker or schema invariant can be checked; it executes only in the disposable, network-isolated restore container.
 
 The generic verifier intentionally uses `--no-owner --no-acl` for this data/schema smoke restore. It does **not** certify owner/ACL fidelity or satisfy the existing-volume role-cutover rehearsal below. For role-cutover, use the separate procedure that creates non-login role placeholders and restores the original owner/ACL metadata without `--no-owner` or `--no-acl`.
 
