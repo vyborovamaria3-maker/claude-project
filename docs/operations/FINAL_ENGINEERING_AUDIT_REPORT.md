@@ -22,6 +22,7 @@ They are not reused as proof of this candidate's correctness.
 | Concurrent backup bundle publication | FIXED, CI PENDING | #412 adds unique bundle IDs and publication that cannot nest a directory. Real concurrent PostgreSQL backup/restore passed in the first CI run. |
 | Plaintext Redis backup moves the file onto itself | FIXED, CI PENDING | The new Redis case reproduced the failure. #412 removes the redundant move. Fresh restore CI is required. |
 | Worker lacks readiness probe and startup error repeats secret input | FIXED, CI PENDING | #425 adds a local-worker pong check and hides validation input. Eight real-worker/policy/health tests passed, with seven configuration/health unit cases checked separately. |
+| Incomplete repository dependency coverage and additional HIGH/CRITICAL graphs | FIXED, CI PENDING | #426 adds clean installation and validated audit reports for all ten lockfile roots. MCP tooling, Mini App Bot API and Zod/resolver corrections passed their compatibility tests. The final locked scan has zero HIGH/CRITICAL per root. |
 | Nineteen MODERATE Launcher transitive findings | IDENTIFIED, NOT FIXED | Solana/jayson reaches stream-json and uuid. The inspected web3.js import uses the browser RPC client and uuid.v4. This limited review is not an approved exception. No suppression or force downgrade was used. |
 | Distributed Beat singleton and all-task durable reconciliation | IDENTIFIED, NOT FIXED | The source inventory remains open for all tasks beyond the verified projection. No global late acknowledgement or exactly-once claim is made. |
 | RabbitMQ cold message-store recovery and delayed work | NOT VERIFIED | Restart persistence passed locally. Definitions export is not a queued-message backup. No live volume was copied. |
@@ -41,7 +42,7 @@ The work is split for review
 | D | #412 | Independent-store tools and backup publication corrections |
 | E | #423 | Outcome and calibration integrity |
 | F | #425 | Worker readiness, graceful shutdown and startup redaction |
-| G | Integration audit candidate | Combined source and final CI qualification |
+| G | #426 | Combined source, repository-wide dependency gate and final CI qualification |
 
 The review stack is #420 → #423 → #418 → #425. Dependency and backup PRs are
 independent. The integration candidate combines these branches without merging
@@ -57,6 +58,23 @@ main. Its check results must be evaluated on its own complete source SHA.
 | RabbitMQ/Redis/PostgreSQL recovery | Broker restart, duplicate delivery, unacked worker death, replacement, database interruption/retry and result-store loss passed. |
 | Worker readiness and redaction | Eight policy/real-worker/health cases passed. Ruff passed for backend app/tests. Mypy passed for 151 files. |
 | Infrastructure | Compose configuration rendered successfully. Worker health parameters and two-minute shutdown grace were inspected. Actionlint and shell syntax checks passed for changed workflows/scripts. |
+| Mini App | Reused the reviewed #392 schema/resolver and maintained bot changes. Two frontend cases, strict types and build passed. Three bot behavior/redaction cases and one loopback form/multipart transport case passed. |
+| MCP | Clean locked install, native SQLite, TypeScript build and five compatibility cases passed. Outbound connections were disabled. Core server schemas, synthetic read-only data, Perplexity's scoped Zod change and reviewed CLI entrypoints were checked. |
+| Windows backup helper | Native PostgreSQL 16 dump/restore passed with synthetic data, special-character URI credentials, SHA-256, paired retention and tamper mismatch. This is not off-host recovery. |
+
+The expanded dependency inventory contains 27 manifests and ten npm lockfiles.
+Locked production audits report zero HIGH/CRITICAL in each root. Remaining
+counts are one MODERATE in cockpit tooling, five MODERATE/one LOW in MCP,
+three MODERATE in Memecoin, nineteen MODERATE in Launcher and twenty-one
+MODERATE in SolSub. The other five roots reported zero vulnerabilities.
+Counts are per graph and must not be summed as unique advisories.
+No remaining finding is an approved risk exception.
+
+MCP BrowserMCP 2.5.0 and Nx 24.1.1 are deliberate major-version choices.
+The SDK is pinned to 1.32.3. Perplexity's Zod override is scoped to its package
+and verified through the actual stdio protocol and nonempty input schemas.
+Live browser-extension and provider behavior remain unverified. See
+[repository dependency coverage](REPOSITORY_DEPENDENCY_COVERAGE.md).
 
 The two-minute worker shutdown grace is a provisional choice. It needs review
 against representative task duration and measured load. The local recovery
@@ -67,6 +85,11 @@ The branch-specific failures caused by an independent unremediated dependency
 graph are retained in the audit history. Integration checks, actual source SHA,
 run URLs and final conclusions are recorded in the PR and evidence packet.
 No tests, audit policies, Trivy gates or linters were disabled.
+
+The initial combined source `55aaed408b29894e3fc1aea0dc5968109ea28598`
+completed 43 successful checks. One conditional Security Lock Refresh check
+was skipped. Subsequent dependency fixes and the new audit matrix require
+their own complete CI run. The old pass is not used to certify newer source.
 
 | Store | Repository mechanism | Production evidence and RPO/RTO |
 |---|---|---|

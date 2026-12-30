@@ -1,0 +1,66 @@
+name: Repository production dependency audit
+on:
+  pull_request:
+    paths:
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "scripts/check-npm-audit.mjs"
+      - "scripts/npm-audit-policy.test.mjs"
+      - ".github/workflows/repository-dependency-audit.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        directory:
+          - cockpit-tools
+          - mcp-servers
+          - memecoin-intelligence
+          - solana-launcher
+          - solana-subscription-service
+          - telegram-miniapp/backend-new
+          - telegram-miniapp/bot
+          - telegram-miniapp/frontend
+          - tg-collector
+          - x-collector
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "22"
+      - name: Install exact production graph and development test tools
+        run: npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+      - name: Audit production dependencies
+        shell: bash
+        run: |
+          node "$GITHUB_WORKSPACE/scripts/npm-audit-policy.test.mjs"
+          status=0
+          npm audit --omit=dev --json > "$RUNNER_TEMP/production-audit.json" || status=$?
+          node "$GITHUB_WORKSPACE/scripts/check-npm-audit.mjs" "$RUNNER_TEMP/production-audit.json" "$status"
+      - name: Mini App schema and resolver regression
+        if: matrix.directory == 'telegram-miniapp/frontend'
+        run: |
+          npm test
+          npm run typecheck
+          npm run build
+      - name: Mini App Bot API transport regression
+        if: matrix.directory == 'telegram-miniapp/bot'
+        run: |
+          npm test
+          node --test tests/http-transport.test.cjs
+      - name: MCP protocol and local data compatibility
+        if: matrix.directory == 'mcp-servers'
+        run: |
+          npm rebuild better-sqlite3
+          npm run build
+          node --test tests/protocol.test.mjs
