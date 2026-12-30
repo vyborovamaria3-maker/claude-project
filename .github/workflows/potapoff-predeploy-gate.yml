@@ -82,6 +82,14 @@ jobs:
           current_head="$(alembic current | awk '/^[0-9][0-9]/ {print $1}')"
           test -n "$expected_head"
           test "$current_head" = "$expected_head"
+      - name: Rehearse the periodic ledger migration round trip on the empty CI database
+        working-directory: solana-launcher/backend
+        run: |
+          set -Eeuo pipefail
+          alembic downgrade 0029_tg_dataset_ckpt
+          alembic current | grep -q '^0029_tg_dataset_ckpt'
+          alembic upgrade heads
+          alembic current | grep -q "^$(alembic heads | awk '{print $1}')"
       - name: Execute actual Alembic graph as isolated non-superuser migration role
         working-directory: solana-launcher/backend
         run: |
@@ -90,7 +98,7 @@ jobs:
           bash ../../.github/scripts/test-backend-alembic-restricted.sh
       - name: Run Twitter, KOL and migration regression tests
         working-directory: solana-launcher/backend
-        run: pytest -q tests/test_twitter*.py tests/test_kol*.py tests/test_alembic_revision_ids.py
+        run: pytest -q tests/test_health.py tests/test_twitter*.py tests/test_kol*.py tests/test_alembic_revision_ids.py
       - name: Verify wallet-link replay and real PostgreSQL concurrency
         working-directory: solana-launcher/backend
         env:
