@@ -76,7 +76,9 @@ Resolve the `trade.db` authority question from the actual host and explain any s
 
 ### Redis and RabbitMQ
 
-Record Redis persistence mode (RDB/AOF), volume ID and whether keys are reconstructible. Record RabbitMQ durable queues, broker volume and message replay expectations. Keep both separate from the relational database count.
+Redis remains separate from the relational database count. Shared Compose-mode RDB backup/restore tooling now exists for the Solana Launcher, Memecoin and SolSub Redis 7 services. It snapshots all logical DBs, validates the RDB, writes a SHA-256 sidecar, optionally age-encrypts and byte-verifies Rclone copies, and restores in a disposable Redis 7 container with `--network none`. CI tests one synthetic private-port Redis fixture. This does not establish a production schedule, independent object-store account, live restore or key-level application readiness. RDB does not contain Redis ACL/configuration or replication topology; recover those from reviewed Compose configuration and the secret manager.
+
+RabbitMQ remains a separate broker, not a relational database. No broker snapshot/restore or durable-message export helper is established. Record durable queues, TTL/dead-letter policies, broker volume, whether messages are replayable from authoritative databases, and idempotent replay/duplicate-delivery expectations. A definitions export alone would not preserve queued messages.
 
 ## 4. Independent off-host restore rehearsal
 
@@ -103,7 +105,7 @@ The wrapper does not decrypt archives, prove encryption provenance, or connect t
 5. Confirm the Docker endpoint is local and isolated. Do not mount production paths or expose restore ports.
 6. Run `solana-launcher/scripts/run-offhost-recovery-evidence.sh --help` from the reviewed checkout and follow its required arguments: `--backup-dir`, `--expected-manifest-sha256`, `--evidence-dir`, `--code-sha`, `--ticket-id`, and `--confirm-isolated-offhost`.
 7. The verifier must restore product and Admin PostgreSQL archives in disposable no-network containers, validate role/ACL fingerprints and application schema contracts, and independently integrity-check/restore the two SQLite artifacts.
-8. For DB-04/05/06/08/09 and any deployed DB-11/12, run separate approved isolated restore procedures; these stores are not in the four-artifact central bundle.
+8. For DB-04/05/06/08/09 and any deployed DB-11/12, run separate approved isolated restore procedures; these stores are not in the four-artifact central bundle. For each deployed Redis service, restore its encrypted RDB with the Redis verifier and validate known keys. For RabbitMQ, follow the approved broker reconstruction and idempotent message replay procedure; do not infer message recovery from definitions alone.
 9. Run application and worker read-only smoke tests against the isolated restore, including service readiness, migrations, required runtime identities and secret/credential recovery using the approved secret manager. Never reuse production credentials on an internet-connected test host.
 10. Record sanitized logs, checksums, exact code SHA, test scope, UTC timestamps, failures, reviewer and evidence links. Delete temporary plaintext and credentials under the approved retention procedure.
 
@@ -120,7 +122,7 @@ The wrapper does not decrypt archives, prove encryption provenance, or connect t
 - [ ] Admin SQLite-to-PostgreSQL migration completion and table-level reconciliation evidenced.
 - [ ] Backup freshness, encryption, retention and independent off-host copy evidenced for every deployed store.
 - [ ] Independent manifest digest verified from a separate trusted register.
-- [ ] Isolated restore completed for the central bundle and each other deployed store.
+- [ ] Isolated restore completed for the central bundle and each other deployed store, including every deployed Redis instance.
 - [ ] Integrity, table/row-count, role/ACL and sanitized sample evidence recorded.
 - [ ] Application/worker and runtime identity/credential recovery checked.
 - [ ] Actual per-store RPO and end-to-end RTO recorded with UTC timestamps.
@@ -139,7 +141,7 @@ The wrapper does not decrypt archives, prove encryption provenance, or connect t
 | Central four-artifact bundle local verifier | Implemented in code; live execution not established |
 | Independent encrypted off-host copy | NOT VERIFIED |
 | Independent off-host restore | NOT RUN |
-| Separate backup/restore for DB-04/05/06/08/09 and deployed DB-11/12 | NOT VERIFIED |
+| DB-04/08/09 backup/restore tooling and synthetic PostgreSQL fixtures | IMPLEMENTED IN CODE / CI; live target and off-host restore NOT VERIFIED |\n| DB-05/06 existing backup/restore scripts and synthetic CI | CODE-LEVEL EVIDENCE; schedule, encrypted off-host and live restore NOT VERIFIED |\n| DB-11/12 optional/demo SQLite backup and restore | NOT VERIFIED |\n| Launcher/Memecoin/SolSub Redis RDB tooling and synthetic private-port restore fixture | IMPLEMENTED IN CODE / CI; production schedule and live off-host restore NOT VERIFIED |\n| RabbitMQ durable-message backup/replay | NOT VERIFIED |
 | Application/worker and credential recovery | NOT RUN |
 | Measured per-store RPO / end-to-end RTO | NOT MEASURED |
 | Independent operator sign-off | PENDING |
