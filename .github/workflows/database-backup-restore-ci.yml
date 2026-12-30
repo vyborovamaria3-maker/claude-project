@@ -45,7 +45,7 @@ jobs:
         env:
           POSTGRES_DB: backup_ci
           POSTGRES_USER: backup_ci
-          POSTGRES_PASSWORD: ci-only-backup-password
+          POSTGRES_PASSWORD: ci:only*backup\\password
         ports:
           - 5432:5432
         options: >-
@@ -57,7 +57,7 @@ jobs:
       PGHOST: 127.0.0.1
       PGPORT: "5432"
       PGUSER: backup_ci
-      PGPASSWORD: ci-only-backup-password
+      PGPASSWORD: ci:only*backup\\password
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -106,7 +106,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/memecoin_ci"
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci%3Aonly%2Abackup%5Cpassword@127.0.0.1:5432/memecoin_ci"
           export BACKUP_DIR="$RUNNER_TEMP/memecoin-backups"
           unset AGE_RECIPIENT RCLONE_REMOTE || true
           archive="$(bash memecoin-intelligence/scripts/backup-postgres.sh)"
@@ -133,7 +133,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/solsub_ci"
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci%3Aonly%2Abackup%5Cpassword@127.0.0.1:5432/solsub_ci"
           export BACKUP_DIR="$RUNNER_TEMP/solsub-backups"
           export AGE_RECIPIENT="$AGE_TEST_RECIPIENT"
           export RCLONE_REMOTE="$RUNNER_TEMP/offhost-copy-fixture"
@@ -185,7 +185,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/node_intelligence_ci"
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci%3Aonly%2Abackup%5Cpassword@127.0.0.1:5432/node_intelligence_ci"
           export BACKUP_DIR="$RUNNER_TEMP/node-intelligence-backups"
           unset AGE_RECIPIENT RCLONE_REMOTE || true
           archive="$(bash intelligence/scripts/backup-postgres.sh)"
@@ -277,7 +277,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/memecoin_ci"
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci%3Aonly%2Abackup%5Cpassword@127.0.0.1:5432/memecoin_ci"
           export BACKUP_DIR="$RUNNER_TEMP/rejected-backup"
           export RCLONE_REMOTE="$RUNNER_TEMP/should-not-upload"
           unset AGE_RECIPIENT || true
@@ -286,3 +286,11 @@ jobs:
             exit 1
           fi
           test ! -e "$RCLONE_REMOTE"
+
+          # Direct and Compose credentials are mutually exclusive.
+          export BACKUP_DATABASE_USER=conflicting_reader
+          export BACKUP_DATABASE_PASSWORD=conflicting-reader-password
+          if bash memecoin-intelligence/scripts/backup-postgres.sh; then
+            echo "ERROR: ambiguous direct/Compose credentials were accepted" >&2
+            exit 1
+          fi
