@@ -1,5 +1,5 @@
 import bigInt from 'big-integer';
-import {Api,type TelegramClient}from 'telegram';
+import {Api,type TelegramClient}from 'teleproto';
 import {pool}from '../db.js';
 import {publicDiscoveryChannel}from '../validation.js';
 import {matchesSearchTerm}from './message-search.js';

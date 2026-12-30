@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import type { TelegramClient } from "telegram";
+import type { TelegramClient } from "teleproto";
 
 test("PostgreSQL: Stop preserves page checkpoint; rebuild excludes soft deletes; active counts survive purge", {
   skip: !process.env.DATABASE_URL,

@@ -1,5 +1,5 @@
 import {test}from 'node:test';import assert from 'node:assert/strict';import {randomUUID}from 'node:crypto';
-import {Api,type TelegramClient}from 'telegram';import bigInt from 'big-integer';
+import {Api,type TelegramClient}from 'teleproto';import bigInt from 'big-integer';
 import {publicReferences,previewMessageIds}from '../src/runtime/public-links.js';
 test('public links and preview IDs reject private/invite/bot/wrong-source/overflow targets',()=>{
  assert.deepEqual(publicReferences('https://t.me/s/real_news/42 t.me/real_news/42 https://telegram.me/public_chat https://t.me/+private https://evil.t.me/not_real/1 t.me/c/123 t.me/login t.me/help_bot'),[{username:'real_news',messageId:42},{username:'public_chat',messageId:null}]);

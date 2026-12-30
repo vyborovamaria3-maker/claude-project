@@ -1,6 +1,6 @@
 process.env.TG_PROMOTIONAL_SCREENING_ENABLED="true";
 import {test} from 'node:test';import assert from 'node:assert/strict';
-import {Api,type TelegramClient} from 'telegram';import bigInt from 'big-integer';import {randomUUID}from 'node:crypto';
+import {Api,type TelegramClient} from 'teleproto';import bigInt from 'big-integer';import {randomUUID}from 'node:crypto';
 import {publicPostRequest,matchesSearchTerm}from '../src/runtime/message-search.js';
 const mint='2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump';
 test('full-text request never authorizes Stars and exact term matching preserves mint case',()=>{

@@ -3,9 +3,10 @@ import { readFile, writeFile, chmod } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { TelegramClient } from "telegram";
+import { TelegramClient } from "teleproto";
 import { loadProxy } from "../runtime/proxy.js";
-import { StringSession } from "telegram/sessions/index.js";
+import { StringSession } from "teleproto/sessions";
+import { telegramTransport } from "./transport.js";
 
 function credentials(): { apiId: number; apiHash: string } {
   const apiId = Number(process.env.TG_API_ID);
@@ -26,7 +27,7 @@ export async function login(): Promise<void> {
   const client = new TelegramClient(new StringSession(""), apiId, apiHash, {
     connectionRetries: 3,
     floodSleepThreshold: 0,
-    proxy: await loadProxy(),
+    transport: telegramTransport(await loadProxy()),
   });
   try {
     await client.start({
@@ -60,8 +61,7 @@ export async function authorizedClient(): Promise<TelegramClient> {
     retryDelay: 1000,
     floodSleepThreshold: 0,
     autoReconnect: true,
-    useWSS: proxy ? false : undefined,
-    proxy,
+    transport: telegramTransport(proxy),
   });
   try {
     await client.connect();

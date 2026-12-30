@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {randomUUID} from "node:crypto";
-import type {TelegramClient} from "telegram";
+import type {TelegramClient} from "teleproto";
 import {publicDiscoveryChannel} from "../src/validation.js";
 test("only public channels and supergroups qualify",()=>{
  const c={className:'Channel',id:123,username:'crypto_news',broadcast:true};

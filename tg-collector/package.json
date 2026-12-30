@@ -28,7 +28,7 @@
     "big-integer": "^1.6.52",
     "dotenv": "^18.0.6",
     "pg": "^8.23.1",
-    "telegram": "^2.26.22"
+    "teleproto": "1.237.1"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

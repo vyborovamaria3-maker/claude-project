@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {randomInt,randomUUID} from "node:crypto";
 import {test} from "node:test";
-import type {TelegramClient} from "telegram";
+import type {TelegramClient} from "teleproto";
 import {ANALYSIS_VERSION} from "../../src/analytics/extract.js";
 
 const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
