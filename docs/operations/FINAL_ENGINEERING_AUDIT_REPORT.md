@@ -18,6 +18,7 @@ They are not reused as proof of this candidate's correctness.
 | Concurrent outcome/calibration updates and stale unknown contributions | FIXED, CI PENDING | #423 makes outcome and calibration changes atomic, handles retraction and refreshes ORM state. Eleven combined PostgreSQL/SQLite tests passed. |
 | Retired zero-count links still appear as current research relationships | FIXED, CI PENDING | #426 filters retired similarity rows while retaining independent collector funding evidence. Both removal and preserved-funding cases were tested. |
 | Slotted ETL payload serialization and cached date hydration fail | FIXED, CI PENDING | #418 replaces missing `__dict__` access with `asdict` and restores cached datetime values. Cold/warm cache regression reproduced the date failure before correction. |
+| Token ATH is overwritten by every current price, including invalid numbers | FIXED, CI PENDING | #426 preserves the highest valid observed historical price/ATH and its date, updates on a new high and rejects nonfinite/nonpositive prices. Five cases reproduced corruption before correction. Six regressions cover declining/invalid prices, new highs and repeated refresh in one session. Existing observations are not rewritten. This is the stored observed high, not proof of a provider's complete all-time history. |
 | Launcher Telegram dependency incorrectly classified as unused | FIXED, CI PENDING | #410 preserves dynamic Tginvite imports through teleproto. Build and 160 tests passed. |
 | Archived TG Collector client and vulnerable parser graph | FIXED, CI PENDING | #424 pins teleproto, preserves v1 sessions and explicit proxy routing. Clean install, TypeScript and 127 real-PostgreSQL tests passed with no skips. Production audit reports zero vulnerabilities. |
 | Implicit broker durability and unverified projection replay | FIXED, CI PENDING | #418 explicitly configures durable queue/messages and prefetch one. Only the verified projection uses late acknowledgement. Real broker/worker failure tests passed. |
@@ -53,6 +54,7 @@ main. Its check results must be evaluated on its own complete source SHA.
 | Local verification | Result and limit |
 |---|---|
 | Backend baseline on the ETL correction | 358 passed, three PostgreSQL cases skipped in the generic run. Those cases passed separately in the actual PostgreSQL rehearsal. |
+| Integrated backend before observed-high follow-up | 381 passed, nine infrastructure cases skipped in the generic run. All eight PostgreSQL cases passed in the dedicated rehearsal and the actual broker/Beat case passed separately. Two dependency deprecation warnings remain. |
 | ETL replay and PostgreSQL concurrency | Seven passed, including repeated tokens, removal, inflated counters, first interaction, two workers, loaded stale objects and full collection rollback. |
 | Outcome and ETL integrity | Eleven passed on temporary PostgreSQL 16/SQLite. Five advanced-intelligence/outcome cases passed separately. |
 | TG Collector | Clean npm ci, strict TypeScript, 127 tests passed with PostgreSQL and zero skips. Session fixtures contain synthetic keys only. |

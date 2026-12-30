@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 import httpx
@@ -341,11 +342,44 @@ async def sync_pumpfun_tokens(session: AsyncSession, settings: Settings | None =
     return count
 
 
+def _positive_price(value: Any) -> float | None:
+    parsed = _to_float(value)
+    return parsed if parsed is not None and isfinite(parsed) and parsed > 0 else None
+
+
+def _observed_high(
+    history: list[TokenMetric], current: float | None, observed_at: datetime
+) -> tuple[float | None, datetime | None]:
+    highest: float | None = None
+    first: datetime | None = None
+    for metric in history:
+        for raw, at in ((metric.ath_usd, metric.ath_date), (metric.price_usd, metric.timestamp)):
+            value = _positive_price(raw)
+            if value is None:
+                continue
+            if highest is None or value > highest:
+                highest, first = value, at
+            elif value == highest and first is not None and at is not None:
+
+                def utc(value: datetime) -> datetime:
+                    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+                if utc(at) < utc(first):
+                    first = at
+    if current is not None and (highest is None or current > highest):
+        return current, observed_at
+    return highest, first
+
+
 async def sync_metrics_for_active_tokens(
     session: AsyncSession, settings: Settings | None = None
 ) -> int:
     settings = settings or get_settings()
-    result = await session.execute(select(Token).where(Token.status == TokenStatus.ACTIVE.value))
+    result = await session.execute(
+        select(Token)
+        .where(Token.status == TokenStatus.ACTIVE.value)
+        .execution_options(populate_existing=True)
+    )
     tokens = list(result.scalars().all())
     count = 0
     for token in tokens:
@@ -359,11 +393,14 @@ async def sync_metrics_for_active_tokens(
             )
         else:
             price_value = None
+        observed_at = datetime.now(UTC)
+        price = _positive_price(price_value)
+        high, high_at = _observed_high(token.metrics, price, observed_at)
         metric_payload = TokenMetricPayload(
-            timestamp=datetime.now(UTC),
-            price_usd=_to_float(price_value),
-            ath_usd=_to_float(price_value),
-            ath_date=datetime.now(UTC),
+            timestamp=observed_at,
+            price_usd=price,
+            ath_usd=high,
+            ath_date=high_at,
             market_cap=_to_float(_extract_number(metrics, ["marketCap", "market_cap", "fdv"])),
             fdv=_to_float(_extract_number(metrics, ["fdv", "fullyDilutedValuation"])),
             liquidity_usd=_to_float(_extract_number(metrics, ["liquidity", "liquidityUsd"])),
