@@ -25,8 +25,8 @@ Install Docker Compose v2, `age`, `rclone`, and the repository scripts. The Comp
 Create a distinct backup login for each database while connected as an authorized database administrator. Do not reuse the app, migrator, read-only, or bootstrap login. Example for Memecoin (use `solsub_backup` and database `solsub` for SolSub):
 
 ```sql
-\\set ON_ERROR_STOP on
-\\getenv backup_password BACKUP_ROLE_PASSWORD
+\set ON_ERROR_STOP on
+\getenv backup_password BACKUP_ROLE_PASSWORD
 CREATE ROLE memecoin_backup LOGIN
   PASSWORD :'backup_password'
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT;
@@ -59,7 +59,7 @@ export AGE_RECIPIENT="<age-public-recipient>"
 export RCLONE_REMOTE="<independently-managed-rclone-remote>"
 export BACKUP_DIR="/var/backups/potapoff/memecoin"
 ARCHIVE="$(npm run --silent db:backup)"
-printf 'Created Memecoin archive: %s\\n' "$ARCHIVE"
+printf 'Created Memecoin archive: %s\n' "$ARCHIVE"
 
 # SolSub: use a different role, staging directory and bundle.
 cd ../solana-subscription-service
@@ -67,7 +67,7 @@ export BACKUP_DATABASE_USER=solsub_backup
 export BACKUP_DATABASE_PASSWORD="$(< /run/secrets/solsub_backup_password)"
 export BACKUP_DIR="/var/backups/potapoff/solsub"
 ARCHIVE="$(npm run --silent db:backup)"
-printf 'Created SolSub archive: %s\\n' "$ARCHIVE"
+printf 'Created SolSub archive: %s\n' "$ARCHIVE"
 ```
 
 The command creates a custom-format PostgreSQL archive, inspects its TOC, computes a SHA-256 sidecar, age-encrypts the archive before publication, uploads both objects, downloads both objects again and byte-compares them. It publishes the local bundle only after the required checks pass. It never prunes old backups. `RCLONE_REMOTE` is rejected unless `AGE_RECIPIENT` is set; the script does not infer that a plain Rclone remote is encrypted.
