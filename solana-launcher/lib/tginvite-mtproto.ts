@@ -263,7 +263,7 @@ async function resolveChannelEntity(
     return tgClient.getEntity(parsed.value);
   }
 
-  const { Api } = await import("telegram");
+  const { Api } = await import("teleproto");
   const checked = await tgClient.invoke(new Api.messages.CheckChatInvite({ hash: parsed.hash }));
   const checkedObj = checked as { chat?: unknown; className?: string; _: string };
   if (checkedObj.chat) {
@@ -275,8 +275,8 @@ async function resolveChannelEntity(
 }
 
 export async function createClient(config: MTProtoConfig, ownerId: string): Promise<Record<string, unknown>> {
-  const { TelegramClient } = await import("telegram");
-  const { StringSession } = await import("telegram/sessions");
+  const { TelegramClient } = await import("teleproto");
+  const { StringSession } = await import("teleproto/sessions");
 
   const session = new StringSession(config.sessionString || "");
   const tgClient = new TelegramClient(session, config.apiId, config.apiHash, {
@@ -383,7 +383,7 @@ export async function completeLogin(params: {
     throw new Error("Telegram login expired. Send a new code.");
   }
 
-  const { Api } = await import("telegram");
+  const { Api } = await import("teleproto");
   const typedClient = pendingAuth.client as TelegramClientLike & {
     invoke: (query: unknown) => Promise<unknown>;
     signInWithPassword: (
@@ -457,7 +457,7 @@ export async function fetchChannelMembers(
 
     while (members.length < limit) {
       // Dynamic import to avoid type issues at compile time
-      const { Api } = await import("telegram");
+      const { Api } = await import("teleproto");
 
       const result = await client.invoke(
         new Api.channels.GetParticipants({
@@ -512,7 +512,7 @@ export async function fetchVisibleMembersFromHistory(
   try {
     await ensureConnected(client);
     const entity = await resolveChannelEntity(client, channelUsername);
-    const { Api } = await import("telegram");
+    const { Api } = await import("teleproto");
 
     while (membersById.size < limit) {
       const result = await client.invoke(
@@ -574,7 +574,7 @@ export async function analyzeChannelRecentMessages(
   try {
     await ensureConnected(client);
     const entity = await resolveChannelEntity(client, channelUsername);
-    const { Api } = await import("telegram");
+    const { Api } = await import("teleproto");
     const result = await client.invoke(
       new Api.messages.GetHistory({
         peer: entity as never,
@@ -669,7 +669,7 @@ export async function inviteUsers(
   try {
     await ensureConnected(client);
     const entity = await resolveChannelEntity(client, channelUsername);
-    const { Api } = await import("telegram");
+    const { Api } = await import("teleproto");
 
     for (let i = 0; i < users.length; i += 10) {
       const batch = users.slice(i, i + 10);
@@ -747,7 +747,7 @@ export async function inviteOneConsentingUser(
         `-100${String(channelId)}` !== input.destinationChatId) {
       return "unknown";
     }
-    const { Api } = await import("telegram");
+    const { Api } = await import("teleproto");
     let accessHash: string | null = null;
     // A client cache entry from the authenticated account may already have
     // a valid InputPeerUser. It is not sourced from browser-supplied metadata.

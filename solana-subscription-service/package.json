@@ -20,7 +20,9 @@
     "test": "npm run test --workspaces --if-present",
     "prisma:generate": "npm run prisma:generate -w @solsub/api",
     "prisma:migrate": "npm run prisma:migrate -w @solsub/api",
-    "prisma:seed": "npm run prisma:seed -w @solsub/api"
+    "prisma:seed": "npm run prisma:seed -w @solsub/api",
+    "db:backup": "bash scripts/backup-postgres.sh",
+    "db:backup:verify": "bash scripts/restore-check-postgres.sh"
   },
   "devDependencies": {
     "concurrently": "^9.2.0",
