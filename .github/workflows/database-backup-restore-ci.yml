@@ -204,6 +204,80 @@ jobs:
           RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-node-intelligence.sql" \
             bash intelligence/scripts/restore-check-postgres.sh "$archive"
 
+      - name: Compose-mode backup without a published PostgreSQL port
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          compose_dir="$RUNNER_TEMP/private-port-postgres"
+          mkdir -m 0700 -p "$compose_dir"
+          cat > "$compose_dir/compose.yml" <<'YAML'
+          services:
+            postgres:
+              image: postgres:16
+              environment:
+                POSTGRES_DB: compose_backup_ci
+                POSTGRES_USER: bootstrap
+                POSTGRES_PASSWORD: bootstrap-ci-password
+              tmpfs:
+                - /var/lib/postgresql/data
+              healthcheck:
+                test: ["CMD-SHELL", "pg_isready -U bootstrap -d compose_backup_ci"]
+                interval: 2s
+                timeout: 2s
+                retries: 30
+          YAML
+          export COMPOSE_PROJECT_NAME=private-port-backup-ci
+          export BACKUP_COMPOSE_PROJECT_DIR="$compose_dir"
+          export BACKUP_COMPOSE_FILE="$compose_dir/compose.yml"
+          export BACKUP_COMPOSE_SERVICE=postgres
+          cleanup() {
+            docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+              -f "$BACKUP_COMPOSE_FILE" down --remove-orphans >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+            -f "$BACKUP_COMPOSE_FILE" up -d postgres
+          ready=0
+          for _ in $(seq 1 60); do
+            if docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+              -f "$BACKUP_COMPOSE_FILE" exec -T postgres \
+              pg_isready -h 127.0.0.1 -U bootstrap -d compose_backup_ci >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" = 1
+
+          docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+            -f "$BACKUP_COMPOSE_FILE" exec -T postgres psql -X -U bootstrap \
+            -d compose_backup_ci -v ON_ERROR_STOP=1 -c \
+            "CREATE ROLE backup_reader LOGIN PASSWORD 'backup-reader-ci-password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT"
+          docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
+            -f "$BACKUP_COMPOSE_FILE" exec -T postgres psql -X -U bootstrap \
+            -d compose_backup_ci -v ON_ERROR_STOP=1 -c \
+            "GRANT CONNECT ON DATABASE compose_backup_ci TO backup_reader; GRANT pg_read_all_data TO backup_reader; CREATE TABLE public.compose_backup_fixture(id integer PRIMARY KEY, marker text NOT NULL); INSERT INTO public.compose_backup_fixture VALUES (1, 'private-port-compose-backup-restored')"
+
+          export BACKUP_DATABASE_USER=backup_reader
+          export BACKUP_DATABASE_PASSWORD=backup-reader-ci-password
+          export BACKUP_DIR="$RUNNER_TEMP/private-port-backups"
+          unset BACKUP_DATABASE_URL AGE_RECIPIENT RCLONE_REMOTE || true
+          archive="$(bash memecoin-intelligence/scripts/backup-postgres.sh)"
+          cat > "$RUNNER_TEMP/assert-private-port.sql" <<'SQL'
+          DO $
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM public.compose_backup_fixture
+              WHERE id = 1 AND marker = 'private-port-compose-backup-restored'
+            ) THEN
+              RAISE EXCEPTION 'Compose-mode backup fixture row was not restored';
+            END IF;
+          END
+          $;
+          SQL
+          RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-private-port.sql" \
+            bash memecoin-intelligence/scripts/restore-check-postgres.sh "$archive"
+
       - name: Reject remote publication without age encryption
         shell: bash
         run: |
