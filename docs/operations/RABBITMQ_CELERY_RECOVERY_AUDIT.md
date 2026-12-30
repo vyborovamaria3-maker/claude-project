@@ -75,7 +75,7 @@ Source: `solana-launcher/backend/app/tasks/notifications.py` and `solana-launche
 
 - The inspected notification task is a demo implementation that returns a queued-demo status; it does not send an external notification.
 - The inspected API producer calls `send_demo_notification.delay(...)`.
-- Complete local application-source search finds this `.delay()` API producer and the new outbox scheduler's `send_task()` producer. Its payload is only an authoritative ledger key. The seven Python Beat entries enter that scheduler. No other application `apply_async()`, countdown or ETA producer was found. External runtime producers remain unverified.
+- Complete local application-source search finds this `.delay()` API producer and the new outbox scheduler's `send_task()` producer. Its payload is only an authoritative ledger key. The seven Python Beat entries enter that scheduler. The direct wallet refresh uses a bounded two-second connection retry and configured backoff. No other application `apply_async()` or explicit ETA producer was found. External runtime producers remain unverified.
 
 ## 4. What a broker backup does and does not preserve
 
