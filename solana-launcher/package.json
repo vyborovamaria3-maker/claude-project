@@ -73,7 +73,9 @@
     "compose:down:volumes": "node scripts/compose-down-volumes.mjs",
     "wallet-summary:rebuild": "node scripts/rebuild-wallet-summary.cjs",
     "wallet-summary:test": "node scripts/wallet-summary-regression.cjs",
-    "bot:build": "tsc -p telegram-bot/tsconfig.json"
+    "bot:build": "tsc -p telegram-bot/tsconfig.json",
+    "redis:backup": "bash scripts/backup-redis.sh",
+    "redis:backup:verify": "bash scripts/restore-check-redis.sh"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.30.1",
@@ -91,6 +93,7 @@
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.1",
     "better-sqlite3": "^12.10.0",
+    "bigint-buffer": "file:./scripts/bigint-safe-package",
     "bn.js": "^5.2.1",
     "bs58": "^6.0.0",
     "class-variance-authority": "^0.7.1",
@@ -111,10 +114,9 @@
     "socks-proxy-agent": "^10.1.0",
     "tailwind-merge": "^2.5.4",
     "telegraf": "^4.16.3",
-    "telegram": "^2.26.22",
+    "teleproto": "1.237.1",
     "ws": "^8.20.1",
-    "zustand": "^5.0.13",
-    "bigint-buffer": "file:./scripts/bigint-safe-package"
+    "zustand": "^5.0.13"
   },
   "devDependencies": {
     "@types/bn.js": "^5.1.6",
@@ -129,12 +131,12 @@
     "figma-mcp": "^0.1.4",
     "playwright": "^1.60.0",
     "postcss": "^8.4.39",
+    "potapoff-safe-xlsx": "file:./scripts/xlsx-safe-package",
     "tailwindcss": "^3.4.6",
     "ts-node": "^10.9.2",
     "typescript": "^5.5.3",
     "vite": "^8.2.2",
-    "vitest": "^5.0.0",
-    "potapoff-safe-xlsx": "file:./scripts/xlsx-safe-package"
+    "vitest": "^5.0.0"
   },
   "overrides": {
     "toml": "^5.0.1",

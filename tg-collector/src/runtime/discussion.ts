@@ -1,4 +1,4 @@
-import {Api,type TelegramClient} from 'telegram';
+import {Api,type TelegramClient} from 'teleproto';
 import {classifyTelegramError}from '../queue/retry.js';
 import {pool} from '../db.js';
 import {publicDiscoveryChannel} from '../validation.js';

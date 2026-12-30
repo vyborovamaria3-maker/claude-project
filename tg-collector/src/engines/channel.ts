@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { Api,type TelegramClient } from "telegram";
+import { Api,type TelegramClient } from "teleproto";
 import bigInt from "big-integer";
 import {discoverDiscussion} from "../runtime/discussion.js";
 import {reactionCounts} from "../persistence/messages.js";

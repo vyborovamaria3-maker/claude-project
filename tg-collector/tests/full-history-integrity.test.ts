@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { extractLinks } from "../src/analytics/extract.js";
-import type { TelegramClient } from "telegram";
+import type { TelegramClient } from "teleproto";
 
 test("hidden Telegram text_link URLs participate in evidence extraction", () => {
   const links = extractLinks({

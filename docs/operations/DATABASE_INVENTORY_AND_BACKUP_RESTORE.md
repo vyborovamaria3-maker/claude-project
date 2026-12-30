@@ -11,12 +11,12 @@ The registry below is derived from repository configuration and application code
 | DB-01 | POTAPoff product backend/workers | PostgreSQL 16, database `potapoff`, Compose volume `postgres-data` | `solana-launcher/docker-compose.production.yml`, `solana-launcher/docker-compose.yml` | Central bundle: `postgres.dump`, globals and role/ACL fingerprint | Host, cluster, volume ID, running state UNKNOWN |
 | DB-02 | Admin / Control Center | PostgreSQL 17, database `potapoff_admin`, volume `admin-postgres-state` | `admin-site/docker-compose.yml`, `ADMIN_STATE_POSTGRES_DSN` | Central bundle: `admin-postgres.dump`, globals and role/ACL fingerprint | Host, cluster, volume ID, running state UNKNOWN |
 | DB-03 | Python Intelligence worker | SQLite `intelligence.sqlite3`, path `/var/lib/potapoff-intelligence/intelligence.sqlite3`, volume `intelligence-state` | `admin-site/docker-compose.yml`, `POTAPOFF_INTELLIGENCE_DB` | Central bundle: `intelligence.sqlite`, SQLite Online Backup API | File existence, host/volume, writer and owner UNKNOWN |
-| DB-04 | Node cross-source Intelligence destination | PostgreSQL via `INTELLIGENCE_DATABASE_URL`; optional writer identity `INTELLIGENCE_AI_DATABASE_URL` | `docs/architecture/DATA_CONTRACTS.md`, `intelligence/on-demand.env.example` | Synthetic restore evidence exists; production backup inclusion not established | Production endpoint, DB name, version and host UNKNOWN |
+| DB-04 | Node cross-source Intelligence destination | PostgreSQL via `INTELLIGENCE_DATABASE_URL`; optional writer identity `INTELLIGENCE_AI_DATABASE_URL` | `docs/architecture/DATA_CONTRACTS.md`, `intelligence/on-demand.env.example` | Shared direct-URL backup wrapper `intelligence/scripts/backup-postgres.sh`; SHA-256, optional age + Rclone byte verification; isolated PG16 CI fixture | Production endpoint, DB name, version, host, schedule and off-host copy UNKNOWN |
 | DB-05 | X Collector source | PostgreSQL; example DB `x_collector` | `x-collector/.env.example`, `x-collector/scripts/backup-windows.ps1` | Custom-format backup script exists | Windows host/task, current rows and off-host copy UNKNOWN |
 | DB-06 | Telegram Collector source | PostgreSQL; example DB `tg_collector` | `tg-collector/.env.example`, `tg-collector/scripts/backup.sh`, `restore-check.sh` | Custom-format dump, TOC check and optional Rclone path exist | Host, scheduled task, Rclone destination and restore status UNKNOWN |
 | DB-07 | Blockchain / trade analytics | SQLite `trade.db`, WAL-aware | `solana-launcher` frontend mount and central backup script | Central bundle: `trade.db`, better-sqlite3 Online Backup API | Authoritative file, host/volume, writer and row counts UNKNOWN |
-| DB-08 | Memecoin Intelligence | PostgreSQL 16, default DB `memecoin`, Compose volume `postgres_data` | `memecoin-intelligence/docker-compose.production.yml` | Production backup/off-host restore not established | Whether deployed, host, volume and backup UNKNOWN |
-| DB-09 | Subscription service | PostgreSQL 16, default DB `solsub`, Compose volume `postgres_data` | `solana-subscription-service/docker-compose.prod.yml` | Production backup/off-host restore not established | Whether deployed, host, volume and backup UNKNOWN |
+| DB-08 | Memecoin Intelligence | PostgreSQL 16, default DB `memecoin`, Compose volume `postgres_data` | `memecoin-intelligence/docker-compose.production.yml` | Shared Compose-mode backup/restore wrapper; dedicated read-only backup identity documented; synthetic PG16 direct + private-port Compose CI restore | Whether deployed, host, volume, schedule, independent off-host copy and live restore UNKNOWN |
+| DB-09 | Subscription service | PostgreSQL 16, default DB `solsub`, Compose volume `postgres_data` | `solana-subscription-service/docker-compose.prod.yml` | Shared Compose-mode backup/restore wrapper; dedicated read-only backup identity documented; synthetic PG16 encrypted/byte-verified isolated restore | Whether deployed, host, volume, schedule, independent off-host copy and live restore UNKNOWN |
 | DB-10 | Admin legacy/fallback audit-control state | Conditional SQLite `audit.db`, default `/var/lib/potapoff-admin/audit.db`, volume `admin-state` | Base factory creates SQLite stores; `main_admin.py` replaces them with PostgreSQL stores when production DSN is configured; deploy script snapshots before migration | Local migration-safety snapshot when present; **not** a fifth central daily artifact | Not a separate confirmed production DB in PostgreSQL mode. Presence, remaining rows and migration reconciliation UNKNOWN |
 | DB-11 | Telegram MiniApp legacy/demo backend | SQLite via Prisma, example `file:./dev.db`; User/Payment models | `telegram-miniapp/backend-new/prisma/schema.prisma`, README | No production backup path established | Demo/legacy candidate; no production deployment established |
 | DB-12 | Launcher Telegram bot task store | SQLite `data/telegram.db`, WAL mode; tasks/agents/user_settings | `solana-launcher/lib/telegram/db.ts`, Telegram bot handlers | No central backup inclusion identified | Process/host, file existence and persistence UNKNOWN |
@@ -40,7 +40,7 @@ The inspected central `backup-production.sh` bundle contains four primary databa
 
 It also includes role/ACL metadata, recovery configuration and a SHA256 manifest. The verifier requires the complete file set and an exact canonical manifest; it restores both PostgreSQL archives into disposable containers and checks both SQLite files independently.
 
-The central bundle does **not** currently establish backup coverage for DB-04/05/06/08/09, DB-11/12, Redis or RabbitMQ. DB-10's SQLite file is captured by the Admin deployment migration-safety path when present; that is a local pre-migration snapshot, not evidence of a separate daily/off-host backup. Treat all other stores as explicit coverage gaps until an operator verifies their own backup and restore path.
+The central bundle does **not** include DB-04/05/06/08/09, DB-11/12, Redis or RabbitMQ. Separate code-level backup/restore helpers now exist for DB-04 (Node Intelligence direct-URL mode) and DB-08/09 (Memecoin/SolSub Compose-mode wrappers); `.github/workflows/database-backup-restore-ci.yml` exercises synthetic PostgreSQL fixtures, including an isolated no-network restore and a private-port Compose fixture. These helpers do not install schedules or establish a real physical target, independent off-host account, live restore or application readiness. DB-10's SQLite file is captured by the Admin deployment migration-safety path when present; that is a local pre-migration snapshot, not evidence of a separate daily/off-host backup. Treat DB-05/06/11/12, Redis and RabbitMQ as explicit coverage gaps, and keep DB-04/08/09 unverified until authorized operator evidence exists.
 
 SSH source audit found the scheduled workflow configured for 02:30 UTC and a pinned-SSH helper that checks the exact host/port key and SHA256 fingerprint with strict host-key checking. The workflow invokes the remote backup script but does not itself transfer the resulting archive to an independent off-host destination. A configured cron and passing synthetic pin tests do not prove that the schedule ran, that the live host key is current, or that a durable off-host copy exists.
 
@@ -76,7 +76,9 @@ Resolve the `trade.db` authority question from the actual host and explain any s
 
 ### Redis and RabbitMQ
 
-Record Redis persistence mode (RDB/AOF), volume ID and whether keys are reconstructible. Record RabbitMQ durable queues, broker volume and message replay expectations. Keep both separate from the relational database count.
+Redis remains separate from the relational database count. Shared Compose-mode RDB backup/restore tooling now exists for the Solana Launcher, Memecoin and SolSub Redis 7 services. It snapshots all logical DBs, validates the RDB, writes a SHA-256 sidecar, optionally age-encrypts and byte-verifies Rclone copies, and restores in a disposable Redis 7 container with `--network none`. CI tests one synthetic private-port Redis fixture. This does not establish a production schedule, independent object-store account, live restore or key-level application readiness. RDB does not contain Redis ACL/configuration or replication topology; recover those from reviewed Compose configuration and the secret manager.
+
+RabbitMQ remains a separate broker, not a relational database. No broker snapshot/restore or durable-message export helper is established. Record durable queues, TTL/dead-letter policies, broker volume, whether messages are replayable from authoritative databases, and idempotent replay/duplicate-delivery expectations. A definitions export alone would not preserve queued messages.
 
 ## 4. Independent off-host restore rehearsal
 
@@ -103,7 +105,7 @@ The wrapper does not decrypt archives, prove encryption provenance, or connect t
 5. Confirm the Docker endpoint is local and isolated. Do not mount production paths or expose restore ports.
 6. Run `solana-launcher/scripts/run-offhost-recovery-evidence.sh --help` from the reviewed checkout and follow its required arguments: `--backup-dir`, `--expected-manifest-sha256`, `--evidence-dir`, `--code-sha`, `--ticket-id`, and `--confirm-isolated-offhost`.
 7. The verifier must restore product and Admin PostgreSQL archives in disposable no-network containers, validate role/ACL fingerprints and application schema contracts, and independently integrity-check/restore the two SQLite artifacts.
-8. For DB-04/05/06/08/09 and any deployed DB-11/12, run separate approved isolated restore procedures; these stores are not in the four-artifact central bundle.
+8. For DB-04/05/06/08/09 and any deployed DB-11/12, run separate approved isolated restore procedures; these stores are not in the four-artifact central bundle. For each deployed Redis service, restore its encrypted RDB with the Redis verifier and validate known keys. For RabbitMQ, follow the approved broker reconstruction and idempotent message replay procedure; do not infer message recovery from definitions alone.
 9. Run application and worker read-only smoke tests against the isolated restore, including service readiness, migrations, required runtime identities and secret/credential recovery using the approved secret manager. Never reuse production credentials on an internet-connected test host.
 10. Record sanitized logs, checksums, exact code SHA, test scope, UTC timestamps, failures, reviewer and evidence links. Delete temporary plaintext and credentials under the approved retention procedure.
 
@@ -120,7 +122,7 @@ The wrapper does not decrypt archives, prove encryption provenance, or connect t
 - [ ] Admin SQLite-to-PostgreSQL migration completion and table-level reconciliation evidenced.
 - [ ] Backup freshness, encryption, retention and independent off-host copy evidenced for every deployed store.
 - [ ] Independent manifest digest verified from a separate trusted register.
-- [ ] Isolated restore completed for the central bundle and each other deployed store.
+- [ ] Isolated restore completed for the central bundle and each other deployed store, including every deployed Redis instance.
 - [ ] Integrity, table/row-count, role/ACL and sanitized sample evidence recorded.
 - [ ] Application/worker and runtime identity/credential recovery checked.
 - [ ] Actual per-store RPO and end-to-end RTO recorded with UTC timestamps.
@@ -139,7 +141,11 @@ The wrapper does not decrypt archives, prove encryption provenance, or connect t
 | Central four-artifact bundle local verifier | Implemented in code; live execution not established |
 | Independent encrypted off-host copy | NOT VERIFIED |
 | Independent off-host restore | NOT RUN |
-| Separate backup/restore for DB-04/05/06/08/09 and deployed DB-11/12 | NOT VERIFIED |
+| DB-04/08/09 backup/restore tooling and synthetic PostgreSQL fixtures | IMPLEMENTED IN CODE / CI; live target and off-host restore NOT VERIFIED |
+| DB-05/06 existing backup/restore scripts and synthetic CI | CODE-LEVEL EVIDENCE; schedule, encrypted off-host and live restore NOT VERIFIED |
+| DB-11/12 optional/demo SQLite backup and restore | NOT VERIFIED |
+| Launcher/Memecoin/SolSub Redis RDB tooling and synthetic private-port restore fixture | IMPLEMENTED IN CODE / CI; production schedule and live off-host restore NOT VERIFIED |
+| RabbitMQ durable-message backup/replay | NOT VERIFIED |
 | Application/worker and credential recovery | NOT RUN |
 | Measured per-store RPO / end-to-end RTO | NOT MEASURED |
 | Independent operator sign-off | PENDING |

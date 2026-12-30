@@ -141,3 +141,21 @@ New or integrated offline coverage in PR #215 includes:
 The supervisor health records are local stdout only. They do not prove a Prometheus exporter, Alertmanager, webhook delivery, durable alert history or a Windows/systemd process manager.
 
 **Live verification remains NOT RUN:** no real X account, Telegram MTProto session, Solana RPC, production source database, production server, encrypted off-host archive, live restore, credential cutover or deployment was used. CI fixtures and mocked RPC do not change those statuses. Issues #170–#175 remain open.
+
+
+## Addendum 2026-12-30 — PostgreSQL and Redis backup/restore tooling
+
+PR [#412](https://github.com/vyborovamaria3-maker/claude-project/pull/412) adds shared PostgreSQL backup/restore tooling for Node Intelligence, Memecoin and SolSub, plus Redis 7 RDB backup/restore wrappers for Launcher, Memecoin and SolSub. The dedicated workflow [Database backup and isolated restore](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52693826414) completed **SUCCESS** on tested head `9194f95e54bde60c053df79a18fbe20c62d2c194`.
+
+Passed synthetic checks:
+- Bash syntax validation for the shared scripts and all service wrappers.
+- Memecoin direct-URL PostgreSQL custom-format backup, checksum and isolated restore with a marker-row assertion.
+- SolSub age-encrypted PostgreSQL backup, Rclone upload/download byte comparison, checksum validation, decryption and isolated restore.
+- Node Intelligence direct-URL PostgreSQL backup and isolated restore with a marker-row assertion.
+- PostgreSQL Compose-mode backup without a published DB port, using a distinct non-superuser backup role and password delivered over stdin.
+- PostgreSQL special-character URI credentials (colon, wildcard and backslash), missing-sidecar and modified-archive rejection, plaintext remote-publication rejection and ambiguous connection-mode rejection.
+- Redis 7 private-port Compose fixture with AOF enabled, RDB snapshot of all logical DBs, age encryption, Rclone byte comparison, isolated no-network restore and marker-key assertion.
+
+The Rclone destinations in CI are local filesystem fixtures. No production host, live database, production credential, independent off-host account or production backup archive was accessed. The CI restore tests do not establish production scheduling, retention/immutability, live application readiness, owner/ACL cutover, or measured RPO/RTO. Redis RDB does not contain server configuration, ACL users, replication topology or Compose secrets; those must be recovered from reviewed configuration and the secret manager.
+
+RabbitMQ durable-message backup/replay and optional Telegram SQLite recovery remain separate work and are **NOT VERIFIED**.
