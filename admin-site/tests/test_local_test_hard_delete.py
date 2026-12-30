@@ -5,7 +5,9 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
+import tempfile
+import unittest
+from pathlib import Path
 from fastapi import HTTPException
 
 from app.test_hard_delete_admin import _read_test
@@ -41,30 +43,32 @@ def fixture(tmp_path):
     return uid, request, path
 
 
-def test_exact_signed_uuid_and_free_demo(tmp_path):
-    uid, req, _ = fixture(tmp_path)
-    result = _read_test(req, uid)
-    assert result["telegram_id"] == "123"
-    assert result["login"] == "fixture"
-    assert result["demo_grant_id"] == "a"*64
-    with pytest.raises(HTTPException):
-        _read_test(req, uuid4())
+class TestExactSignedProjection(unittest.TestCase):
+    def test_exact_signed_uuid_and_free_demo(self):
+        with tempfile.TemporaryDirectory() as directory:
+            uid, req, _ = fixture(Path(directory))
+            result = _read_test(req, uid)
+            self.assertEqual(result["telegram_id"], "123")
+            self.assertEqual(result["login"], "fixture")
+            self.assertEqual(result["demo_grant_id"], "a"*64)
+            with self.assertRaises(HTTPException):
+                _read_test(req, uuid4())
 
-
-@pytest.mark.parametrize("sql", [
-    "UPDATE test_projection_meta SET scope='production'",
-    "UPDATE users SET is_superuser=1",
-    "UPDATE auth_logs SET telegram_identity_source=NULL",
-    "UPDATE auth_logs SET telegram_id='999'",
-    "UPDATE subscription_orders SET total_amount=1",
-    "UPDATE subscription_orders SET currency='SOL'",
-    "INSERT INTO subscription_orders SELECT * FROM subscription_orders",
-    "INSERT INTO auth_logs SELECT * FROM auth_logs",
-])
-def test_untrusted_or_ambiguous_test_scope_rejected(tmp_path, sql):
-    uid, req, path = fixture(tmp_path)
-    with sqlite3.connect(path) as db:
-        db.execute(sql)
-    with pytest.raises(HTTPException) as exc:
-        _read_test(req, uid)
-    assert exc.value.status_code == 409
+    def test_untrusted_or_ambiguous_test_scope_rejected(self):
+        for sql in (
+            "UPDATE test_projection_meta SET scope='production'",
+            "UPDATE users SET is_superuser=1",
+            "UPDATE auth_logs SET telegram_identity_source=NULL",
+            "UPDATE auth_logs SET telegram_id='999'",
+            "UPDATE subscription_orders SET total_amount=1",
+            "UPDATE subscription_orders SET currency='SOL'",
+            "INSERT INTO subscription_orders SELECT * FROM subscription_orders",
+            "INSERT INTO auth_logs SELECT * FROM auth_logs",
+        ):
+            with self.subTest(sql=sql), tempfile.TemporaryDirectory() as directory:
+                uid, req, path = fixture(Path(directory))
+                with sqlite3.connect(path) as db:
+                    db.execute(sql)
+                with self.assertRaises(HTTPException) as exc:
+                    _read_test(req, uid)
+                self.assertEqual(exc.exception.status_code, 409)

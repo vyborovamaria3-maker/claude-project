@@ -17,14 +17,23 @@ KEY_FIELDS = {
     "delete_issuer": ("test_account_delete_issuer_key", "X-Test-Account-Delete-Issuer-Key"),
 }
 GENERAL_FIELDS = (
-    "secret_key", "admin_session_secret", "admin_password", "backend_api_key",
-    "subscription_internal_key", "subscription_admin_key",
-    "subscription_password_encryption_key", "tginvite_internal_key",
-    "tginvite_session_encryption_key", "tginvite_consent_webhook_secret",
-    "tginvite_consent_hmac_key", "telegram_bot_token", "user_access_admin_key",
+    "secret_key",
+    "admin_session_secret",
+    "admin_password",
+    "backend_api_key",
+    "subscription_internal_key",
+    "subscription_admin_key",
+    "subscription_password_encryption_key",
+    "tginvite_internal_key",
+    "tginvite_session_encryption_key",
+    "tginvite_consent_webhook_secret",
+    "tginvite_consent_hmac_key",
+    "telegram_bot_token",
+    "user_access_admin_key",
 )
 DELETE_FIELDS = (
-    "test_account_delete_admin_key", "test_account_delete_issuer_key",
+    "test_account_delete_admin_key",
+    "test_account_delete_issuer_key",
     "test_account_delete_audit_key",
 )
 ALL_SCOPED_FIELDS = (*GENERAL_FIELDS, "test_credential_sync_key", *DELETE_FIELDS)
@@ -32,10 +41,9 @@ ENV_RESERVED = ("KOL_INTERNAL_KEY", "POTAPOFF_WEB_SUBSCRIPTION_VERIFIER_KEY")
 
 
 def _reserved(settings: Settings, fields: tuple[str, ...]) -> set[str]:
-    return (
-        {str(getattr(settings, name, "") or "").strip() for name in fields}
-        | {os.getenv(name, "").strip() for name in ENV_RESERVED}
-    )
+    return {str(getattr(settings, name, "") or "").strip() for name in fields} | {
+        os.getenv(name, "").strip() for name in ENV_RESERVED
+    }
 
 
 def key_for(request: Request, role: str) -> frozenset[str]:
@@ -47,9 +55,11 @@ def key_for(request: Request, role: str) -> frozenset[str]:
         s.environment.lower() == "test" and s.database_url.startswith("sqlite")
     )
     if (
-        s.debug or not database_ok
+        s.debug
+        or not database_ok
         or not local_scope(s.test_local_control_scope, s.frontend_url)
-        or not 32 <= len(value) <= 512 or value in other
+        or not 32 <= len(value) <= 512
+        or value in other
     ):
         raise HTTPException(503, "Local TEST account operation is not configured")
     if role.startswith("delete"):
@@ -73,9 +83,10 @@ async def identity_lock(session: AsyncSession, uid: str, login: str, tg: str) ->
     dialect = session.get_bind().dialect.name
     if dialect == "postgresql":
         for key in lock_keys(uid, login, tg):
-            await session.execute(text(
-                "SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"
-            ), {"key": "potapoff-test-account:" + key})
+            await session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
+                {"key": "potapoff-test-account:" + key},
+            )
     elif dialect == "sqlite":
         # Direct SQLite test writer serializes gate checks and inserts.
         await session.execute(text("BEGIN IMMEDIATE"))

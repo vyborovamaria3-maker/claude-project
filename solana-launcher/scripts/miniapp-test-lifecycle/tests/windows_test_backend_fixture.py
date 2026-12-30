@@ -50,6 +50,7 @@ async def run():
             "POTAPOFF_TEST_SYNC_FRONT_KEY":front,"POTAPOFF_TEST_SYNC_ISSUER_KEY":sync_key,
         }
         old={k:os.environ.get(k) for k in env};os.environ.update(env)
+        runtime=None
         try:
             # Exact private auth service and signed route overlay captured by hash;
             # use the project's immutable e657 TEST backend dependency/model base.
@@ -76,10 +77,25 @@ async def run():
                     verify=await client.post("/api/v1/auth/telegram/verify",json={"init_data":init})
                     assert verify.status_code==200,"signed TEST route failed"
                     jwt=verify.json()["access_token"]
-                    order=await client.post("/api/v1/subscriptions/orders",headers={"X-API-Key":internal},json={"payload":payload,"telegram_user_id":tid,"username":"Fixture_Name","login":login,"currency":"DEMO","total_amount":0,"access_days":7})
-                    assert order.status_code==200,"actual TEST order create failed"
+                    order_body={"payload":payload,"telegram_user_id":tid,"username":"Fixture_Name","login":login,"currency":"DEMO","total_amount":0,"access_days":7}
+                    order=await client.post("/api/v1/subscriptions/orders",headers={"X-API-Key":internal},json=order_body)
+                    assert order.status_code==201,f"actual TEST order create status {order.status_code}"
+                    assert order.json().get("password") is None,"201 order response leaked password"
                     done=await client.post("/api/v1/subscriptions/orders/"+payload+"/complete",headers={"X-API-Key":internal},json={"password":password})
                     assert done.status_code==200 and done.json().get("password") is None,"ordinary order response leaked password"
+                    # Canonical create-order returns 201 even when reusing an exact
+                    # paid payload. Opt-in redaction must cover ALL 2xx responses.
+                    reused=await client.post("/api/v1/subscriptions/orders",headers={"X-API-Key":internal},json=order_body)
+                    assert reused.status_code==201,f"exact TEST order replay status {reused.status_code}"
+                    assert reused.json().get("password") is None,"201 paid order replay leaked password"
+                    # Same real order-read middleware with explicit feature OFF:
+                    # default standalone TEST behavior must remain unchanged.
+                    runtime.sync_enabled=False
+                    try:
+                        standalone=await client.get("/api/v1/subscriptions/orders/"+payload,headers={"X-API-Key":internal})
+                        assert standalone.status_code==200 and standalone.json().get("password")==password,"default-off TEST order behavior changed"
+                    finally:
+                        runtime.sync_enabled=True
                     sync=await client.post("/api/v1/test-admin/core-credential-sync",headers={"X-Test-Credential-Sync-Front-Key":front},json={"initData":init,"login":login})
                     assert sync.status_code==200 and sync.json()["websiteReady"] is True and sync.json()["password"]==password,"signed sync not confirmed"
                     retry=await client.post("/api/v1/test-admin/core-credential-sync",headers={"X-Test-Credential-Sync-Front-Key":front},json={"initData":init,"login":login})
@@ -95,6 +111,8 @@ async def run():
                     assert calls==["credential-sync","status","commit"],"unexpected Core call/replay"
             print("PASS exact TEST runner FastAPI, real signed auth + zero DEMO, order redaction, one-time sync delivery and pending gate")
         finally:
+            if runtime is not None:
+                await runtime.engine.dispose()
             server.shutdown();server.server_close();thread.join(timeout=5)
             for k,v in old.items():
                 if v is None:os.environ.pop(k,None)

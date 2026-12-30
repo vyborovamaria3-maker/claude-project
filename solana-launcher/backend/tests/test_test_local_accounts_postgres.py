@@ -1,8 +1,10 @@
 """Actual disposable PostgreSQL Core + signed TEST FastAPI lifecycle integration."""
+
 import asyncio
 import hashlib
 import importlib.util
 import os
+import secrets
 import subprocess
 import sys
 import time
@@ -32,7 +34,7 @@ ADMIN_KEY = "pg-test-delete-admin-" + "a" * 40
 ISSUER_KEY = "pg-test-delete-issuer-" + "i" * 40
 AUDIT_KEY = "pg-test-delete-audit-" + "u" * 40
 ACCESS_KEY = "pg-test-access-" + "x" * 40
-SECRET = "pg-test-secret-" + "z" * 40
+SECRET = secrets.token_urlsafe(48)
 SYNC = "/api/v1/users/internal/telegram-test/credential-sync"
 
 
@@ -45,7 +47,12 @@ def run_migration(dsn, *args, expected=True):
     }
     run = subprocess.run(
         [sys.executable, "-m", "alembic", *args],
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=120, check=False,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
     if expected:
         assert run.returncode == 0, run.stderr[-4000:]
@@ -66,10 +73,7 @@ def manage_database(name, create):
 
 
 def load_harness():
-    path = (
-        ROOT.parent / "scripts" / "miniapp-test-lifecycle" / "tests"
-        / "actual_core_fixture.py"
-    )
+    path = ROOT.parent / "scripts" / "miniapp-test-lifecycle" / "tests" / "actual_core_fixture.py"
     spec = importlib.util.spec_from_file_location("test_actual_core_fixture", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -93,41 +97,58 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
         engine = create_async_engine(dsn)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         settings = Settings(
-            database_url=dsn, environment="test", debug=False,
-            secret_key=SECRET, backend_api_key="pg-fixture-backend-key",
+            database_url=dsn,
+            environment="test",
+            debug=False,
+            secret_key=SECRET,
+            backend_api_key="pg-fixture-backend-key",
             subscription_internal_key="pg-fixture-subscription-" + "b" * 40,
             subscription_admin_key="pg-fixture-subscription-admin-" + "c" * 40,
             admin_session_secret="pg-fixture-admin-session-" + "d" * 40,
-            admin_username="fixture-admin@example.com", admin_password="fixture-only-pw",
+            admin_username="fixture-admin@example.com",
+            admin_password="fixture-only-pw",
             frontend_url="https://localhost:28443",
-            user_access_admin_key=ACCESS_KEY, test_local_control_scope="local-telegram-test",
-            test_credential_sync_key=SYNC_KEY, test_account_delete_admin_key=ADMIN_KEY,
-            test_account_delete_issuer_key=ISSUER_KEY, test_account_delete_audit_key=AUDIT_KEY,
+            user_access_admin_key=ACCESS_KEY,
+            test_local_control_scope="local-telegram-test",
+            test_credential_sync_key=SYNC_KEY,
+            test_account_delete_admin_key=ADMIN_KEY,
+            test_account_delete_issuer_key=ISSUER_KEY,
+            test_account_delete_audit_key=AUDIT_KEY,
         )
         core = create_app(settings=settings, engine=engine, sessionmaker=sessions)
         unrelated = str(uuid4())
         protected_uid = str(uuid4())
         settings.user_access_protected_ids = protected_uid
         async with sessions() as session:
-            session.add_all([
-                User(id=unrelated, email="unrelated-fixture@example.com", is_active=True),
-                User(id=protected_uid, email="protected-fixture@example.com", is_active=True),
-            ])
+            session.add_all(
+                [
+                    User(id=unrelated, email="unrelated-fixture@example.com", is_active=True),
+                    User(id=protected_uid, email="protected-fixture@example.com", is_active=True),
+                ]
+            )
             await session.commit()
 
         async def table_state():
             async with engine.connect() as conn:
+
                 def catalog(sync):
                     return set(sa.inspect(sync).get_table_names())
+
                 tables = await conn.run_sync(catalog)
-                rev = (await conn.execute(sa.text(
-                    "SELECT version_num FROM alembic_version"
-                ))).scalars().all()
+                rev = (
+                    (await conn.execute(sa.text("SELECT version_num FROM alembic_version")))
+                    .scalars()
+                    .all()
+                )
                 return tables, rev
 
         tables, rev = await table_state()
         assert rev == [LOCAL]
-        assert {"test_credential_syncs", "test_account_deletion_ops", "test_deleted_identities"} <= tables
+        assert {
+            "test_credential_syncs",
+            "test_account_deletion_ops",
+            "test_deleted_identities",
+        } <= tables
         assert "web_subscription_orders" not in tables
         assert "subscription_payment_claims" not in tables
 
@@ -137,9 +158,13 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
             old_tokens = []
 
             async def verify_core_login(login, password, expected_active=True):
-                response = await client.post("/api/v1/auth/login-password", json={
-                    "login": login, "password": password,
-                })
+                response = await client.post(
+                    "/api/v1/auth/login-password",
+                    json={
+                        "login": login,
+                        "password": password,
+                    },
+                )
                 if expected_active:
                     assert response.status_code == 200
                     token = response.json()["access_token"]
@@ -149,72 +174,114 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
                 return None
 
             async def authorize_core_delete(
-                *, user_id, telegram_id, login, expires_at, demo_grant_id, operation_id,
+                *,
+                user_id,
+                telegram_id,
+                login,
+                expires_at,
+                demo_grant_id,
+                operation_id,
             ):
                 endpoint = f"/api/v1/users/admin/{user_id}/access"
-                response = await client.put(endpoint, headers={
-                    "X-User-Access-Admin-Key": ACCESS_KEY,
-                }, json={
-                    "active": False, "expected_active": True,
-                    "expected_generation": 0, "operator": "pg-fixture",
-                })
+                response = await client.put(
+                    endpoint,
+                    headers={
+                        "X-User-Access-Admin-Key": ACCESS_KEY,
+                    },
+                    json={
+                        "active": False,
+                        "expected_active": True,
+                        "expected_generation": 0,
+                        "operator": "pg-fixture",
+                    },
+                )
                 assert response.status_code == 200, response.text
                 gen = response.json()["generation"]
                 grant = await client.post(
                     f"/api/v1/users/admin/{user_id}/test-hard-delete",
                     headers={"X-Test-Account-Delete-Admin-Key": ADMIN_KEY},
                     json={
-                        "operation_id": operation_id, "telegram_id": telegram_id,
-                        "login": login, "expires_at": (
-                            expires_at.isoformat() if isinstance(expires_at, datetime) else expires_at
-                        ), "demo_grant_id": demo_grant_id, "revoked_generation": gen,
+                        "operation_id": operation_id,
+                        "telegram_id": telegram_id,
+                        "login": login,
+                        "expires_at": (
+                            expires_at.isoformat()
+                            if isinstance(expires_at, datetime)
+                            else expires_at
+                        ),
+                        "demo_grant_id": demo_grant_id,
+                        "revoked_generation": gen,
                         "operator": "pg-fixture",
                     },
                 )
                 assert grant.status_code == 200, grant.text
                 receipt = grant.json()
                 assert receipt["status"] == "authorized"
-                restore = await client.put(endpoint, headers={
-                    "X-User-Access-Admin-Key": ACCESS_KEY,
-                }, json={
-                    "active": True, "expected_active": False,
-                    "expected_generation": gen, "operator": "pg-fixture",
-                })
+                restore = await client.put(
+                    endpoint,
+                    headers={
+                        "X-User-Access-Admin-Key": ACCESS_KEY,
+                    },
+                    json={
+                        "active": True,
+                        "expected_active": False,
+                        "expected_generation": gen,
+                        "operator": "pg-fixture",
+                    },
+                )
                 assert restore.status_code == 409
                 # Actual PostgreSQL trigger independently rejects direct ingress.
                 with pytest.raises(sa.exc.IntegrityError, match="TEST account deletion pending"):
                     async with engine.begin() as conn:
-                        await conn.execute(sa.text(
-                            "INSERT INTO users(id,email,telegram_id,is_active,is_superuser,created_at,updated_at)"
-                            " VALUES(:id,:login,:tg,true,false,now(),now())"
-                        ), {"id": uuid4(), "login": "pg-conflict", "tg": telegram_id})
+                        await conn.execute(
+                            sa.text(
+                                "INSERT INTO users(id,email,telegram_id,is_active,"
+                                "is_superuser,created_at,updated_at)"
+                                " VALUES(:id,:login,:tg,true,false,now(),now())"
+                            ),
+                            {"id": uuid4(), "login": "pg-conflict", "tg": telegram_id},
+                        )
                 return receipt
 
             harness = load_harness()
             result = await harness.run_actual_core_fixture(
-                core, tmp_path, sync_issuer_key=SYNC_KEY, delete_issuer_key=ISSUER_KEY,
-                authorize_core_delete=authorize_core_delete, verify_core_login=verify_core_login,
+                core,
+                tmp_path,
+                sync_issuer_key=SYNC_KEY,
+                delete_issuer_key=ISSUER_KEY,
+                authorize_core_delete=authorize_core_delete,
+                verify_core_login=verify_core_login,
             )
             deleted = result["deleted_user_id"]
             fresh = result["new_user_id"]
             operation_id = result["operation_id"]
             assert deleted != fresh
             assert len(old_tokens) == 2
-            stale = await client.get("/api/v1/users/me", headers={
-                "Authorization": "Bearer " + old_tokens[0],
-            })
+            stale = await client.get(
+                "/api/v1/users/me",
+                headers={
+                    "Authorization": "Bearer " + old_tokens[0],
+                },
+            )
             assert stale.status_code == 401
-            current = await client.get("/api/v1/users/access", headers={
-                "Authorization": "Bearer " + old_tokens[-1],
-            })
+            current = await client.get(
+                "/api/v1/users/access",
+                headers={
+                    "Authorization": "Bearer " + old_tokens[-1],
+                },
+            )
             assert current.status_code == 200
             # A deleted UUID can never be directly recreated even with a fresh login.
             with pytest.raises(sa.exc.IntegrityError, match="Deleted TEST identity"):
                 async with engine.begin() as conn:
-                    await conn.execute(sa.text(
-                        "INSERT INTO users(id,email,is_active,is_superuser,created_at,updated_at)"
-                        " VALUES(:id,'forbidden-reuse',true,false,now(),now())"
-                    ), {"id": UUID(deleted)})
+                    await conn.execute(
+                        sa.text(
+                            "INSERT INTO users(id,email,is_active,"
+                            "is_superuser,created_at,updated_at)"
+                            " VALUES(:id,'forbidden-reuse',true,false,now(),now())"
+                        ),
+                        {"id": UUID(deleted)},
+                    )
             async with sessions() as session:
                 assert await session.get(User, deleted) is None
                 assert await session.get(User, fresh) is not None
@@ -231,8 +298,10 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
             # exactly one transaction; the other sees the committed ledger.
             def race_body():
                 return {
-                    "request_id": str(uuid4()), "user_id": str(uuid4()),
-                    "telegram_id": "90000002", "login": "racefixture",
+                    "request_id": str(uuid4()),
+                    "user_id": str(uuid4()),
+                    "telegram_id": "90000002",
+                    "login": "racefixture",
                     "expires_at": (datetime.now(UTC) + timedelta(days=7)).isoformat(),
                     "password_hash": get_password_hash("R" * 32),
                     "demo_grant_id": hashlib.sha256(uuid4().bytes).hexdigest(),
@@ -240,54 +309,92 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
                 }
 
             race = [race_body(), race_body()]
-            outcomes = await asyncio.gather(*(client.post(SYNC, headers={
-                "X-Test-Credential-Sync-Key": SYNC_KEY,
-            }, json=body) for body in race))
+            outcomes = await asyncio.gather(
+                *(
+                    client.post(
+                        SYNC,
+                        headers={
+                            "X-Test-Credential-Sync-Key": SYNC_KEY,
+                        },
+                        json=body,
+                    )
+                    for body in race
+                )
+            )
             assert sorted(x.status_code for x in outcomes) == [200, 409]
-            winner = next(body for body, result in zip(race, outcomes, strict=True)
-                          if result.status_code == 200)
+            winner = next(
+                body
+                for body, result in zip(race, outcomes, strict=True)
+                if result.status_code == 200
+            )
             race_uid = winner["user_id"]
             async with engine.begin() as conn:
-                await conn.execute(sa.text(
-                    "INSERT INTO subscription_orders(payload,telegram_user_id,login,currency,"
-                    "total_amount,access_days,status,payment_signature,created_at,expires_at,"
-                    "updated_at,paid_at) VALUES('pg-race-order',90000002,'racefixture','SOL',"
-                    "100,30,'paid','pg-race-signature',now(),now(),now(),now())"
-                ))
-            race_disabled = await client.put(f"/api/v1/users/admin/{race_uid}/access", headers={
-                "X-User-Access-Admin-Key": ACCESS_KEY,
-            }, json={"active": False, "expected_active": True, "expected_generation": 0,
-                     "operator": "pg-fixture"})
-            assert race_disabled.status_code == 200
-            forbidden = await client.post(f"/api/v1/users/admin/{race_uid}/test-hard-delete",
-                headers={"X-Test-Account-Delete-Admin-Key": ADMIN_KEY}, json={
-                    "operation_id": str(uuid4()), "telegram_id": winner["telegram_id"],
-                    "login": winner["login"], "expires_at": winner["expires_at"],
-                    "demo_grant_id": winner["demo_grant_id"], "revoked_generation": 1,
+                await conn.execute(
+                    sa.text(
+                        "INSERT INTO subscription_orders(payload,telegram_user_id,login,currency,"
+                        "total_amount,access_days,status,payment_signature,created_at,expires_at,"
+                        "updated_at,paid_at) VALUES('pg-race-order',90000002,'racefixture','SOL',"
+                        "100,30,'paid','pg-race-signature',now(),now(),now(),now())"
+                    )
+                )
+            race_disabled = await client.put(
+                f"/api/v1/users/admin/{race_uid}/access",
+                headers={
+                    "X-User-Access-Admin-Key": ACCESS_KEY,
+                },
+                json={
+                    "active": False,
+                    "expected_active": True,
+                    "expected_generation": 0,
                     "operator": "pg-fixture",
-                })
+                },
+            )
+            assert race_disabled.status_code == 200
+            forbidden = await client.post(
+                f"/api/v1/users/admin/{race_uid}/test-hard-delete",
+                headers={"X-Test-Account-Delete-Admin-Key": ADMIN_KEY},
+                json={
+                    "operation_id": str(uuid4()),
+                    "telegram_id": winner["telegram_id"],
+                    "login": winner["login"],
+                    "expires_at": winner["expires_at"],
+                    "demo_grant_id": winner["demo_grant_id"],
+                    "revoked_generation": 1,
+                    "operator": "pg-fixture",
+                },
+            )
             assert forbidden.status_code == 409
 
             # Existing canonical paid order is not eligible for TEST sync;
             # also preserve it through the later optional web migration.
             async with engine.begin() as conn:
-                await conn.execute(sa.text(
-                    "INSERT INTO subscription_orders(payload,telegram_user_id,login,currency,total_amount,"
-                    "access_days,status,payment_signature,created_at,expires_at,updated_at,paid_at)"
-                    " VALUES('pg-fixture-order',90000001,'paidfixture','SOL',100,30,'paid',"
-                    "'pg-fixture-signature',now(),now(),now(),now())"
-                ))
+                await conn.execute(
+                    sa.text(
+                        "INSERT INTO subscription_orders(payload,telegram_user_id,login,"
+                        "currency,total_amount,"
+                        "access_days,status,payment_signature,created_at,"
+                        "expires_at,updated_at,paid_at)"
+                        " VALUES('pg-fixture-order',90000001,'paidfixture','SOL',100,30,'paid',"
+                        "'pg-fixture-signature',now(),now(),now(),now())"
+                    )
+                )
             paid = {
-                "request_id": str(uuid4()), "user_id": str(uuid4()), "telegram_id": "90000001",
+                "request_id": str(uuid4()),
+                "user_id": str(uuid4()),
+                "telegram_id": "90000001",
                 "login": "paidfixture",
                 "expires_at": (datetime.now(UTC) + timedelta(days=7)).isoformat(),
                 "password_hash": get_password_hash("P" * 32),
                 "demo_grant_id": hashlib.sha256(uuid4().bytes).hexdigest(),
                 "proof_timestamp": int(time.time()),
             }
-            rejected = await client.post(SYNC, headers={
-                "X-Test-Credential-Sync-Key": SYNC_KEY,
-            }, json=paid)
+            rejected = await client.post(
+                SYNC,
+                headers={
+                    "X-Test-Credential-Sync-Key": SYNC_KEY,
+                },
+                json=paid,
+            )
             assert rejected.status_code == 409
 
         # Real downgrade must fail once TEST ledger/tombstones exist.
@@ -298,13 +405,16 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
         assert rev == [FINAL]
         assert "web_subscription_orders" in tables
         async with engine.connect() as conn:
-            assert (await conn.execute(sa.text(
-                "SELECT channel,order_id FROM subscription_payment_claims "
-                "WHERE signature='pg-fixture-signature'"
-            ))).one() == ("telegram", "pg-fixture-order")
+            assert (
+                await conn.execute(
+                    sa.text(
+                        "SELECT channel,order_id FROM subscription_payment_claims "
+                        "WHERE signature='pg-fixture-signature'"
+                    )
+                )
+            ).one() == ("telegram", "pg-fixture-order")
     finally:
         if engine is not None:
             await engine.dispose()
         if created:
             await asyncio.to_thread(manage_database, dbname, False)
-

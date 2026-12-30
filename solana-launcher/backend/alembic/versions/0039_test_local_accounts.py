@@ -3,6 +3,7 @@
 Branch from 0037 permits explicit local installation without payment migrations.
 Default-disabled routes require exact loopback scope and purpose-specific keys.
 """
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -33,7 +34,8 @@ BEGIN
   THEN RAISE EXCEPTION 'TEST account deletion pending' USING ERRCODE='23514'; END IF;
   IF EXISTS(SELECT 1 FROM test_credential_syncs s WHERE
       (s.user_id<>NEW.id AND (s.login_key=lower(NEW.email) OR s.telegram_id=NEW.telegram_id))
-      OR (s.user_id=NEW.id AND (s.login_key IS DISTINCT FROM lower(NEW.email) OR NEW.telegram_id IS NOT NULL)))
+      OR (s.user_id=NEW.id AND (s.login_key IS DISTINCT FROM lower(NEW.email)
+          OR NEW.telegram_id IS NOT NULL)))
   THEN RAISE EXCEPTION 'TEST account identity reserved' USING ERRCODE='23514'; END IF;
   RETURN NEW;
 END $$;
@@ -49,13 +51,20 @@ SQLITE_BODY = """
  THEN RAISE(ABORT,'TEST account deletion pending') END;
  SELECT CASE WHEN EXISTS(SELECT 1 FROM test_credential_syncs s WHERE
       (s.user_id<>NEW.id AND (s.login_key=lower(NEW.email) OR s.telegram_id=NEW.telegram_id))
-      OR (s.user_id=NEW.id AND (s.login_key IS NOT lower(NEW.email) OR NEW.telegram_id IS NOT NULL)))
+      OR (s.user_id=NEW.id AND (s.login_key IS NOT lower(NEW.email)
+          OR NEW.telegram_id IS NOT NULL)))
  THEN RAISE(ABORT,'TEST account identity reserved') END;
 """
-SQLITE_INSERT = "CREATE TRIGGER tr_test_local_account_insert BEFORE INSERT ON users BEGIN " + SQLITE_BODY + " END;"
+SQLITE_INSERT = (
+    "CREATE TRIGGER tr_test_local_account_insert BEFORE INSERT ON users BEGIN "
+    + SQLITE_BODY
+    + " END;"
+)
 SQLITE_UPDATE = (
-    "CREATE TRIGGER tr_test_local_account_update BEFORE UPDATE OF email,telegram_id,is_active ON users "
-    "WHEN NEW.email IS NOT OLD.email OR NEW.telegram_id IS NOT OLD.telegram_id OR NEW.is_active IS NOT OLD.is_active "
+    "CREATE TRIGGER tr_test_local_account_update BEFORE UPDATE OF "
+    "email,telegram_id,is_active ON users "
+    "WHEN NEW.email IS NOT OLD.email OR NEW.telegram_id IS NOT OLD.telegram_id "
+    "OR NEW.is_active IS NOT OLD.is_active "
     "BEGIN " + SQLITE_BODY + " END;"
 )
 
@@ -64,7 +73,13 @@ def upgrade() -> None:
     op.create_table(
         "test_credential_syncs",
         sa.Column("request_id", sa.Uuid(as_uuid=False), primary_key=True),
-        sa.Column("user_id", sa.Uuid(as_uuid=False), sa.ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, unique=True),
+        sa.Column(
+            "user_id",
+            sa.Uuid(as_uuid=False),
+            sa.ForeignKey("users.id", ondelete="RESTRICT"),
+            nullable=False,
+            unique=True,
+        ),
         sa.Column("telegram_id", sa.String(32), nullable=False, unique=True),
         sa.Column("login_key", sa.String(32), nullable=False, unique=True),
         sa.Column("demo_grant_id", sa.String(64), nullable=False, unique=True),
@@ -97,15 +112,24 @@ def upgrade() -> None:
         sa.Column("deleted_auth_count", sa.Integer()),
         sa.Column("test_deleted_receipt_id", sa.Uuid(as_uuid=False), unique=True),
         sa.Column("completed_at", sa.DateTime(timezone=True)),
-        sa.CheckConstraint("state IN ('authorized','prepared','core_deleted','completed')", name="ck_test_deletion_state"),
+        sa.CheckConstraint(
+            "state IN ('authorized','prepared','core_deleted','completed')",
+            name="ck_test_deletion_state",
+        ),
     )
     for name, column in (
         ("ux_test_deletion_pending_user", "user_id"),
         ("ux_test_deletion_pending_login", "login_key"),
         ("ux_test_deletion_pending_tgid", "telegram_id"),
     ):
-        op.create_index(name, "test_account_deletion_ops", [column], unique=True,
-            postgresql_where=sa.text("state <> 'completed'"), sqlite_where=sa.text("state <> 'completed'"))
+        op.create_index(
+            name,
+            "test_account_deletion_ops",
+            [column],
+            unique=True,
+            postgresql_where=sa.text("state <> 'completed'"),
+            sqlite_where=sa.text("state <> 'completed'"),
+        )
     dialect = op.get_bind().dialect.name
     if dialect == "postgresql":
         op.execute(PG_FUNCTION)
@@ -119,9 +143,11 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     conn = op.get_bind()
-    if conn.execute(sa.text("SELECT 1 FROM test_deleted_identities LIMIT 1")).first() or conn.execute(sa.text("SELECT 1 FROM test_credential_syncs LIMIT 1")).first() or conn.execute(
-        sa.text("SELECT 1 FROM test_account_deletion_ops LIMIT 1")
-    ).first():
+    if (
+        conn.execute(sa.text("SELECT 1 FROM test_deleted_identities LIMIT 1")).first()
+        or conn.execute(sa.text("SELECT 1 FROM test_credential_syncs LIMIT 1")).first()
+        or conn.execute(sa.text("SELECT 1 FROM test_account_deletion_ops LIMIT 1")).first()
+    ):
         raise RuntimeError("TEST credential/deletion history exists; downgrade forbidden")
     if conn.dialect.name == "postgresql":
         op.execute("DROP TRIGGER tr_test_local_account_identity ON users")

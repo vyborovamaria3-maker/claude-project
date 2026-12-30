@@ -1,7 +1,18 @@
 """Local TEST credential ledger and durable hard-deletion operations."""
+
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Uuid, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Uuid,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -11,25 +22,50 @@ class TestCredentialSync(Base):
     __tablename__ = "test_credential_syncs"
 
     request_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
-    user_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, unique=True)
+    user_id: Mapped[str] = mapped_column(
+        Uuid(as_uuid=False),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        unique=True,
+    )
     telegram_id: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     login_key: Mapped[str] = mapped_column(String(32), nullable=False, unique=True)
     demo_grant_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     credential_digest: Mapped[str] = mapped_column(String(64), nullable=False)
-    entitlement_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    entitlement_expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class TestAccountDeletion(Base):
     __tablename__ = "test_account_deletion_ops"
     __table_args__ = (
-        CheckConstraint("state IN ('authorized','prepared','core_deleted','completed')", name="ck_test_deletion_state"),
-        Index("ux_test_deletion_pending_user", "user_id", unique=True,
-              postgresql_where=text("state <> 'completed'"), sqlite_where=text("state <> 'completed'")),
-        Index("ux_test_deletion_pending_login", "login_key", unique=True,
-              postgresql_where=text("state <> 'completed'"), sqlite_where=text("state <> 'completed'")),
-        Index("ux_test_deletion_pending_tgid", "telegram_id", unique=True,
-              postgresql_where=text("state <> 'completed'"), sqlite_where=text("state <> 'completed'")),
+        CheckConstraint(
+            "state IN ('authorized','prepared','core_deleted','completed')",
+            name="ck_test_deletion_state",
+        ),
+        Index(
+            "ux_test_deletion_pending_user",
+            "user_id",
+            unique=True,
+            postgresql_where=text("state <> 'completed'"),
+            sqlite_where=text("state <> 'completed'"),
+        ),
+        Index(
+            "ux_test_deletion_pending_login",
+            "login_key",
+            unique=True,
+            postgresql_where=text("state <> 'completed'"),
+            sqlite_where=text("state <> 'completed'"),
+        ),
+        Index(
+            "ux_test_deletion_pending_tgid",
+            "telegram_id",
+            unique=True,
+            postgresql_where=text("state <> 'completed'"),
+            sqlite_where=text("state <> 'completed'"),
+        ),
     )
 
     operation_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
@@ -52,6 +88,7 @@ class TestAccountDeletion(Base):
 
 class TestDeletedIdentity(Base):
     """Minimal revocation tombstone: no raw UUID, login, Telegram ID or password."""
+
     __tablename__ = "test_deleted_identities"
 
     uuid_digest: Mapped[str] = mapped_column(String(64), primary_key=True)

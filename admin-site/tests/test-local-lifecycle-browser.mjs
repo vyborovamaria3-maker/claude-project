@@ -58,20 +58,37 @@ try {
   assert.equal(await page.locator("button[data-hard-delete-index]").count(),1);
   assert.deepEqual((await page.locator("thead th").allTextContents()).slice(0,4),
     ["Доступ","Логин","Telegram @username","Статус"]);
-  page.once("dialog", d=>d.dismiss());await hard.click();
-  assert.equal(await page.evaluate(()=>window.fixture.requests.length),0);
-  page.once("dialog", d=>d.accept("wrong"));await hard.click();
-  assert.equal(await page.evaluate(()=>window.fixture.requests.length),0);
-  const gate=page.locator("#adminReauthModal");
-  page.once("dialog", d=>d.accept(uid));await hard.click();
-  await gate.waitFor();await gate.locator("[data-sec-cancel]").click();
+  const clickDialog = async (button, answer) => {
+    const handled = new Promise((resolve, reject) => page.once("dialog", async d => {
+      try { if (answer === null) await d.dismiss(); else await d.accept(answer); resolve(); }
+      catch (error) { reject(error); }
+    }));
+    await Promise.all([handled, button.click()]);
+  };
+  const cancelled = await hard.elementHandle();
+  await clickDialog(hard, null);
+  await page.waitForFunction(node => !node.isConnected, cancelled);
   await hard.waitFor();
   assert.equal(await page.evaluate(()=>window.fixture.requests.length),0);
-  page.once("dialog", d=>d.accept(uid));await hard.click();
+  const invalid = await hard.elementHandle();
+  await clickDialog(hard, "wrong");
+  await page.waitForFunction(node => !node.isConnected, invalid);
+  await hard.waitFor();
+  assert.equal(await page.evaluate(()=>window.fixture.requests.length),0);
+  const gate=page.locator("#adminReauthModal");
+  const unconfirmed = await hard.elementHandle();
+  await clickDialog(hard, uid);
+  await gate.waitFor();await gate.locator("[data-sec-cancel]").click();
+  await page.waitForFunction(node => !node.isConnected, unconfirmed);
+  await hard.waitFor();
+  assert.equal(await page.evaluate(()=>window.fixture.requests.length),0);
+  const confirmed = await hard.elementHandle();
+  await clickDialog(hard, uid);
   await gate.waitFor();
   await gate.locator("#adminSecurityPassword").fill("fixture-pass");
   await gate.locator("#adminSecurityCode").fill("123456");
   await gate.locator("[data-sec-submit]").click();
+  await page.waitForFunction(node => !node.isConnected, confirmed);
   await hard.waitFor();
   assert.deepEqual(await page.evaluate(()=>window.fixture.requests), [{
     path:"/api/users/potapoff/users/"+uid+"/test-hard-delete",
@@ -81,8 +98,7 @@ try {
   await page.getByRole("button",{name:"Проверить операцию"}).click();
   await page.getByText("Core удалён", {exact:false}).waitFor();
   assert.equal(await page.evaluate(()=>window.fixture.requests.length),1);
-  page.once("dialog", d=>d.accept(oid));
-  await page.getByRole("button",{name:"Сверить и продолжить TEST"}).click();
+  await clickDialog(page.getByRole("button",{name:"Сверить и продолжить TEST"}), oid);
   await gate.waitFor();
   await gate.locator("#adminSecurityPassword").fill("fixture-pass");
   await gate.locator("#adminSecurityCode").fill("123456");

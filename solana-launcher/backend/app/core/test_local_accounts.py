@@ -1,7 +1,8 @@
 """Pure TEST-only account scope, identity and credential validation."""
+
+import re
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-import re
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -24,9 +25,15 @@ def local_scope(scope: str, frontend_url: str) -> bool:
     try:
         url = urlsplit(frontend_url)
         return (
-            url.scheme in {"http", "https"} and url.hostname in {"localhost", "127.0.0.1", "::1"}
-            and url.username is None and url.password is None and url.port is not None
-            and 0 < url.port <= 65535 and url.path in {"", "/"} and not url.query and not url.fragment
+            url.scheme in {"http", "https"}
+            and url.hostname in {"localhost", "127.0.0.1", "::1"}
+            and url.username is None
+            and url.password is None
+            and url.port is not None
+            and 0 < url.port <= 65535
+            and url.path in {"", "/"}
+            and not url.query
+            and not url.fragment
         )
     except ValueError:
         return False

@@ -10,8 +10,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.user_access import MAX_GENERATION, protected_account, protected_ids
@@ -71,9 +71,7 @@ async def set_user_access(
 ) -> dict[str, bool | str | int]:
     uid = str(user_id)
     settings: Settings = request.app.state.settings
-    user = await session.scalar(
-        select(User).where(User.id == uid).with_for_update()
-    )
+    user = await session.scalar(select(User).where(User.id == uid).with_for_update())
     if user is None:
         raise HTTPException(404, "Account not found")
     if protected_account(uid, user.email, user.is_superuser, settings.admin_username, protected):
@@ -84,17 +82,23 @@ async def set_user_access(
     # trigger is the independent backstop even if the feature is later off.
     if body.active and settings.test_local_control_scope == "local-telegram-test":
         try:
-            pending = await session.scalar(select(TestAccountDeletion.operation_id).where(
-                TestAccountDeletion.user_id == uid, TestAccountDeletion.state != "completed"
-            ).limit(1))
+            pending = await session.scalar(
+                select(TestAccountDeletion.operation_id)
+                .where(TestAccountDeletion.user_id == uid, TestAccountDeletion.state != "completed")
+                .limit(1)
+            )
         except SQLAlchemyError:
             await session.rollback()
             raise HTTPException(503, "TEST deletion state unavailable; restore denied") from None
         if pending is not None:
             raise HTTPException(409, "TEST deletion pending; restore denied")
     if user.is_active == body.active:
-        return {"id": uid, "active": body.active, "generation": body.expected_generation,
-                "changed": False}
+        return {
+            "id": uid,
+            "active": body.active,
+            "generation": body.expected_generation,
+            "changed": False,
+        }
     if user.auth_generation >= MAX_GENERATION:
         raise HTTPException(409, "Account generation limit reached")
 
@@ -104,34 +108,41 @@ async def set_user_access(
     generation = user.auth_generation + 1
     try:
         result = await session.execute(
-            update(User).where(
+            update(User)
+            .where(
                 User.id == uid,
                 User.is_superuser.is_(False),
                 User.email == user.email,
                 User.is_active.is_(body.expected_active),
                 User.auth_generation == body.expected_generation,
-            ).values(
+            )
+            .values(
                 is_active=body.active,
                 auth_generation=generation,
                 nonce=None,
                 nonce_expires_at=None,
                 updated_at=now,
-            ).returning(User.id)
+            )
+            .returning(User.id)
         )
     except SQLAlchemyError:
         await session.rollback()
-        raise HTTPException(409, "Account state changed or protected by pending deletion; refresh") from None
+        raise HTTPException(
+            409, "Account state changed or protected by pending deletion; refresh"
+        ) from None
     if result.scalar_one_or_none() != uid:
         await session.rollback()
         raise HTTPException(409, "Account state changed; refresh")
     # Same transaction as state change. No password, nonce, session, IP,
     # Telegram identifier or tokens recorded by this operation.
-    session.add(AuthLog(
-        user_id=uid,
-        event_type="account_enabled" if body.active else "account_disabled",
-        provider="control-center",
-        success=True,
-        meta={"operator": body.operator, "generation": generation},
-    ))
+    session.add(
+        AuthLog(
+            user_id=uid,
+            event_type="account_enabled" if body.active else "account_disabled",
+            provider="control-center",
+            success=True,
+            meta={"operator": body.operator, "generation": generation},
+        )
+    )
     await session.commit()
     return {"id": uid, "active": body.active, "generation": generation, "changed": True}
