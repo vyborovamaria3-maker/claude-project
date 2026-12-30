@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 // Completely fake MTProto methods. No credentials, network or recipients are used.
-vi.mock("telegram", () => ({
+vi.mock("teleproto", () => ({
   Api: {
     InputUser: class {
       constructor(public options: unknown) {}

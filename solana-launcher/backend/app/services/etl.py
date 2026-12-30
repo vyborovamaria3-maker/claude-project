@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from math import isfinite
 from typing import Any
 
 import httpx
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -89,7 +91,16 @@ async def fetch_pumpfun_tokens(settings: Settings | None = None) -> list[TokenSo
     cache_key = "pumpfun:tokens:active"
     cached = await read_json_cache(cache_key)
     if cached is not None:
-        return [TokenSourcePayload(**item) for item in cached]
+        return [
+            TokenSourcePayload(
+                **{
+                    **item,
+                    "creation_date": _parse_datetime(item.get("creation_date")),
+                    "migration_date": _parse_datetime(item.get("migration_date")),
+                }
+            )
+            for item in cached
+        ]
 
     url = f"{settings.pumpfun_api_base.rstrip('/')}/coins"
     payload = await _request_json(url)
@@ -110,7 +121,7 @@ async def fetch_pumpfun_tokens(settings: Settings | None = None) -> list[TokenSo
                 ),
             )
         )
-    await cache_json(cache_key, [item.__dict__ for item in tokens], ttl_seconds=60)
+    await cache_json(cache_key, [asdict(item) for item in tokens], ttl_seconds=60)
     return tokens
 
 
@@ -242,7 +253,7 @@ async def upsert_wallet(
 async def add_token_metric(
     session: AsyncSession, token_id: int, payload: TokenMetricPayload
 ) -> TokenMetric:
-    metric = TokenMetric(token_id=token_id, **payload.__dict__)
+    metric = TokenMetric(token_id=token_id, **asdict(payload))
     session.add(metric)
     await session.flush()
     return metric
@@ -331,29 +342,76 @@ async def sync_pumpfun_tokens(session: AsyncSession, settings: Settings | None =
     return count
 
 
+def _positive_price(value: Any) -> float | None:
+    parsed = _to_float(value)
+    return parsed if parsed is not None and parsed > 0 else None
+
+
+def _json_metrics(value: Any) -> Any:
+    """Retain provider fields but never send non-JSON floats to PostgreSQL."""
+    if isinstance(value, dict):
+        return {key: _json_metrics(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_metrics(item) for item in value]
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    return value
+
+
+def _observed_high(
+    history: list[TokenMetric], current: float | None, observed_at: datetime
+) -> tuple[float | None, datetime | None]:
+    highest: float | None = None
+    first: datetime | None = None
+    for metric in history:
+        for raw, at in ((metric.ath_usd, metric.ath_date), (metric.price_usd, metric.timestamp)):
+            value = _positive_price(raw)
+            if value is None:
+                continue
+            if highest is None or value > highest:
+                highest, first = value, at
+            elif value == highest and first is not None and at is not None:
+
+                def utc(value: datetime) -> datetime:
+                    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+                if utc(at) < utc(first):
+                    first = at
+    if current is not None and (highest is None or current > highest):
+        return current, observed_at
+    return highest, first
+
+
 async def sync_metrics_for_active_tokens(
     session: AsyncSession, settings: Settings | None = None
 ) -> int:
     settings = settings or get_settings()
-    result = await session.execute(select(Token).where(Token.status == TokenStatus.ACTIVE.value))
+    result = await session.execute(
+        select(Token)
+        .where(Token.status == TokenStatus.ACTIVE.value)
+        .execution_options(populate_existing=True)
+    )
     tokens = list(result.scalars().all())
     count = 0
     for token in tokens:
         metrics = await fetch_birdeye_metrics(token.mint_address, settings)
         social_links = await fetch_social_links_from_source(token.mint_address, settings)
-        price_payload = metrics.get("price", {})
-        price_data = price_payload.get("data") or price_payload.get("data", {})
+        price_payload = metrics.get("price")
+        price_data = price_payload.get("data") if isinstance(price_payload, dict) else None
         if isinstance(price_data, dict):
             price_value = (
                 price_data.get("value") or price_data.get("price") or price_data.get("priceUsd")
             )
         else:
             price_value = None
+        observed_at = datetime.now(UTC)
+        price = _positive_price(price_value)
+        high, high_at = _observed_high(token.metrics, price, observed_at)
         metric_payload = TokenMetricPayload(
-            timestamp=datetime.now(UTC),
-            price_usd=_to_float(price_value),
-            ath_usd=_to_float(price_value),
-            ath_date=datetime.now(UTC),
+            timestamp=observed_at,
+            price_usd=price,
+            ath_usd=high,
+            ath_date=high_at,
             market_cap=_to_float(_extract_number(metrics, ["marketCap", "market_cap", "fdv"])),
             fdv=_to_float(_extract_number(metrics, ["fdv", "fullyDilutedValuation"])),
             liquidity_usd=_to_float(_extract_number(metrics, ["liquidity", "liquidityUsd"])),
@@ -364,7 +422,7 @@ async def sync_metrics_for_active_tokens(
             telegram_url=social_links.get("telegram_url"),
             discord_url=social_links.get("discord_url"),
             website_url=social_links.get("website_url"),
-            social_engagements=metrics,
+            social_engagements=_json_metrics(metrics),
         )
         await add_token_metric(session, token.id, metric_payload)
         count += 1
@@ -372,72 +430,133 @@ async def sync_metrics_for_active_tokens(
     return count
 
 
-async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
-    tokens_result = await session.execute(select(Token.id))
-    token_ids = [row[0] for row in tokens_result.all()]
-    if not token_ids:
-        return 0
+async def lock_wallet_link_refresh(session: AsyncSession) -> None:
+    """Keep refresh and its operator preview on the same serialization boundary."""
+    if session.get_bind().dialect.name == "postgresql":
+        # A savepoint only resolves insert conflicts. Serialize the entire
+        # read/derive/write transaction so an older snapshot cannot overwrite
+        # a newer refresh, including the stale-pair cleanup.
+        isolation = await session.scalar(text("SHOW transaction_isolation"))
+        if isolation != "read committed":
+            raise RuntimeError("Wallet-link refresh requires READ COMMITTED isolation")
+        await session.execute(text("SELECT pg_advisory_xact_lock(21804, 1)"))
 
-    wallet_rows = await session.execute(select(Wallet.id))
-    wallet_ids = [row[0] for row in wallet_rows.all()]
-    if len(wallet_ids) < 2:
-        return 0
 
-    # Simple first-pass cluster builder based on shared token participation.
+async def derive_wallet_links(
+    session: AsyncSession,
+) -> dict[tuple[int, int], tuple[list[int], datetime]]:
+    """Read the exact projection without modifying rows or allocating IDs."""
     trade_rows = await session.execute(
-        select(WalletTrade.wallet_id, WalletTrade.token_id, WalletTrade.buy_timestamp).where(
-            WalletTrade.token_id.in_(token_ids)
-        )
+        select(
+            WalletTrade.wallet_id,
+            WalletTrade.token_id,
+            func.min(WalletTrade.buy_timestamp),
+        ).group_by(WalletTrade.wallet_id, WalletTrade.token_id)
     )
-    token_to_wallets: dict[int, set[int]] = defaultdict(set)
-    token_to_first_seen: dict[int, datetime] = {}
+
+    # Keep the earliest participation timestamp for each wallet/token pair.
+    wallet_token_first_seen: dict[tuple[int, int], datetime] = {}
     for wallet_id, token_id, buy_timestamp in trade_rows.all():
-        token_to_wallets[int(token_id)].add(int(wallet_id))
-        token_to_first_seen[token_id] = (
-            min(token_to_first_seen.get(token_id, buy_timestamp), buy_timestamp)
-            if token_id in token_to_first_seen
-            else buy_timestamp
-        )
+        key = (int(wallet_id), int(token_id))
+        previous = wallet_token_first_seen.get(key)
+        if previous is None or buy_timestamp < previous:
+            wallet_token_first_seen[key] = buy_timestamp
+
+    token_to_wallets: dict[int, list[int]] = defaultdict(list)
+    for wallet_id, token_id in wallet_token_first_seen:
+        token_to_wallets[token_id].append(wallet_id)
+
+    # Aggregate each canonical wallet pair once per distinct shared token.
+    pair_tokens: dict[tuple[int, int], list[int]] = defaultdict(list)
+    pair_first_interaction: dict[tuple[int, int], datetime] = {}
+    for token_id, wallet_ids in token_to_wallets.items():
+        wallets = sorted(set(wallet_ids))
+        for index, wallet_a_id in enumerate(wallets):
+            for wallet_b_id in wallets[index + 1 :]:
+                pair = (wallet_a_id, wallet_b_id)
+                pair_tokens[pair].append(token_id)
+                # The pair can only share this token once both wallets have
+                # participated. Use the later of their first-seen timestamps.
+                interaction_at = max(
+                    wallet_token_first_seen[(wallet_a_id, token_id)],
+                    wallet_token_first_seen[(wallet_b_id, token_id)],
+                )
+                previous = pair_first_interaction.get(pair)
+                if previous is None or interaction_at < previous:
+                    pair_first_interaction[pair] = interaction_at
+
+    return {
+        pair: (sorted(set(tokens)), pair_first_interaction[pair])
+        for pair, tokens in pair_tokens.items()
+    }
+
+
+async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
+    """Rebuild exact wallet-pair aggregates from distinct shared tokens."""
+    await lock_wallet_link_refresh(session)
+    await session.flush()
+    projection = await derive_wallet_links(session)
+    existing_rows = (
+        (await session.execute(select(WalletLink).execution_options(populate_existing=True)))
+        .scalars()
+        .all()
+    )
+    existing_by_pair = {
+        (int(link.wallet_a_id), int(link.wallet_b_id)): link for link in existing_rows
+    }
 
     created = 0
-    for token_id, wallets in token_to_wallets.items():
-        wallets_list = sorted(wallets)
-        for i, wallet_a_id in enumerate(wallets_list):
-            for wallet_b_id in wallets_list[i + 1 :]:
-                if wallet_a_id == wallet_b_id:
-                    continue
-                existing = await session.execute(
-                    select(WalletLink).where(
-                        WalletLink.wallet_a_id == wallet_a_id,
-                        WalletLink.wallet_b_id == wallet_b_id,
-                    )
-                )
-                link = existing.scalar_one_or_none()
-                if link is None:
-                    link = WalletLink(
-                        wallet_a_id=wallet_a_id,
-                        wallet_b_id=wallet_b_id,
-                        shared_tokens_count=1,
-                        first_interaction_date=token_to_first_seen.get(token_id),
-                        similarity_score=1.0,
-                        details={"token_id": token_id},
-                    )
-                    session.add(link)
-                    created += 1
-                else:
-                    link.shared_tokens_count += 1
-                    link.first_interaction_date = (
-                        min(
-                            filter(
-                                None,
-                                [link.first_interaction_date, token_to_first_seen.get(token_id)],
-                            )
+    # Update existing pairs and create new ones. A nested transaction isolates
+    # the unique-pair race when two workers discover the same new pair together.
+    for pair, (token_ids, first_interaction) in sorted(projection.items()):
+        wallet_a_id, wallet_b_id = pair
+        distinct_token_ids = sorted(set(token_ids))
+        count = len(distinct_token_ids)
+        link = existing_by_pair.get(pair)
+
+        if link is None:
+            candidate = WalletLink(
+                wallet_a_id=wallet_a_id,
+                wallet_b_id=wallet_b_id,
+                shared_tokens_count=count,
+                first_interaction_date=first_interaction,
+                similarity_score=float(count),
+                details={"token_ids": distinct_token_ids},
+            )
+            try:
+                async with session.begin_nested():
+                    session.add(candidate)
+                    await session.flush()
+                existing_by_pair[pair] = candidate
+                created += 1
+                continue
+            except IntegrityError:
+                link = (
+                    await session.execute(
+                        select(WalletLink).where(
+                            WalletLink.wallet_a_id == wallet_a_id,
+                            WalletLink.wallet_b_id == wallet_b_id,
                         )
-                        if token_to_first_seen.get(token_id)
-                        else link.first_interaction_date
                     )
-                    link.similarity_score = float(link.shared_tokens_count)
-                    link.details = {**(link.details or {}), "last_token_id": token_id}
+                ).scalar_one_or_none()
+                if link is None:
+                    raise
+
+        link.shared_tokens_count = count
+        link.first_interaction_date = first_interaction
+        link.similarity_score = float(count)
+        link.details = {**(link.details or {}), "token_ids": distinct_token_ids}
+
+    # Keep historical pair rows for consumers, but zero pairs that no longer
+    # share any token. This avoids stale inflated counts without destructive deletes.
+    for pair, link in existing_by_pair.items():
+        if pair in projection:
+            continue
+        link.shared_tokens_count = 0
+        link.first_interaction_date = None
+        link.similarity_score = 0.0
+        link.details = {**(link.details or {}), "token_ids": []}
+
     WALLET_LINKS_CREATED.inc(created)
     return created
 
@@ -711,10 +830,11 @@ async def list_jobs(session: AsyncSession) -> list[CollectorJob]:
     return list(result.scalars().all())
 
 
-async def get_or_create_jobs(session: AsyncSession) -> None:
+async def get_or_create_jobs(session: AsyncSession, *, commit: bool = True) -> None:
     for name in ("pumpfun_tokens", "token_metrics", "insider_clusters"):
         await ensure_job(session, name)
-    await session.commit()
+    if commit:
+        await session.commit()
 
 
 def _parse_datetime(value: Any) -> datetime | None:
@@ -733,17 +853,21 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 
 def _to_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
     try:
-        return None if value is None else float(value)
-    except (TypeError, ValueError):
+        parsed = float(value)
+        return parsed if isfinite(parsed) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _to_int(value: Any) -> int | None:
-    try:
-        return None if value is None else int(float(value))
-    except (TypeError, ValueError):
+    # Both provider counters use PostgreSQL INTEGER. Never truncate or wrap.
+    parsed = _to_float(value)
+    if parsed is None or not parsed.is_integer() or not 0 <= parsed <= 2**31 - 1:
         return None
+    return int(parsed)
 
 
 def _extract_number(payload: dict[str, Any], keys: list[str]) -> Any:

@@ -18,6 +18,7 @@ on:
       - ".github/scripts/test-readonly-source-roles.sh"
       - ".github/scripts/test-potapoff-role-provisioner.sh"
       - ".github/scripts/test-admin-deploy-sha.sh"
+      - ".github/scripts/test-launcher-images.sh"
       - ".github/workflows/potapoff-predeploy-gate.yml"
       - ".github/workflows/potapoff-production.yml"
       - ".github/workflows/potapoff-release-images.yml"
@@ -82,6 +83,14 @@ jobs:
           current_head="$(alembic current | awk '/^[0-9][0-9]/ {print $1}')"
           test -n "$expected_head"
           test "$current_head" = "$expected_head"
+      - name: Rehearse the periodic ledger migration round trip on the empty CI database
+        working-directory: solana-launcher/backend
+        run: |
+          set -Eeuo pipefail
+          alembic downgrade 0029_tg_dataset_ckpt
+          alembic current | grep -q '^0029_tg_dataset_ckpt'
+          alembic upgrade heads
+          alembic current | grep -q "^$(alembic heads | awk '{print $1}')"
       - name: Execute actual Alembic graph as isolated non-superuser migration role
         working-directory: solana-launcher/backend
         run: |
@@ -90,7 +99,14 @@ jobs:
           bash ../../.github/scripts/test-backend-alembic-restricted.sh
       - name: Run Twitter, KOL and migration regression tests
         working-directory: solana-launcher/backend
-        run: pytest -q tests/test_twitter*.py tests/test_kol*.py tests/test_alembic_revision_ids.py
+        run: pytest -q tests/test_health.py tests/test_twitter*.py tests/test_kol*.py tests/test_alembic_revision_ids.py
+      - name: Verify wallet-link replay and real PostgreSQL concurrency
+        working-directory: solana-launcher/backend
+        env:
+          ETL_TEST_POSTGRES_URL: postgresql+asyncpg://potapoff:ci-postgres-password@127.0.0.1:55433/potapoff_ci
+        run: |
+          python -m ruff check app/services/etl.py app/services/intelligence_outcomes.py tests/test_etl_wallet_link*.py tests/test_outcome_calibration*.py
+          pytest -q tests/test_etl_wallet_link*.py tests/test_outcome_calibration*.py tests/test_periodic_postgres.py
 
   frontend:
     name: Frontend typecheck, regressions and build
@@ -363,6 +379,8 @@ jobs:
             --build-arg NEXT_PUBLIC_BUILD_SHA=predeploy-${{ github.sha }} \
             -t potapoff-frontend-predeploy:${{ github.sha }} \
             solana-launcher
+      - name: Exercise both Launcher production images on a disposable internal network
+        run: bash .github/scripts/test-launcher-images.sh "${{ github.sha }}"
       - name: Scan frontend image for HIGH/CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:

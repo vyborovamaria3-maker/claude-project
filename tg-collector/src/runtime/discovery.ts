@@ -1,5 +1,5 @@
 import {promotionalScreeningEnabled} from "../analytics/promo-spam.js";
-import { Api, type TelegramClient } from "telegram";
+import { Api, type TelegramClient } from "teleproto";
 import {publicDiscoveryChannel} from "../validation.js";
 import {discoverExternalPosts,type ExternalSettings}from "./external-discovery.js";
 import {indexKnownMentions}from "./message-index.js";

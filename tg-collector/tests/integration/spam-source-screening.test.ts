@@ -3,7 +3,7 @@ import "dotenv/config";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import {test} from "node:test";
-import type {TelegramClient} from "telegram";
+import type {TelegramClient} from "teleproto";
 
 const ad=(id:number)=>({
   id,date:1791650000+id,

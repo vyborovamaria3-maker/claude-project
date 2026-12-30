@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.advanced_intelligence import IntelligenceCalibrationStat, IntelligenceOutcome
@@ -45,8 +45,10 @@ async def _apply_calibration_delta(
     snapshot: IntelligenceSnapshot,
     horizon_hours: int,
     old_confirmed: bool | None,
-    new_confirmed: bool,
+    new_confirmed: bool | None,
 ) -> bool:
+    if old_confirmed == new_confirmed:
+        return False
     alpha = _snapshot_feature(
         snapshot,
         ("scores.alpha", "combined.alpha", "social.alpha"),
@@ -59,11 +61,13 @@ async def _apply_calibration_delta(
     bucket = _calibration_bucket(probability)
     row = (
         await session.execute(
-            select(IntelligenceCalibrationStat).where(
+            select(IntelligenceCalibrationStat)
+            .where(
                 IntelligenceCalibrationStat.model_version == model_version,
                 IntelligenceCalibrationStat.signal_type == signal_type,
                 IntelligenceCalibrationStat.bucket == bucket,
             )
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if row is None:
@@ -71,21 +75,26 @@ async def _apply_calibration_delta(
             model_version=model_version,
             signal_type=signal_type,
             bucket=bucket,
+            sample_count=0,
+            predicted_confidence_sum=0.0,
+            confirmed_count=0,
+            contradicted_count=0,
         )
         session.add(row)
 
     if old_confirmed is None:
         row.sample_count += 1
         row.predicted_confidence_sum += probability
-    elif old_confirmed == new_confirmed:
-        return False
     else:
         if old_confirmed:
             row.confirmed_count = max(0, row.confirmed_count - 1)
         else:
             row.contradicted_count = max(0, row.contradicted_count - 1)
 
-    if new_confirmed:
+    if new_confirmed is None:
+        row.sample_count = max(0, row.sample_count - 1)
+        row.predicted_confidence_sum = max(0.0, row.predicted_confidence_sum - probability)
+    elif new_confirmed:
         row.confirmed_count += 1
     else:
         row.contradicted_count += 1
@@ -140,12 +149,21 @@ async def persist_outcome_values(
     max_drawdown_pct: float | None = None,
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if session.get_bind().dialect.name == "postgresql":
+        isolation = await session.scalar(text("SHOW transaction_isolation"))
+        if isolation != "read committed":
+            raise RuntimeError("Outcome persistence requires READ COMMITTED isolation")
+        # Outcome uniqueness alone does not protect the shared calibration bucket.
+        # Keep the outcome replacement and its calibration delta in one transaction.
+        await session.execute(text("SELECT pg_advisory_xact_lock(21804, 2)"))
     existing = (
         await session.execute(
-            select(IntelligenceOutcome).where(
+            select(IntelligenceOutcome)
+            .where(
                 IntelligenceOutcome.snapshot_id == snapshot.snapshot_id,
                 IntelligenceOutcome.horizon_hours == horizon_hours,
             )
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     old_confirmed = None
@@ -198,15 +216,13 @@ async def persist_outcome_values(
         for key, value in values.items():
             setattr(existing, key, value)
 
-    calibration_updated = False
-    if max_multiple is not None:
-        calibration_updated = await _apply_calibration_delta(
-            session,
-            snapshot=snapshot,
-            horizon_hours=horizon_hours,
-            old_confirmed=old_confirmed,
-            new_confirmed=max_multiple >= 2,
-        )
+    calibration_updated = await _apply_calibration_delta(
+        session,
+        snapshot=snapshot,
+        horizon_hours=horizon_hours,
+        old_confirmed=old_confirmed,
+        new_confirmed=max_multiple >= 2 if max_multiple is not None else None,
+    )
     return {
         "snapshot_id": snapshot.snapshot_id,
         "horizon_hours": horizon_hours,
@@ -345,6 +361,7 @@ async def evaluate_matured_outcomes(
     horizons: Iterable[int] = DEFAULT_HORIZONS,
     now: datetime | None = None,
     limit: int = MAX_SNAPSHOTS_PER_RUN,
+    commit: bool = True,
 ) -> dict[str, int]:
     now = now or datetime.now(UTC)
     horizons = tuple(sorted({int(value) for value in horizons if int(value) > 0}))
@@ -421,7 +438,8 @@ async def evaluate_matured_outcomes(
             else:
                 skipped += 1
 
-    await session.commit()
+    if commit:
+        await session.commit()
     return {
         "snapshots": len(selected),
         "candidates_scanned": len(candidates),

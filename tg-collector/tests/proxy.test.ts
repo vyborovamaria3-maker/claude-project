@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TelegramClient } from "telegram";
-import { StringSession } from "telegram/sessions/index.js";
+import { MTProxyTransport, SocksTransport, TelegramClient } from "teleproto";
+import { StringSession } from "teleproto/sessions";
+import { telegramTransport } from "../src/accounts/transport.js";
 
 process.env.DATABASE_URL ||= "postgresql://unused:unused@127.0.0.1:1/unused";
 process.env.TG_PROXY_ENCRYPTION_KEY = "fixture-proxy-key";
@@ -26,12 +27,16 @@ test("SOCKS4/SOCKS5 select SOCKS transport; MTProto alone selects MTProxy", asyn
           : { username: "fixture-user", password: " fixture-password " }) }, false);
       const proxy = await loadProxy();
       assert.ok(proxy);
-      const client = new TelegramClient(new StringSession(""), 1, "fixture-api-hash", { proxy });
-      const connection = (client as unknown as { _connection: { name: string } })._connection.name;
-      if (proxyType === "mtproxy") assert.equal(connection, "ConnectionTCPMTProxyAbridged");
+      const transport = telegramTransport(proxy);
+      const client = new TelegramClient(new StringSession(""), 1, "fixture-api-hash", { transport });
+      assert.equal((client as unknown as { _transport: { proxied: boolean } })._transport.proxied, true);
+      if (proxyType === "mtproxy") assert.ok(transport instanceof MTProxyTransport);
       else {
+        assert.ok(transport instanceof SocksTransport);
+        assert.equal(transport.options.version, proxyType === "socks4" ? 4 : 5);
+        assert.equal(transport.options.host, "127.0.0.1");
+        assert.equal(transport.options.password, " fixture-password ");
         assert.equal("MTProxy" in proxy, false);
-        assert.notEqual(connection, "ConnectionTCPMTProxyAbridged");
         assert.equal("socksType" in proxy && proxy.socksType, proxyType === "socks4" ? 4 : 5);
         assert.equal("password" in proxy && proxy.password, " fixture-password ");
         assert.notEqual(stored?.password_enc, " fixture-password ");

@@ -1,5 +1,5 @@
-import {Api} from 'telegram';
-import {serializeBytes} from 'telegram/tl/generationHelpers.js';
+import {Api} from 'teleproto';
+import {serializeBytes} from 'teleproto/tl';
 import bigInt from 'big-integer';
 /** Current public full-text request; the bundled GramJS only has the old hashtag signature.
  * Never sets allow_paid_stars. Uses the existing connection's negotiated response layer.

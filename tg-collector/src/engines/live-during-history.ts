@@ -1,4 +1,4 @@
-import type { TelegramClient } from "telegram";
+import type { TelegramClient } from "teleproto";
 import { pool } from "../db.js";
 import type { Job } from "../queue/jobs.js";
 import { persistMessage } from "../persistence/messages.js";
