@@ -108,10 +108,3 @@ jobs:
         run: bash -n .github/scripts/test-postgres-role-separation.sh
       - name: Check least-privilege migration/runtime/backup roles in disconnected fixtures
         run: bash .github/scripts/test-postgres-role-separation.sh
-
-
-  independent-postgres-backup-restore:
-    name: Independent PostgreSQL backup and isolated restore fixtures
-    permissions:
-      contents: read
-    uses: ./.github/workflows/database-backup-restore-ci.yml
