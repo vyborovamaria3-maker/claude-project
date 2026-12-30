@@ -7,6 +7,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -318,13 +320,67 @@ class SourceContractTest(unittest.TestCase):
     def test_security_stack_trigger_preserves_hosted_pr_fence(self):
         root = Path(__file__).resolve().parents[1]
         text = (root / ".github/workflows/security-gates.yml").read_text()
-        self.assertIn("branches: [main, audit/integrated-production-readiness-20261230]", text)
+        self.assertIn(
+            "branches: [main, audit/integrated-production-readiness-20261230]", text
+        )
         guards = "if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"
         runner = "runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}"
         self.assertEqual(text.count(guards), text.count(runner))
         self.assertGreater(text.count(runner), 0)
         self.assertNotIn("secrets.", text)
         self.assertIn("permissions:\n  contents: read", text)
+
+    def test_final_job_gate_runs_all_expected_reports_and_fails_closed(self):
+        root = Path(__file__).resolve().parents[1]
+        text = (root / ".github/workflows/potapoff-predeploy-gate.yml").read_text()
+        gate = text.split(
+            "      - name: Enforce complete expected immutable-image vulnerability reports\n",
+            1,
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("if: always()", gate)
+        self.assertNotIn("continue-on-error", gate)
+        outcomes = re.findall(
+            r"^          (SCAN_[A-Z_]+): \$\{\{ steps\.(scan_[a-z_]+)\.outcome \}\}$",
+            gate,
+            flags=re.MULTILINE,
+        )
+        self.assertEqual(len(outcomes), 3)
+        run = "\n".join(
+            line[10:]
+            for line in gate.split("        run: |\n", 1)[1].splitlines()
+            if line.startswith("          ")
+        )
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            stub = path / "python3"
+            stub.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TRACE"\ncase "$*" in *"${FAIL_TAG:-not-found}"*) exit 7;; esac\nexit 0\n'
+            )
+            stub.chmod(0o700)
+            run = run.replace("${{ github.sha }}", "fixture").replace(
+                "${{ runner.temp }}", d
+            )
+            for failed_tag, failed_scan, expected in (
+                ("not-found", None, 0),
+                ("potapoff-backend-predeploy", None, 1),
+                ("not-found", outcomes[0][0], 1),
+            ):
+                trace = path / "trace"
+                trace.write_text("")
+                env = {
+                    **os.environ,
+                    "PATH": d + os.pathsep + os.environ.get("PATH", ""),
+                    "TRACE": str(trace),
+                    "FAIL_TAG": failed_tag,
+                    **{k: "success" for k, _ in outcomes},
+                }
+                if failed_scan:
+                    env[failed_scan] = "failure"
+                result = subprocess.run(
+                    ["bash", "-c", run], capture_output=True, env=env, check=False
+                )
+                self.assertEqual(result.returncode, expected)
+                self.assertEqual(len(trace.read_text().splitlines()), 3)
 
     def test_all_selected_ci_image_scans_include_unfixed(self):
         root = Path(__file__).resolve().parents[1]
@@ -342,7 +398,13 @@ class SourceContractTest(unittest.TestCase):
             self.assertEqual(
                 count, text.count("scripts/image-supply-chain.py verify-report")
             )
-            self.assertEqual(count, text.count("Remove raw scanner metadata"))
+            self.assertEqual(count, text.count('rm -f -- "${{ runner.temp }}/'))
+            self.assertEqual(
+                text.count(
+                    "Enforce complete expected immutable-image vulnerability reports"
+                ),
+                1,
+            )
             for line in text.splitlines():
                 if "path:" in line and "trivy-raw.json" in line:
                     self.fail("Raw image metadata uploaded")

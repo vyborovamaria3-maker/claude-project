@@ -97,6 +97,8 @@ jobs:
           --image-tag potapoff-intelligence:${{ github.sha }}
 
       - name: Scan verified intelligence image for HIGH/CRITICAL vulnerabilities
+        id: scan_intelligence
+        continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: potapoff-intelligence:${{ github.sha }}
@@ -110,14 +112,25 @@ jobs:
           severity: "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
           scanners: vuln
           output: ${{ runner.temp }}/potapoff-intelligence-trivy-raw.json
-      - name: Enforce exact-image vulnerability policy (potapoff-intelligence)
+      - name: Enforce complete expected immutable-image vulnerability reports
+        if: always()
         working-directory: .
+        shell: bash
+        env:
+          SCAN_INTELLIGENCE: ${{ steps.scan_intelligence.outcome }}
         run: |
+          set -uo pipefail
+          gate_failed=0
+          if [[ "${SCAN_INTELLIGENCE:-}" != "success" ]]; then
+            echo "Required scan potapoff-intelligence did not succeed" >&2
+            gate_failed=1
+          fi
           python3 scripts/image-supply-chain.py verify-report \
             --image "potapoff-intelligence:${{ github.sha }}" \
             --report "${{ runner.temp }}/potapoff-intelligence-trivy-raw.json" \
             --exceptions security/audit/image-vulnerability-exceptions.json \
-            --receipt "${{ runner.temp }}/potapoff-intelligence-vulnerabilities-receipt.json"
+            --receipt "${{ runner.temp }}/potapoff-intelligence-vulnerabilities-receipt.json" || gate_failed=1
+          exit "$gate_failed"
       - name: Preserve sanitized vulnerability inventory (potapoff-intelligence)
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -126,7 +139,8 @@ jobs:
           path: ${{ runner.temp }}/potapoff-intelligence-vulnerabilities-receipt.json
           if-no-files-found: warn
           retention-days: 7
-      - name: Remove raw scanner metadata (potapoff-intelligence)
+      - name: Remove raw scanner metadata from expected image reports
         if: always()
         shell: bash
-        run: rm -f -- "${{ runner.temp }}/potapoff-intelligence-trivy-raw.json"
+        run: |
+          rm -f -- "${{ runner.temp }}/potapoff-intelligence-trivy-raw.json"
