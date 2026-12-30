@@ -344,7 +344,18 @@ async def sync_pumpfun_tokens(session: AsyncSession, settings: Settings | None =
 
 def _positive_price(value: Any) -> float | None:
     parsed = _to_float(value)
-    return parsed if parsed is not None and isfinite(parsed) and parsed > 0 else None
+    return parsed if parsed is not None and parsed > 0 else None
+
+
+def _json_metrics(value: Any) -> Any:
+    """Retain provider fields but never send non-JSON floats to PostgreSQL."""
+    if isinstance(value, dict):
+        return {key: _json_metrics(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json_metrics(item) for item in value]
+    if isinstance(value, float) and not isfinite(value):
+        return None
+    return value
 
 
 def _observed_high(
@@ -385,8 +396,8 @@ async def sync_metrics_for_active_tokens(
     for token in tokens:
         metrics = await fetch_birdeye_metrics(token.mint_address, settings)
         social_links = await fetch_social_links_from_source(token.mint_address, settings)
-        price_payload = metrics.get("price", {})
-        price_data = price_payload.get("data") or price_payload.get("data", {})
+        price_payload = metrics.get("price")
+        price_data = price_payload.get("data") if isinstance(price_payload, dict) else None
         if isinstance(price_data, dict):
             price_value = (
                 price_data.get("value") or price_data.get("price") or price_data.get("priceUsd")
@@ -411,7 +422,7 @@ async def sync_metrics_for_active_tokens(
             telegram_url=social_links.get("telegram_url"),
             discord_url=social_links.get("discord_url"),
             website_url=social_links.get("website_url"),
-            social_engagements=metrics,
+            social_engagements=_json_metrics(metrics),
         )
         await add_token_metric(session, token.id, metric_payload)
         count += 1
@@ -842,17 +853,21 @@ def _parse_datetime(value: Any) -> datetime | None:
 
 
 def _to_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
     try:
-        return None if value is None else float(value)
-    except (TypeError, ValueError):
+        parsed = float(value)
+        return parsed if isfinite(parsed) else None
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _to_int(value: Any) -> int | None:
-    try:
-        return None if value is None else int(float(value))
-    except (TypeError, ValueError):
+    # Both provider counters use PostgreSQL INTEGER. Never truncate or wrap.
+    parsed = _to_float(value)
+    if parsed is None or not parsed.is_integer() or not 0 <= parsed <= 2**31 - 1:
         return None
+    return int(parsed)
 
 
 def _extract_number(payload: dict[str, Any], keys: list[str]) -> Any:

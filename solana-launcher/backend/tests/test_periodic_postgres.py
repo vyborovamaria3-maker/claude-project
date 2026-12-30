@@ -12,6 +12,35 @@ from sqlalchemy import func, select, text
 pytest_plugins = ["test_etl_wallet_link_postgres"]
 
 
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), True, None])
+async def test_provider_metrics_survive_strict_postgres_json(pg_factory, monkeypatch, value):
+    async def metrics(*args):
+        return {
+            "price": None if value is None else {"data": {"value": value}},
+            "volume24h": "Infinity",
+            "txCount24h": "4294967296" if value is True else None,
+            "holderCount": 42,
+            "extra": [{"bad": float("-inf"), "keep": False}],
+        }
+
+    async def social(*args):
+        return {}
+
+    monkeypatch.setattr(etl, "fetch_birdeye_metrics", metrics)
+    monkeypatch.setattr(etl, "fetch_social_links_from_source", social)
+    async with pg_factory() as session:
+        session.add(Token(mint_address="bad-metrics"))
+        await session.commit()
+        assert await etl.sync_metrics_for_active_tokens(session) == 1
+        await session.commit()
+    async with pg_factory() as session:
+        metric = (await session.scalars(select(TokenMetric))).one()
+        assert metric.price_usd is metric.ath_usd is metric.ath_date is None
+        assert metric.tx_count_24h is metric.volume_24h is None
+        assert metric.holder_count == 42
+        assert metric.social_engagements["extra"] == [{"bad": None, "keep": False}]
+
+
 @pytest.mark.asyncio
 async def test_duplicate_workers_commit_one_metric_and_completion(pg_factory, monkeypatch):
     async def metrics(*args):
