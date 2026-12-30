@@ -1,0 +1,115 @@
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from app.cli.celery_beat_health import check
+from app.models.analytics import Token, TokenMetric
+from app.models.periodic_run import PeriodicHeartbeat, PeriodicRun
+from app.services import etl
+from app.services.periodic_work import MAX_DISPATCHES, OPERATIONS, execute, reconcile, run_key
+from sqlalchemy import func, select, text
+
+pytest_plugins = ["test_etl_wallet_link_postgres"]
+
+
+@pytest.mark.asyncio
+async def test_duplicate_workers_commit_one_metric_and_completion(pg_factory, monkeypatch):
+    async def metrics(*args):
+        return {"price": {"data": {"value": 2}}}
+
+    async def social(*args):
+        return {}
+
+    monkeypatch.setattr(etl, "fetch_birdeye_metrics", metrics)
+    monkeypatch.setattr(etl, "fetch_social_links_from_source", social)
+    async with pg_factory() as session:
+        session.add(Token(mint_address="periodic-pg-token"))
+        await session.commit()
+    keys = []
+
+    async def publish(key):
+        keys.append(key)
+
+    entries = {"metrics": {"task": OPERATIONS[1], "schedule": 86400}}
+    await reconcile(pg_factory, entries, publish)
+    assert len(keys) == 1
+
+    async def worker():
+        async with pg_factory() as session:
+            async with session.begin():
+                return await execute(session, keys[0])
+
+    results = await asyncio.wait_for(asyncio.gather(worker(), worker()), timeout=20)
+    assert sorted(result["deduplicated"] for result in results) == [False, True]
+    async with pg_factory() as session:
+        assert await session.scalar(select(func.count()).select_from(TokenMetric)) == 1
+        assert (await session.get(PeriodicRun, keys[0])).status == "done"
+
+
+@pytest.mark.asyncio
+async def test_scheduler_fencing_intent_and_bounded_reconciliation(pg_factory):
+    entries = {"links": {"task": OPERATIONS[2], "schedule": 86400}}
+    published = []
+
+    async def publish(key):
+        published.append(key)
+
+    async with pg_factory() as leader:
+        await leader.execute(text("SELECT pg_advisory_xact_lock(21804, 3)"))
+        assert (await reconcile(pg_factory, entries, publish))["leader"] == 0
+    assert not published
+
+    async def lost_broker(key):
+        raise OSError("synthetic unavailable broker")
+
+    with pytest.raises(OSError):
+        await reconcile(pg_factory, entries, lost_broker)
+    async with pg_factory() as session:
+        row = (await session.scalars(select(PeriodicRun))).one()
+        assert row.status == "pending" and row.dispatches == 0
+    results = await asyncio.gather(
+        reconcile(pg_factory, entries, publish), reconcile(pg_factory, entries, publish)
+    )
+    assert sum(result["published"] for result in results) == len(published) == 1
+    async with pg_factory() as session:
+        row = (await session.scalars(select(PeriodicRun))).one()
+        row.last_dispatched_at = datetime.now(UTC) - timedelta(days=1)
+        await session.commit()
+        await session.execute(select(PeriodicRun).with_for_update())
+        assert (await reconcile(pg_factory, entries, publish))["published"] == 0
+    assert (await reconcile(pg_factory, entries, publish))["published"] == 1
+    assert published[0] == published[1]
+    async with pg_factory() as session:
+        row = (await session.scalars(select(PeriodicRun))).one()
+        row.dispatches = MAX_DISPATCHES
+        row.last_dispatched_at = datetime.now(UTC) - timedelta(days=1)
+        await session.commit()
+    assert (await reconcile(pg_factory, entries, publish))["blocked"] == 1
+    assert (await reconcile(pg_factory, entries, publish))["created"] == 0
+
+
+@pytest.mark.asyncio
+async def test_health_detects_missing_stale_blocked_and_hung_work(pg_factory):
+    async with pg_factory() as session:
+        assert not await check(session)
+        now = await session.scalar(select(func.now()))
+        heartbeat = PeriodicHeartbeat(id=1, tick_at=now)
+        session.add(heartbeat)
+        await session.flush()
+        assert await check(session)
+        heartbeat.tick_at = now - timedelta(seconds=61)
+        await session.flush()
+        assert not await check(session)
+        heartbeat.tick_at = now
+        key = run_key(OPERATIONS[0], now)
+        row = PeriodicRun(key=key, task_name=OPERATIONS[0], scheduled_for=now, status="blocked")
+        session.add(row)
+        await session.flush()
+        assert not await check(session)
+        row.status = "pending"
+        row.created_at = now - timedelta(seconds=3601)
+        await session.flush()
+        assert not await check(session)
+        row.created_at = now
+        await session.flush()
+        assert await check(session)

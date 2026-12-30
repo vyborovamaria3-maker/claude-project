@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.db.session import create_engine_and_sessionmaker
 from app.services.kol_metrics import refresh_kol_metrics
 from app.services.kol_trade_ingestion import sync_kol_trade_events
+from app.services.periodic_work import lock_operation
 from app.tasks.celery_app import celery_app
 
 _REFRESH_LOCK_KEY = "potapoff:kols:refresh_metrics"
@@ -22,6 +23,7 @@ async def _run_refresh() -> dict[str, int]:
     engine, sessionmaker = create_engine_and_sessionmaker(settings)
     async with sessionmaker() as session:
         try:
+            await lock_operation(session, "app.tasks.kols.refresh_metrics")
             result = await refresh_kol_metrics(session)
             await session.commit()
             return result
@@ -37,6 +39,7 @@ async def _run_trade_sync() -> dict[str, int | str]:
     engine, sessionmaker = create_engine_and_sessionmaker(settings)
     async with sessionmaker() as session:
         try:
+            await lock_operation(session, "app.tasks.kols.sync_trade_events")
             result = await sync_kol_trade_events(session)
             await session.commit()
             return result

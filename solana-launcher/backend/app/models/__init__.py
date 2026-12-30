@@ -32,6 +32,7 @@ from app.models.kol_intelligence import (
     KOLWalletEvidence,
     KOLWalletMetric,
 )
+from app.models.periodic_run import PeriodicHeartbeat, PeriodicRun
 from app.models.social_intelligence import (
     SocialEvent,
     SocialRelation,
@@ -63,6 +64,8 @@ from app.models.twitter_intelligence import (
 from app.models.user import User
 
 __all__ = [
+    "PeriodicRun",
+    "PeriodicHeartbeat",
     "CollectorJob",
     "AuthLog",
     "Token",
