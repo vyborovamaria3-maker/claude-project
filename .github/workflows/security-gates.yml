@@ -2,7 +2,7 @@ name: Security Gates
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, audit/integrated-production-readiness-20261230]
   workflow_dispatch:
 
 concurrency:

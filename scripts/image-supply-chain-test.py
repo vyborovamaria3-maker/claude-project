@@ -315,6 +315,17 @@ class SourceContractTest(unittest.TestCase):
                     hashlib.sha256((source / path).read_bytes()).hexdigest(), digest
                 )
 
+    def test_security_stack_trigger_preserves_hosted_pr_fence(self):
+        root = Path(__file__).resolve().parents[1]
+        text = (root / ".github/workflows/security-gates.yml").read_text()
+        self.assertIn("branches: [main, audit/integrated-production-readiness-20261230]", text)
+        guards = "if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'"
+        runner = "runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || vars.POTAPOFF_RUNNER || 'self-hosted' }}"
+        self.assertEqual(text.count(guards), text.count(runner))
+        self.assertGreater(text.count(runner), 0)
+        self.assertNotIn("secrets.", text)
+        self.assertIn("permissions:\n  contents: read", text)
+
     def test_all_selected_ci_image_scans_include_unfixed(self):
         root = Path(__file__).resolve().parents[1]
         total = 0
