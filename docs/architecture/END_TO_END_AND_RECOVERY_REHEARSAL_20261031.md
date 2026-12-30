@@ -65,6 +65,8 @@ Important semantic limits:
 | Node cross-source Intelligence PostgreSQL | Separate ETL target configured by `INTELLIGENCE_DATABASE_URL` | Shared direct-URL script `scripts/postgres-backup.sh` via `intelligence/scripts/backup-postgres.sh`; SHA-256, optional age + Rclone byte verification | `database-backup-restore-ci.yml` creates a synthetic PG16 archive, restores into a no-network container and asserts a marker row |
 | Memecoin Intelligence PostgreSQL | Separate PostgreSQL 16 Compose service, default DB `memecoin` | Shared script via `memecoin-intelligence/scripts/backup-postgres.sh`; Compose mode works without a published DB port | `database-backup-restore-ci.yml` tests direct-mode encrypted archive and private-port Compose-mode restore using synthetic fixtures |
 | Solana Subscription PostgreSQL | Separate PostgreSQL 16 Compose service, default DB `solsub` | Shared script via `solana-subscription-service/scripts/backup-postgres.sh`; Compose mode works without a published DB port | `database-backup-restore-ci.yml` tests age-encrypted archive, byte-verified Rclone copy and isolated restore using a synthetic fixture |
+| Launcher / Memecoin / SolSub Redis | Separate Redis 7 Compose services, AOF enabled, distinct named volumes | Shared `scripts/redis-compose-backup.sh` wrappers; all logical DBs, SHA-256, optional age encryption + Rclone byte verification | `database-backup-restore-ci.yml` creates a private-port Redis 7 fixture, snapshots RDB, verifies encrypted remote bytes and restores with a marker-key assertion |
+| Launcher RabbitMQ | Separate RabbitMQ 3.13 Compose service and named volume | No broker snapshot or durable-message export helper | No isolated broker restore or durable-message replay rehearsal |
 
 ### Important distinction: two Intelligence stores
 
@@ -228,6 +230,22 @@ PostgreSQL container with `--network none`, no published ports and no persistent
 volumes. It supports a read-only SQL assertion file. The generic smoke restore
 uses `--no-owner --no-acl`; owner/ACL role-cutover fidelity remains a separate
 operator gate.
+
+The shared `scripts/redis-compose-backup.sh` and `scripts/redis-restore-check.sh`
+now provide Compose-mode RDB snapshots for the Launcher, Memecoin and SolSub
+Redis 7 services. The snapshot includes all logical DBs; the publisher writes a
+SHA-256 sidecar, optionally encrypts with age, and byte-verifies Rclone copies.
+The verifier checks and loads the RDB into a disposable Redis container with
+`--network none`, no ports, no persistent volume and a read-only bind mount.
+Redis server configuration, ACL users, replication topology and Compose secrets
+must be recovered separately from reviewed configuration and the secret manager.
+
+The same CI workflow exercises a synthetic Redis 7 private-port fixture with
+AOF enabled, encrypted RDB publication, Rclone byte comparison and a marker-key
+restore assertion. This does not establish a production schedule, independent
+object-store account or live restore. RabbitMQ durable-message recovery remains
+unimplemented; definitions alone do not back up queued messages, so queue
+durability and idempotent replay/reconciliation require a separate design.
 
 `.github/workflows/database-backup-restore-ci.yml` tests synthetic PG16 data
 for Node Intelligence, Memecoin and SolSub, including an encrypted artifact,
