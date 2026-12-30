@@ -1,0 +1,18 @@
+import type { Metadata, Viewport } from "next";
+import Script from "next/script";
+import { headers } from "next/headers";
+import { MiniAppProvider } from "./locale";
+
+export const metadata: Metadata = { title: "POTAPoff · Solana Intelligence", description: "Solana Intelligence" };
+export const viewport: Viewport = { width:"device-width", initialScale:1, maximumScale:5, userScalable:true, viewportFit:"cover" };
+export default async function MiniAppLayout({ children }: { children: React.ReactNode }) {
+  const nonce = (await headers()).get("x-nonce") || undefined;
+  const test = process.env.POTAPOFF_MINIAPP_TEST_PROFILE === "1" && process.env.BACKEND_URL === "http://127.0.0.1:8311";
+  return <>
+    <Script src="https://telegram.org/js/telegram-web-app.js" strategy="afterInteractive" nonce={nonce} />
+    {/* This portable preview does not ship an issuer BFF. Keep handoff OFF even
+        if an upstream incorrectly advertises it; a separately reviewed bundle
+        can explicitly enable it after proving the whole receiver flow. */}
+    <MiniAppProvider test={test} allowHandoff={false}>{children}</MiniAppProvider>
+  </>;
+}

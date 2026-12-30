@@ -14,6 +14,9 @@ BASE = "0035_subscription_order_audit"
 WEB = "0036_web_subscription_claims"
 ACCESS = "0037_user_auth_generation"
 MERGE = "0038_user_access_web_merge"
+LOCAL = "0039_test_local_accounts"
+FINAL = "0040_test_local_accounts_merge"
+LOCAL_TABLES = {"test_credential_syncs", "test_account_deletion_ops", "test_deleted_identities"}
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DSN = "postgresql+psycopg://fixture:fixture@127.0.0.1:5432/fixture"
 
@@ -22,7 +25,10 @@ def test_single_merge_head_and_distinct_parent_paths():
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(cfg)
-    assert scripts.get_heads() == [MERGE]
+    assert scripts.get_heads() == [FINAL]
+    assert scripts.get_revision(LOCAL).down_revision == ACCESS
+    assert set(scripts.get_revision(FINAL).down_revision) == {MERGE, LOCAL}
+    assert [r.revision for r in scripts.iterate_revisions(LOCAL, ACCESS)] == [LOCAL]
     assert scripts.get_revision(ACCESS).down_revision == BASE
     assert scripts.get_revision(WEB).down_revision == BASE
     assert set(scripts.get_revision(MERGE).down_revision) == {ACCESS, WEB}
@@ -49,7 +55,7 @@ def run_alembic(dsn, *args, expected=True):
         assert "Account revocations exist" in result.stderr
 
 
-@pytest.mark.parametrize("entry", [BASE, WEB, ACCESS])
+@pytest.mark.parametrize("entry", [BASE, WEB, ACCESS, LOCAL])
 def test_actual_postgres_upgrade_paths(entry):
     if os.getenv("POTAPOFF_ACCESS_TEST_POSTGRES") != "1":
         pytest.skip("isolated PostgreSQL fixture not enabled")
@@ -170,10 +176,23 @@ def test_actual_postgres_upgrade_paths(entry):
             preserved(guarded)
             assert guarded["revision"] == [ACCESS] and guarded["gen"] == 1
 
+        elif entry == LOCAL:
+            alembic("upgrade", ACCESS)
+            alembic("upgrade", LOCAL)
+            step = state()
+            preserved(step)
+            assert step["revision"] == [LOCAL] and step["gen"] == 0
+            assert step["tables"] == before["tables"] | LOCAL_TABLES
+            assert step["claim"] is None
+            alembic("downgrade", ACCESS)
+            assert state()["tables"] == before["tables"]
+            alembic("upgrade", LOCAL)
+
         alembic("upgrade", "heads")
         final = state()
         preserved(final)
-        assert final["revision"] == [MERGE]
+        assert final["revision"] == [FINAL]
+        assert LOCAL_TABLES <= final["tables"]
         assert final["gen"] == (1 if entry == ACCESS else 0)
         assert final["claim"] == ("telegram", "fixture-order")
         assert "web_subscription_orders" in final["tables"]
@@ -189,7 +208,7 @@ def test_actual_postgres_upgrade_paths(entry):
         management.dispose()
 
 
-@pytest.mark.parametrize("entry", [BASE, WEB, ACCESS])
+@pytest.mark.parametrize("entry", [BASE, WEB, ACCESS, LOCAL])
 def test_sqlite_branch_from_disposable_0035_boundary(tmp_path, entry):
     # Historical migrations before 0035 contain PostgreSQL-specific ALTER syntax.
     # This fixture represents only the boundary schema needed by these revisions;
@@ -200,7 +219,8 @@ def test_sqlite_branch_from_disposable_0035_boundary(tmp_path, entry):
     try:
         with connect.begin() as conn:
             conn.execute(sa.text(
-                "CREATE TABLE users (id CHAR(32) PRIMARY KEY, is_active BOOLEAN NOT NULL)"
+                "CREATE TABLE users (id CHAR(32) PRIMARY KEY, is_active BOOLEAN NOT NULL, "
+                "email TEXT, telegram_id TEXT)"
             ))
             conn.execute(sa.text(
                 "CREATE TABLE subscription_orders "
@@ -216,7 +236,7 @@ def test_sqlite_branch_from_disposable_0035_boundary(tmp_path, entry):
             conn.execute(sa.text(
                 "INSERT INTO alembic_version VALUES (:version)"
             ), {"version": BASE})
-            conn.execute(sa.text("INSERT INTO users VALUES ('fixture-user',true)"))
+            conn.execute(sa.text("INSERT INTO users (id,is_active) VALUES ('fixture-user',true)"))
             conn.execute(sa.text(
                 "INSERT INTO subscription_orders VALUES ('fixture-order','fixture-signature')"
             ))
@@ -266,10 +286,19 @@ def test_sqlite_branch_from_disposable_0035_boundary(tmp_path, entry):
                 conn.execute(sa.text("UPDATE users SET auth_generation=1"))
             run_alembic(dsn, "downgrade", BASE, expected=False)
             assert state() == (ACCESS, original[1], 1, None)
+        elif entry == LOCAL:
+            run_alembic(dsn, "upgrade", ACCESS)
+            run_alembic(dsn, "upgrade", LOCAL)
+            assert state() == (LOCAL, original[1] | LOCAL_TABLES, 0, None)
+            run_alembic(dsn, "downgrade", ACCESS)
+            assert state() == (ACCESS, original[1], 0, None)
+            run_alembic(dsn, "upgrade", LOCAL)
         run_alembic(dsn, "upgrade", "heads")
         revision, tables, gen, claim = state()
-        assert revision == MERGE and claim == ("telegram", "fixture-order")
+        assert revision == FINAL and claim == ("telegram", "fixture-order")
+        assert LOCAL_TABLES <= tables
         assert "web_subscription_orders" in tables
         assert gen == (1 if entry == ACCESS else 0)
     finally:
         connect.dispose()
+

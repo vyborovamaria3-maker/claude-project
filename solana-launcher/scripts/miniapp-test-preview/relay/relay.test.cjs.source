@@ -1,0 +1,142 @@
+"use strict";
+const http=require("node:http"),assert=require("node:assert/strict");
+const {makeServer, API_PORT, UI_PORT, LISTEN_PORT}=require("./relay.cjs");
+const listen=s=>new Promise((resolve,reject)=>{s.once("error",reject);s.listen(0,"127.0.0.1",()=>resolve(s.address().port));});
+const close=s=>new Promise(resolve=>{s.closeAllConnections();s.close(resolve);});
+let n=0;
+(async()=>{
+  assert.equal(API_PORT,3311);assert.equal(UI_PORT,3398);assert.equal(LISTEN_PORT,3312);
+  const hits=[];
+  let apiMode="normal";
+  const api=http.createServer((q,s)=>{const a=[];q.on("data",c=>a.push(c));q.on("end",()=>{
+    hits.push({up:"api",path:q.url,method:q.method,headers:q.headers,body:Buffer.concat(a).toString()});
+    if(apiMode==="redirect"){s.writeHead(307,{Location:"http://example.invalid/","Set-Cookie":"secret=fixture"});s.end();return;}
+    s.writeHead(apiMode==="denied"?401:200,{"Content-Type":apiMode==="html"?"text/html":"application/json","Set-Cookie":"not-propagated=fixture","Cache-Control":"public,max-age=999","Access-Control-Allow-Origin":"*"});
+    s.end(JSON.stringify({fixture:true,status:apiMode==="denied"?"rejected":"verified"}));
+  });});
+  const ui=http.createServer((q,s)=>{const a=[];q.on("data",c=>a.push(c));q.on("end",()=>{
+    hits.push({up:"ui",path:q.url,method:q.method,headers:q.headers,body:Buffer.concat(a).toString()});
+    const isApi=q.url.startsWith("/api/");
+    s.writeHead(200,{"Content-Type":isApi?"application/json":q.url.endsWith(".js")?"application/javascript":"text/html","Content-Security-Policy":"default-src 'self';script-src 'nonce-fixture'","Set-Cookie":"not-propagated=fixture"});
+    s.end(isApi?'{"fixture":true}':q.url.endsWith(".js")?"fixtureJs()":"<h1>fixture preview</h1>");
+  });});
+  const a=await listen(api),u=await listen(ui);
+  // Reserve port before binding relay so the expected Host remains exact.
+  const reservation=http.createServer(),r=await listen(reservation);await close(reservation);
+  let relay=makeServer({listenPort:r,apiPort:a,uiPort:u});
+  await new Promise((ok,no)=>{relay.once("error",no);relay.listen(r,"127.0.0.1",ok);});
+  const o="http://127.0.0.1:"+r, canonical="http://127.0.0.1:"+a;
+  const cfg="/api/miniapp/config",verify="/api/miniapp/verify-session",issue="/api/miniapp/create-invoice";
+  const signin='{"initData":"fixture%2Braw%26sig%3Dfake"}';
+  const demo=' { "initData": "fixture%26exact", "login": "fixture_demo", "method":"DEMO" } ';
+  const post={"Origin":o,"Sec-Fetch-Site":"same-origin","Sec-Fetch-Mode":"cors","Sec-Fetch-Dest":"empty","Content-Type":"application/json"};
+  const request=(path,method="GET",headers={},body)=>new Promise((resolve,reject)=>{
+    const q=http.request({hostname:"127.0.0.1",port:r,path,method,headers,agent:false},s=>{
+      const c=[];s.on("data",x=>c.push(x));s.on("end",()=>resolve({status:s.statusCode,headers:s.headers,body:Buffer.concat(c).toString()}));
+    });q.on("error",reject);q.end(body);
+  });
+  const test=async(name,fn)=>{await fn();++n;console.log("PASS "+name);};
+  const rejects=async(path,method,headers,body,status)=>{const before=hits.length;assert.equal((await request(path,method,headers,body)).status,status);assert.equal(hits.length,before);};
+  try{
+    await test("new UI and static assets route only to separate frontend",async()=>{
+      const p=await request("/miniapp");assert.equal(p.status,200);assert.match(p.body,/fixture preview/);assert.match(p.headers["content-security-policy"],/nonce-fixture/);
+      assert.equal(p.headers["set-cookie"],undefined);
+      assert.match((await request("/_next/static/chunks/app/miniapp/page-123abc.js")).body,/fixtureJs/);
+      assert(hits.slice(-2).every(h=>h.up==="ui"));
+    });
+    await test("config routes to canonical API without leaking cookies/forwarding headers",async()=>{
+      const p=await request(cfg,"GET",{"Sec-Fetch-Site":"same-origin","Cookie":"fixture=secret","Authorization":"Bearer fixture","X-Forwarded-Host":"external.invalid","X-Internal-Key":"fixture","X-Forwarded-Proto":"https"});
+      assert.equal(p.status,200);const h=hits.at(-1);assert.equal(h.up,"api");
+      assert.equal(h.headers.host,"127.0.0.1:"+a);
+      for(const key of ["cookie","authorization","x-forwarded-host","x-forwarded-proto","x-internal-key"])assert.equal(h.headers[key],undefined);
+      assert.equal(p.headers["set-cookie"],undefined);assert.equal(p.headers["access-control-allow-origin"],undefined);assert.match(p.headers["cache-control"],/no-store/);
+    });
+    await test("same-origin signed request bytes preserved, only canonical origin mapped",async()=>{
+      const p=await request(verify,"POST",post,signin);assert.equal(p.status,200);
+      const h=hits.at(-1);assert.equal(h.path,verify);assert.equal(h.body,signin);assert.equal(h.headers.origin,canonical);assert.equal(h.headers["sec-fetch-site"],"same-origin");
+    });
+    await test("only explicit DEMO JSON shape forwarded unchanged",async()=>{
+      const p=await request(issue,"POST",post,demo);assert.equal(p.status,200);assert.equal(hits.at(-1).body,demo);
+    });
+    await test("canonical rejection is not transformed into success",async()=>{
+      apiMode="denied";assert.equal((await request(verify,"POST",post,signin)).status,401);apiMode="normal";
+    });
+    await test("no upstream redirects, cookie or CORS propagation",async()=>{
+      apiMode="redirect";const p=await request(cfg);
+      assert.equal(p.status,502);assert.equal(p.headers.location,undefined);assert.equal(p.headers["set-cookie"],undefined);apiMode="normal";
+    });
+    await test("non-JSON API response is not accepted",async()=>{
+      apiMode="html";assert.equal((await request(cfg)).status,502);apiMode="normal";
+    });
+    await test("DNS rebind Host and wrong local aliases blocked",async()=>{
+      for(const host of ["evil.invalid:"+r,"localhost:"+r,"127.0.0.1:3311","127.0.0.2:"+r])await rejects(cfg,"GET",{Host:host},undefined,403);
+    });
+    await test("foreign/absent origin and missing or wrong Fetch Metadata fail closed",async()=>{
+      for(const hdr of [{...post,Origin:"http://evil.invalid"},{...post,Origin:"null"},{...post,Origin:o+"/"},
+        {"Content-Type":"application/json"},{...post,"Sec-Fetch-Site":"same-site"},{...post,"Sec-Fetch-Site":"cross-site"},
+        {...post,"Sec-Fetch-Mode":"navigate"},{...post,"Sec-Fetch-Dest":"document"}])
+         await rejects(verify,"POST",hdr,signin,403);
+    });
+    await test("config cross-origin reads blocked",async()=>{
+      await rejects(cfg,"GET",{Origin:"https://evil.invalid"},undefined,403);
+      await rejects(cfg,"GET",{"Sec-Fetch-Site":"cross-site"},undefined,403);
+    });
+    await test("all other methods incl OPTIONS and paid/admin routes fail closed",async()=>{
+      for(const [path,method,status] of [[cfg,"HEAD",405],[verify,"GET",405],[verify,"OPTIONS",405],[issue,"GET",405],
+      ["/api/miniapp/dev-complete","POST",404],["/api/v1/auth/login-password","POST",404],["/api/v1/auth/logout","POST",404],
+      ["/api/miniapp/test-account","GET",404],["/miniapp/test-account","GET",404],["/api/miniapp/order","POST",404],
+      ["/api/miniapp/verify-payment","POST",404],["/api/admin/users","GET",404]])
+        await rejects(path,method,post,method==="POST"?signin:undefined,status);
+    });
+    await test("no absolute URL, query, slash alias, traversal, or encoded route variants",async()=>{
+      for(const p of [cfg+"?a=1",cfg+"/",cfg+"%00","http://127.0.0.1:"+a+cfg,"//127.0.0.1:"+a+cfg,
+        "/_next/static/../miniapp/page.js","/_next/static/%2e%2e/test.js","/_next/static/a.js?u=1","/_next/static/a.json"])
+        await rejects(p,"GET",{},undefined,404);
+    });
+    await test("paid invoice/wallet/unknown fields or malformed JSON cannot cross",async()=>{
+      for(const data of [{initData:"fixture",login:"demo",method:"SOL"},{initData:"fixture",login:"demo",method:"USDT"},
+       {initData:"fixture",login:"demo",method:"DEMO",price:"0"},{initData:"fixture",login:"demo",method:"DEMO",wallet:"x"},
+       {initData:"fixture",login:"a",method:"DEMO"},{initData:"fixture",login:"demo",method:"demo"}])
+         await rejects(issue,"POST",post,JSON.stringify(data),400);
+      for(const body of ["[]","{","null",'{"initData":""}','{"initData":"fixture","login":"extra"}'])
+        await rejects(verify,"POST",post,body,400);
+    });
+    await test("oversized JSON, encoded body and wrong content type blocked",async()=>{
+      await rejects(verify,"POST",post,JSON.stringify({initData:"x".repeat(21500)}),413);
+      await rejects(verify,"POST",{...post,"Transfer-Encoding":"chunked"},JSON.stringify({initData:"x".repeat(21500)}),413);
+      await rejects(verify,"POST",{...post,"Content-Type":"text/plain"},signin,415);
+      await rejects(verify,"POST",{...post,"Content-Encoding":"gzip"},signin,415);
+    });
+    await test("duplicate security headers are rejected before upstream",async()=>{
+      await rejects(cfg,"GET",["Host","127.0.0.1:"+r,"Host","evil.invalid"],undefined,403);
+      await rejects(cfg,"GET",["Host","127.0.0.1:"+r,"Origin",o,"Origin","http://evil.invalid"],undefined,403);
+    });
+    const handoff="/api/miniapp/demo-handoff", payload="sub:"+"a".repeat(64), requestBody=JSON.stringify({initData:"fixture",payload});
+    await test("default-mode relay does not expose handoff",async()=>await rejects(handoff,"POST",post,requestBody,404));
+    await close(relay);
+    relay=makeServer({listenPort:r,apiPort:a,uiPort:u,handoff:true});await new Promise((ok,no)=>{relay.once("error",no);relay.listen(r,"127.0.0.1",ok);});
+    await test("explicit local TEST mode sends config only to candidate and original issuance to canonical",async()=>{
+      assert.equal((await request(cfg)).status,200);assert.equal(hits.at(-1).up,"ui");
+      assert.equal((await request(issue,"POST",post,demo)).status,200);assert.equal(hits.at(-1).up,"api");
+    });
+    await test("one narrow signed handoff POST to candidate preserves original trusted origin+body",async()=>{
+      const p=await request(handoff,"POST",{...post,"Authorization":"Bearer fixture","Cookie":"fixture=1","X-Internal-Key":"fake"},requestBody);
+      assert.equal(p.status,200);const h=hits.at(-1);assert.equal(h.up,"ui");assert.equal(h.path,handoff);
+      assert.equal(h.headers.origin,o);assert.equal(h.headers["sec-fetch-site"],"same-origin");assert.equal(h.body,requestBody);
+      for(const field of ["authorization","cookie","x-internal-key"])assert.equal(h.headers[field],undefined);
+      assert.equal(p.headers["set-cookie"],undefined);
+    });
+    await test("handoff ingress rejects extra credentials, invalid payload, cross-origin and missing metadata",async()=>{
+      for(const x of [{initData:"fixture",payload,password:"fake"},{initData:"fixture",payload:"sub:"+"f".repeat(63)},
+        {initData:"fixture",payload:"sub:"+"X".repeat(64)},{initData:"fixture",payload,openUrl:"http://somewhere.invalid"}])
+        await rejects(handoff,"POST",post,JSON.stringify(x),400);
+      await rejects(handoff,"POST",{...post,Origin:canonical},requestBody,403);
+      await rejects(handoff,"POST",{"Content-Type":"application/json","Origin":o},requestBody,403);
+      await rejects(handoff+"?code=x","POST",post,requestBody,404);
+      await rejects(handoff,"GET",{},undefined,405);
+      await rejects("/api/auth/test-handoff/redeem","POST",post,requestBody,404);
+    });
+    console.log("TOTAL "+n+" PASS; ephemeral fixture upstreams only");
+  }finally{await close(relay);await close(api);await close(ui);}
+})().catch(err=>{console.error(err.message);process.exitCode=1;});
+

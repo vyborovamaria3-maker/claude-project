@@ -15,6 +15,7 @@ from app.models.analytics import (
     WalletTrade,
 )
 from app.models.auth_log import AuthLog
+from app.models.test_local_accounts import TestAccountDeletion, TestCredentialSync, TestDeletedIdentity
 from app.models.intelligence_memory import (
     IntelligenceDiscovery,
     IntelligenceEdge,
@@ -67,6 +68,9 @@ from app.models.user import User
 __all__ = [
     "CollectorJob",
     "AuthLog",
+    "TestCredentialSync",
+    "TestAccountDeletion",
+    "TestDeletedIdentity",
     "Token",
     "TokenMetric",
     "TokenStatus",

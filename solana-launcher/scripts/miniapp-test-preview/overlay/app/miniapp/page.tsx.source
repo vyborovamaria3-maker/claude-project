@@ -1,0 +1,317 @@
+"use client";
+import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { LanguageSwitch, useMiniApp } from "./locale";
+import { days, type TextKey } from "./messages";
+import { useAccessPolicy } from "./use-policy";
+import { requestDemoHandoff } from "./handoff";
+import styles from "./MiniApp.module.css";
+
+const LOGIN = /^[A-Za-z0-9_]{4,32}$/;
+type Auth = "checking" | "verified" | "invalid" | "unavailable";
+type Account = { login: string; password: string; expires: string | null; payload: string; handoffAvailable: boolean; websiteReady: boolean };
+async function copyText(value: string) {
+  try { if (navigator.clipboard && window.isSecureContext) { await navigator.clipboard.writeText(value); return true; } } catch { /* use selection */ }
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const box = document.createElement("textarea"); box.value = value; box.readOnly = true;
+  box.style.cssText = "position:fixed;left:-9999px;opacity:0"; document.body.appendChild(box);
+  try { box.focus(); box.select(); return document.execCommand("copy"); } catch { return false; }
+  finally { box.remove(); active?.focus(); }
+}
+export default function MiniAppPage() {
+  const { init, sdk } = useMiniApp();
+  // Public availability belongs to the WebView, not to an identity.
+  // Hydrating the Telegram SDK cannot start a second policy fetch.
+  const policy = useAccessPolicy(sdk);
+  // A new Telegram identity may never see credentials left by the old one.
+  return <AccessForm key={init || "preview"} policy={policy} />;
+}
+
+// The activation button is a presentation-only adaptation of the approved
+// POTAPoff AccessButton reference. Authentication and issuance remain in activate().
+type AccessPhase = "ready" | "pending" | "success" | "error";
+const accessStep = (t: number, a: number, b: number) => Math.max(0, Math.min(1, (t-a)/(b-a)));
+const accessSmooth = (t: number, a: number, b: number) => {
+  const x = accessStep(t,a,b); return x*x*(3-2*x);
+};
+function paintAccessButton(button: HTMLButtonElement, t: number, quiet: boolean) {
+  const put = (name: string, value: string | number) => button.style.setProperty("--"+name,String(value));
+  const enter=accessSmooth(t,145,320), swap=accessSmooth(t,1110,1330);
+  const press=accessSmooth(t,0,95)*(1-accessSmooth(t,95,275));
+  const rebound=accessSmooth(t,195,275)*(1-accessSmooth(t,275,385));
+  put("press",quiet?1:1-.055*press+.008*rebound);
+  put("dip",quiet?"0px":press*2+"px");
+  put("flash",quiet?0:accessSmooth(t,0,120)*(1-accessSmooth(t,1020,1240)));
+  put("travel",quiet?0:-accessStep(t,0,1140)*100);
+  put("back",enter*(1-accessSmooth(t,1350,1380)));
+  put("home",1-enter);
+  put("lift",quiet?"0px":(-10*enter)+"px");
+  put("middle",accessSmooth(t,200,360)*(1-accessSmooth(t,1080,1210)));
+  put("up",quiet?"0px":(9*(1-accessSmooth(t,200,360))-8*accessSmooth(t,1080,1210))+"px");
+  put("done",accessSmooth(t,1190,1380));
+  put("reveal",quiet?"0%":100*(1-swap)+"%");
+  put("finish",quiet?swap:1);
+  put("confirm",quiet?1:.95+.05*accessSmooth(t,1190,1450));
+  put("ink",quiet?0:1-accessStep(t,1300,1500));
+  button.querySelectorAll<HTMLElement>("[data-access-tick]").forEach((tick,n)=>{
+    const s=quiet?1:accessSmooth(t,300+99*n,415+99*n);
+    tick.style.opacity=String(.21+.79*s);
+    tick.style.transform="scaleY("+(quiet?1:.61+.39*s)+")";
+  });
+}
+function AnimatedAccessButton({phase,disabled,onActivate,ready,working,pending,success,retry}: {
+  phase: AccessPhase; disabled: boolean; onActivate: () => void;
+  ready: string; working: string; pending: string; success: string; retry: string;
+}) {
+  const button = useRef<HTMLButtonElement>(null);
+  const elapsed = useRef(0);
+  const [quiet,setQuiet] = useState(false);
+  const gradient = "miniapp-access-"+useId().replace(/[^a-z0-9]/gi,"");
+  useEffect(()=>{
+    // Old WebViews and component tests may not expose matchMedia.
+    const media=typeof window.matchMedia==="function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    if(!media)return;
+    const change=()=>setQuiet(media.matches);
+    change(); media.addEventListener?.("change",change);
+    return ()=>media.removeEventListener?.("change",change);
+  },[]);
+  useEffect(()=>{
+    const el=button.current;
+    if(!el)return;
+    let frame=0,live=true;
+    const draw=(value:number)=>{elapsed.current=value;paintAccessButton(el,value,quiet);};
+    if(phase==="ready"){draw(0);return;}
+    if(quiet){draw(phase==="pending"?1080:1530);return;}
+    // No timer can grant access. The wipe is reachable only from confirmed
+    // order/error props; pending just cycles the reference border/ticks.
+    const from=phase==="pending"?0:Math.min(1080,Math.max(0,elapsed.current));
+    const start=window.performance.now();
+    const update=(now:number)=>{
+      if(!live)return;
+      const delta=Math.max(0,now-start);
+      if(phase==="pending"){
+        const p=Math.max(0,delta-1080)%1550;
+        draw(delta<=1080?delta:1080-700*(1-Math.abs(2*p/1550-1)));
+      } else {
+        draw(Math.min(1530,from+delta));
+        if(elapsed.current>=1530)return;
+      }
+      frame=window.requestAnimationFrame(update);
+    };
+    draw(from); frame=window.requestAnimationFrame(update);
+    return ()=>{live=false;window.cancelAnimationFrame(frame);};
+  },[phase,quiet]);
+  const label=phase==="pending"?pending:phase==="success"?success:phase==="error"?retry:ready;
+  // Native disabled semantics preserve the original login/policy/busy guard.
+  return <button ref={button} type="button" className={`${styles.primaryBtn} ${styles.accessBtn}`}
+    data-access-phase={phase} data-access-failed={phase==="error"} aria-label={label}
+    aria-busy={phase==="pending"} disabled={disabled || phase==="pending" || phase==="success"} onClick={onActivate}>
+    <span className={styles.accessShell} aria-hidden="true">
+      <svg className={styles.accessOutline} width="100%" height="100%" aria-hidden="true">
+        <defs><linearGradient id={gradient} x1="0" x2="1" y1="0" y2=".5">
+          <stop stopColor="#b69aff"/><stop offset=".54" stopColor="#8889db"/><stop offset="1" stopColor="#69ddab"/>
+        </linearGradient></defs>
+        <rect className={styles.accessTrack} stroke={"url(#"+gradient+")"} strokeWidth="1.6"/>
+        <g className={styles.accessRun}>{[30,25,20,16,12,9,6,3,1.3].map((w,j)=>
+          <rect key={w} className={styles.accessTrack} pathLength="100" strokeDasharray={w+" "+(100-w)}
+            style={{"--lead":w} as CSSProperties} strokeWidth={j===8?3:2.6} stroke={j>5?"#f8fffe":"#a0ffdd"} opacity={.09+j*.081}/>
+        )}</g>
+      </svg>
+      <span className={styles.accessMask}/>
+      <span className={`${styles.accessText} ${styles.accessStart}`}>{ready}<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14m-7-7 7 7-7 7"/></svg></span>
+      <span className={`${styles.accessText} ${styles.accessWorking}`}><span>{working}</span><span className={styles.accessTicks}>{Array.from({length:7},(_,i)=><i key={i} data-access-tick=""/>)}</span></span>
+      <span className={`${styles.accessText} ${styles.accessEnd}`}>{phase==="error"?
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 11a9 9 0 1 1 2.64 6.36M3 4v7h7"/></svg>:
+        <svg className={styles.accessCheck} width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.7" strokeLinecap="round" strokeLinejoin="round"><path pathLength="1" d="m5 12 4 4L19 6"/></svg>}
+        {phase==="error"?retry:success}</span>
+    </span>
+  </button>;
+}
+
+function AccessForm({policy}: {policy: ReturnType<typeof useAccessPolicy>}) {
+  const { lang,t,init,waitingSdk,test,sdk,allowHandoff } = useMiniApp();
+  const { phase,refresh } = policy;
+  const [auth,setAuth] = useState<Auth>("checking");
+  const [verifyAttempt,setVerifyAttempt] = useState(0);
+  const [login,setLogin] = useState("");
+  const [order,setOrder] = useState<Account | null>(null);
+  const [busy,setBusy] = useState(false);
+  const activationDays = useRef<number | null>(null);
+  const [error,setError] = useState<TextKey | null>(null);
+  const [copied,setCopied] = useState<"login" | "password" | null>(null);
+  const active = useRef(true), acting = useRef(false), copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postAbort = useRef<AbortController | null>(null);
+  const [opening,setOpening] = useState(false);
+  const handoffAbort = useRef<AbortController | null>(null);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; postAbort.current?.abort(); handoffAbort.current?.abort(); if (copiedTimer.current) clearTimeout(copiedTimer.current); };
+  },[]);
+  useEffect(() => {
+    if (!init) return;
+    let live = true;
+    const c = new AbortController();
+    setAuth("checking");
+    const timeout = setTimeout(() => c.abort(),25000);
+    const start = setTimeout(async () => {
+      try {
+        const r = await fetch("/api/miniapp/verify-session",{
+          method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({initData:init}),
+          credentials:"same-origin", cache:"no-store", signal:c.signal,
+        });
+        if (!live) return;
+        if (!r.ok) { setAuth(r.status === 401 || r.status === 403 ? "invalid" : "unavailable"); return; }
+        const data = await r.json();
+        if (live) setAuth(data?.verified === true ? "verified" : "invalid");
+      } catch { if (live) setAuth("unavailable"); }
+      finally { clearTimeout(timeout); }
+    },0);
+    return () => { live = false; clearTimeout(start); clearTimeout(timeout); c.abort(); };
+  },[init,verifyAttempt]);
+  const cfg = phase.data;
+  const validLogin = LOGIN.test(login);
+  const verified = !!init && auth === "verified";
+  const checking = waitingSdk || (!!init && auth === "checking");
+  const statusKey: TextKey = order ? "ready" : busy ? "activating" : phase.state === "loading" ? "loading" :
+    phase.state === "error" ? "policyUnavailable" : checking ? "waitingSession" : !init ? "sessionNeeded" :
+    auth === "invalid" ? "sessionInvalid" : auth === "unavailable" ? "sessionOffline" : !cfg?.freeDemoEnabled ? "off" : "waitPass";
+  async function activate() {
+    if (acting.current || !verified || !validLogin || order || !cfg?.freeDemoEnabled) return;
+    const requestedDays = cfg.demoDays;
+    activationDays.current = requestedDays;
+    acting.current = true; setBusy(true); setError(null);
+    const c = new AbortController(); postAbort.current = c;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // Read before issuing: a stale visible tab must not POST once demo is disabled or its term changes.
+      const current = await refresh();
+      if (!active.current) return;
+      if (!current) return;
+      if (!current.freeDemoEnabled || current.demoDays !== requestedDays) { setError("changed"); return; }
+      timeout = setTimeout(() => c.abort(),25000);
+      const r = await fetch("/api/miniapp/create-invoice",{
+        method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({initData:init,login,method:"DEMO"}),
+        credentials:"same-origin", cache:"no-store", signal:c.signal,
+      });
+      if (!active.current) return;
+      if (r.status === 401) { setAuth("invalid"); setError("sessionInvalid"); return; }
+      if (r.status === 403) { setError("changed"); void refresh(); return; }
+      if (r.status === 409) { setError("conflict"); return; }
+      if (!r.ok) { const status = await r.json().catch(()=>null); setError(status?.error === "TEST_CORE_SYNC_PENDING" ? "coreSyncPending" : r.status >= 500 ? "pendingConfirmation" : "failed"); return; }
+      const d = await r.json();
+      if (!active.current) return;
+      if (d?.mode !== "DEMO" || d?.status !== "paid" || typeof d.payload !== "string" || !d.payload ||
+          typeof d.login !== "string" || d.login.toLowerCase() !== login.toLowerCase() ||
+          typeof d.password !== "string" || !/^[A-Z0-9]{32}$/.test(d.password)) { setError("pendingConfirmation"); return; }
+      setOrder({login:d.login,password:d.password,payload:d.payload,handoffAvailable:d.websiteReady===true && d.handoffAvailable===true,websiteReady:d.websiteReady===true,expires:typeof d.subscriptionExpiresAt === "string" && Number.isFinite(Date.parse(d.subscriptionExpiresAt)) ? d.subscriptionExpiresAt : null});
+      setLogin(d.login);
+    } catch { if (active.current) setError("pendingConfirmation"); }
+    finally { clearTimeout(timeout); if (postAbort.current === c) postAbort.current = null; acting.current = false; if (active.current) setBusy(false); }
+  }
+  async function copy(k: "login" | "password") {
+    if (!order) return;
+    const ok = await copyText(order[k]);
+    if (!active.current) return;
+    if (!ok) { setError("copyFailed"); return; }
+    setError(null); setCopied(k); if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(null),2000);
+  }
+  function copyButton(k: "login" | "password") {
+    return <button type="button" className={`${styles.copyBtn} ${copied === k ? styles.plasmaDone : ""}`}
+      aria-label={k === "login" ? t.copyLogin : t.copyPass} onClick={() => void copy(k)}>
+      <span className={styles.copyLabel}>{copied === k ? "✓ " + t.copied : t.copy}</span></button>;
+  }
+  // No wallet link, payment signature, Telegram session or password is sent to this destination.
+  const site = test ? "https://localhost:28443/" : "https://potapoff.fun/";
+  const directAvailable = !!(test && allowHandoff && order && order.websiteReady && verified && (cfg?.demoHandoffEnabled === true || order.handoffAvailable));
+  async function openDirect() {
+    if (!order || !directAvailable || handoffAbort.current) return;
+    const c = new AbortController(); handoffAbort.current = c;
+    const timeout = setTimeout(()=>c.abort(),18000);
+    setOpening(true); setError(null);
+    try {
+      const url = await requestDemoHandoff(init,order.payload,c.signal);
+      if (!active.current || c.signal.aborted) return;
+      // The Telegram SDK opens the default browser. In a regular browser,
+      // navigation (not a popup requiring fresh activation) is the fallback.
+      if (sdk?.openLink) sdk.openLink(url);
+      else window.location.assign(url);
+    } catch { if(active.current) setError("directUnavailable"); }
+    finally { clearTimeout(timeout); if(handoffAbort.current === c)handoffAbort.current=null; if(active.current)setOpening(false); }
+  }
+  return <div className={styles.shell} lang={lang}><section className={styles.app} aria-label="POTAPoff">
+    <div className={styles.pad}><header className={styles.top}>
+      <div className={styles.logo}>POTAP<span>off</span></div><LanguageSwitch />
+    </header>
+    <section className={styles.hero}>
+      <div className={styles.introLine}><span className={styles.eyebrow}>{t.access}</span>
+        <span className={`${styles.mode} ${!verified ? styles.modePreview : ""}`}>{order ? t.active : verified ? t.session : checking ? t.waitingSession : t.preview}</span></div>
+      <h1>Solana<br className={styles.heroBreak}/>{" "}<span>Intelligence</span></h1><p>{t.subtitle}</p>
+    </section>
+    <section className={styles.card}>
+      {order && <div className={styles.successStrip}>
+        <span className={styles.successIcon} aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path d="M5 12.25 9.5 16.75 19 7.25" stroke="currentColor" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round"/>
+          </svg>
+        </span>
+        <div><strong>{t.accessReady}</strong><small>{t.accessReadySub}</small></div>
+      </div>}
+      <label className={styles.label} htmlFor="miniapp-login"><span>{order ? t.issuedLogin : t.login}</span><small>{t.loginLimit}</small></label>
+      <div className={styles.fieldRow}><div className={styles.fieldShell}><input className={styles.field} id="miniapp-login"
+        value={login} onChange={e=>{setLogin(e.target.value); setError(null);}} placeholder={t.loginPlaceholder}
+        autoComplete="username" autoCapitalize="none" spellCheck={false} aria-invalid={!!login && !validLogin}
+        aria-describedby={login && !validLogin ? "login-error" : undefined} maxLength={32} readOnly={!!order} disabled={busy}/></div>
+        {order && copyButton("login")}</div>
+      <label className={styles.label} htmlFor="miniapp-password"><span>{t.pass}</span><small>{t.passLength}</small></label>
+      <div className={styles.fieldRow}><div className={`${styles.passwordShell} ${order ? styles.passwordReady : ""}`}>
+        <input className={`${styles.field} ${order ? styles.readyField : ""}`} id="miniapp-password" value={order?.password || ""}
+          autoComplete="off" spellCheck={false} placeholder={t.passWaiting} readOnly/></div></div>
+      {order && <div className={styles.saveCard}>
+        <div className={styles.saveCaption}><strong>{t.saveTitle}</strong><p>{t.saveHint}</p></div>
+        <button type="button" className={`${styles.saveBtn} ${copied === "password" ? styles.saveDone : ""}`}
+          onClick={()=>void copy("password")} aria-live="polite">
+          <span aria-hidden="true">{copied === "password" ? "✓" : "▤"}</span>
+          {copied === "password" ? t.passwordCopied : t.savePassword}
+        </button>
+      </div>}
+      {login && !validLogin ? <div id="login-error" className={styles.warning}>{t.loginBad}</div> : null}
+      {(order || busy || cfg?.freeDemoEnabled) && <AnimatedAccessButton
+        phase={order ? "success" : busy ? "pending" : error ? "error" : "ready"}
+        disabled={!verified || !validLogin || !cfg?.freeDemoEnabled}
+        onActivate={()=>void activate()}
+        ready={cfg ? t.activate + " · " + days(cfg.demoDays,lang) : t.activate}
+        working={activationDays.current === null ? t.activating : days(activationDays.current,lang) + (lang === "ru" ? " доступа" : " of access")}
+        pending={t.activating} success={lang === "ru" ? "Доступ открыт" : "Access granted"} retry={t.retry}/>}
+
+      {!order && !busy && cfg && !cfg.freeDemoEnabled && <div className={styles.paymentPanel}>
+        <div className={styles.paymentKicker}>{test ? t.testRates : t.siteRates}</div>
+        <dl className={styles.prices}>{(["SOL","USDT"] as const).map(c=>{
+          const price = c === "SOL" ? cfg.monthlyPriceSol : cfg.monthlyPriceUsdt;
+          return <div key={c}><dt>{c}</dt><dd>{Number(price) > 0 ? `${price} ${c}` : t.notPrice}</dd></div>;
+        })}</dl><p className={styles.paymentText}>{test ? t.simulation : t.siteOnly}</p>
+      </div>}
+      {error && <p className={styles.error} role="alert">{t[error]}</p>}
+      <p role="status" aria-live="polite" className={`${styles.status} ${order ? styles.statusOk : ""}`}>{t[statusKey]}</p>
+      {!order && !busy && phase.state === "error" && <button type="button" className={styles.secondaryBtn} onClick={()=>void refresh()}>{t.retry}</button>}
+      {!order && !busy && phase.state === "ready" && <button type="button" className={styles.refresh} onClick={()=>{setError(null); void refresh();}}>{t.refresh}</button>}
+      {!order && init && auth === "unavailable" && <button className={styles.secondaryBtn} type="button" onClick={()=>setVerifyAttempt(n=>n+1)}>{t.retrySession}</button>}
+      {order && <div className={styles.siteCtaWrap}>
+        {!order.websiteReady && test ? <div className={styles.siteHint}>{t.testOnlyCredential}</div> : directAvailable ? <>
+          <button type="button" className={styles.siteCta} disabled={opening} onClick={()=>void openDirect()}>
+            {opening ? <span className={styles.spinner} aria-hidden="true"/> : null}
+            {opening ? t.openingDirect : t.openDirect}<span className={styles.siteCtaArrow} aria-hidden="true">↗</span>
+          </button>
+          <div className={styles.siteHint}>{t.directHint}</div>
+          <a className={styles.secondaryBtn} href={site} target="_blank" rel="noopener noreferrer">{t.directManual}</a>
+        </> : <>
+          <a className={styles.siteCta} href={site} target="_blank" rel="noopener noreferrer">
+            {t.site}<span className={styles.siteCtaArrow} aria-hidden="true">↗</span></a>
+          <div className={styles.siteHint}>{t.siteHint}</div>
+        </>}
+        {order.expires && <div className={styles.siteHint}>{t.until} {new Date(order.expires).toLocaleDateString(lang === "ru" ? "ru-RU" : "en-GB")}</div>}
+      </div>}
+      <div className={styles.trust} aria-label={t.guard}>{[t.tgGuard,t.roleGuard,t.keyGuard].map(s=>
+        <div key={s} className={styles.trustItem}><span className={styles.trustDot}/>{s}</div>)}</div>
+    </section></div></section></div>;
+}
+

@@ -1,0 +1,163 @@
+"use strict";
+// Tests actual unpacked Windows standalone runtime. All TEST API calls go to
+// this process's synthetic fixture. No Telegram token/session, DB, fees or
+// network access. Intended for ephemeral CI only, not the user's active PC.
+const fs=require("node:fs"),path=require("node:path"),http=require("node:http");
+const assert=require("node:assert/strict"),{spawn}=require("node:child_process"),{createRequire}=require("node:module");
+const [stage,artifact]=process.argv.slice(2).map(p=>path.resolve(p));
+assert(stage&&artifact&&process.platform==="win32"&&process.arch==="x64"&&process.version==="v24.18.0");
+const req=createRequire(path.join(stage,"package.json"));
+const {chromium}=req("playwright");
+const {makeServer}=require(path.join(artifact,"relay","relay.cjs"));
+const manifest=JSON.parse(fs.readFileSync(path.join(artifact,"artifact-manifest.json"),"utf8"));
+assert(manifest.next_version==="16.5.3");
+const base="http://127.0.0.1:3312";
+const calls={config:0,verify:0,issue:0,invalid:0};
+const fixtureInit="FIXTURE_ONLY_NOT_REAL_TELEGRAM_SIGNATURE";
+const fixturePassword="X".repeat(32);
+const payload="sub:"+ "a".repeat(64);
+let relay,ui,browser,websiteReady=true;
+const api=http.createServer((q,s)=>{
+ let chunks=[],size=0;
+ q.on("data",c=>{size+=c.length;if(size<=20*1024)chunks.push(c)});
+ q.on("end",()=>{
+   const out=(status,value)=>{s.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});s.end(JSON.stringify(value));};
+   if(q.url==="/api/miniapp/config"&&q.method==="GET"){calls.config++;return out(200,{freeDemoEnabled:true,demoDays:7,monthlyPriceSol:"0",monthlyPriceUsdt:"0",recipientConfigured:false,demoHandoffEnabled:true});}
+   if(size>20*1024||q.method!=="POST"||q.headers.origin!=="http://127.0.0.1:3311"||q.headers["sec-fetch-site"]!=="same-origin"){calls.invalid++;return out(403,{});}
+   let body;try{body=JSON.parse(Buffer.concat(chunks).toString());}catch{calls.invalid++;return out(400,{});}
+   if(body.initData!==fixtureInit){calls.invalid++;return out(403,{});}
+   if(q.url==="/api/miniapp/verify-session"){calls.verify++;return out(200,{verified:true});}
+   if(q.url==="/api/miniapp/create-invoice"&&body.method==="DEMO"&&body.login==="fixture_only"){
+      calls.issue++;return setTimeout(()=>out(200,{mode:"DEMO",status:"paid",login:body.login,password:fixturePassword,payload,subscriptionExpiresAt:"2026-12-30T00:00:00Z",handoffAvailable:true,websiteReady}),1400);
+   }
+   calls.invalid++;return out(403,{});
+ });
+});
+const listen=(srv,port)=>new Promise((resolve,reject)=>{srv.once("error",reject);srv.listen(port,"127.0.0.1",resolve)});
+const delay=ms=>new Promise(r=>setTimeout(r,ms));
+const close=s=>new Promise(resolve=>{if(!s?.listening)return resolve();s.closeAllConnections();s.close(resolve)});
+const onlyEnv=new Set(["PATH","SYSTEMROOT","WINDIR","TEMP","TMP","COMSPEC","PATHEXT","USERPROFILE","APPDATA","LOCALAPPDATA","HOME","SYSTEMDRIVE","NUMBER_OF_PROCESSORS","PROCESSOR_ARCHITECTURE","NODE_PATH"]);
+const uiEnv=Object.fromEntries(Object.entries(process.env).filter(([k])=>onlyEnv.has(k.toUpperCase())));
+Object.assign(uiEnv,{NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",POTAPOFF_MINIAPP_TEST_PROFILE:"1",BACKEND_URL:"http://127.0.0.1:8311",HOSTNAME:"127.0.0.1",PORT:"3398",NODE_OPTIONS:"--max-old-space-size=512"});
+(async()=>{
+ try {
+   // Fixed ports must be empty. Never kill a process occupying them.
+   await listen(api,3311);
+   const reservation=http.createServer();await listen(reservation,3398);await close(reservation);
+   relay=makeServer();await listen(relay,3312);
+   // Deliberately run from fresh unpack, with stage dependencies not on NODE_PATH.
+   delete uiEnv.NODE_PATH;
+   const frontend=path.join(artifact,"frontend");
+   ui=spawn(process.execPath,[path.join(frontend,"server.js")],{env:uiEnv,cwd:frontend,stdio:["ignore","ignore","ignore"],windowsHide:true});
+   let ready=false;
+   for(let i=0;i<60;i++){
+     if(ui.exitCode!==null)throw Error("Standalone runtime exited: "+ui.exitCode);
+     try{if((await fetch(base+"/miniapp",{signal:AbortSignal.timeout(1000)})).status===200){ready=true;break;}}catch{}
+     await delay(400);
+   }
+   assert(ready,"Standalone must be healthy");
+   const denied=await fetch("http://127.0.0.1:3398/api/miniapp/demo-handoff",{method:"POST",body:"{}"});
+   assert.equal(denied.status,403);
+   assert.equal((await fetch(base+"/api/miniapp/demo-handoff",{method:"POST",body:"{}"})).status,404);
+   browser=await chromium.launch({headless:true,args:["--disable-gpu","--disable-sync","--disable-extensions","--disable-component-update","--disable-background-networking"]});
+   const context=await browser.newContext({viewport:{width:390,height:844},reducedMotion:"reduce",serviceWorkers:"block"});
+   await context.addInitScript(({init})=>{
+     window.Telegram={WebApp:{initData:init,initDataUnsafe:{user:{language_code:"ru"}}}};
+     // Do not touch the OS clipboard. Simulate explicit clipboard write.
+     window.__fixtureCopied=[];
+     Object.defineProperty(navigator,"clipboard",{value:{writeText:async v=>{window.__fixtureCopied.push(v)}}});
+   },{init:fixtureInit});
+   await context.route("**/*",route=>{
+     const u=new URL(route.request().url());
+     if(u.origin===base)return route.continue();
+     if(u.origin==="https://telegram.org"&&u.pathname==="/js/telegram-web-app.js")return route.fulfill({contentType:"application/javascript",body:"/* fixture SDK already injected */"});
+     return route.abort();
+   });
+   const page=await context.newPage();const errors=[],staticResponses=[],geometry=[];
+   page.on("pageerror",e=>errors.push(e.name));
+   page.on("response",res=>{
+     const u=new URL(res.url());
+     if(u.origin===base&&u.pathname.startsWith("/_next/static/"))staticResponses.push({path:u.pathname,status:res.status()});
+   });
+   await page.goto(base+"/miniapp",{waitUntil:"domcontentloaded"});
+   await page.getByText("Telegram подключён",{exact:true}).waitFor();await page.getByRole("button",{name:"Попробовать бесплатно · 7 дней"}).waitFor();
+   assert.match(await page.title(),/Solana Intelligence/);assert.equal(calls.config,1);assert.equal(calls.verify,1);
+   await page.locator("#miniapp-login").fill("fixture_only");
+   await page.getByRole("button",{name:"English",exact:true}).click();
+   await page.getByRole("button",{name:"Try for free · 7 days"}).waitFor();
+   assert.equal(calls.config,1);assert.equal(calls.verify,1);
+   async function resize(){
+     for(const [width,height] of [[320,640],[390,844],[430,820],[825,650],[1100,800],[825,400],[320,640]]){
+       await page.setViewportSize({width,height});
+       // Measure the settled visible CSS viewport (Windows can reserve a
+       // classic vertical scrollbar). Two animation frames allow media-query
+       // styles and actual layout to catch up with the browser viewport resize.
+       await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+       const m=await page.locator("body").evaluate(b=>{
+         const panel=b.querySelector('section[aria-label="POTAPoff"]'),shell=panel.parentElement;
+         const style=getComputedStyle(shell),box=shell.getBoundingClientRect(),client=document.documentElement.clientWidth;
+         const usable=box.width-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight);
+         return {width:innerWidth,height:innerHeight,client,scroll:document.documentElement.scrollWidth,panel:panel.getBoundingClientRect().width,shell:box.width,usable,display:style.display};
+       });
+       geometry.push(m);
+       console.log("Responsive geometry",JSON.stringify(m));
+       assert.equal(m.width,width);assert.equal(m.height,height);
+       assert(m.client<=width&&m.client>width-30,"unexpected visual viewport");
+       assert(m.scroll<=m.client+1,"horizontal overflow "+JSON.stringify(m));
+       assert.equal(m.display,"flex","responsive stylesheet not applied");
+       assert(m.panel>=m.client*.90&&Math.abs(m.panel-m.usable)<=2,"panel does not fill visible WebView "+JSON.stringify(m));
+     }
+   }
+   await resize();
+   const animated=page.locator("[data-access-phase]");
+   assert.equal(await animated.getAttribute("data-access-phase"),"ready");
+   assert.equal(await animated.locator("[data-access-tick]").count(),7);
+   assert.equal(await animated.isEnabled(),true);
+   await page.emulateMedia({reducedMotion:"no-preference"});
+   await page.getByRole("button",{name:"Try for free · 7 days"}).click();
+   await page.waitForFunction(()=>document.querySelector("[data-access-phase=pending]")?.getAttribute("aria-busy")==="true");
+   assert.equal(await animated.isDisabled(),true);
+   await page.waitForFunction(()=>{const b=document.querySelector("[data-access-phase=pending]");return b && Number(b.style.getPropertyValue("--middle"))>.9;});
+   assert.equal(await page.locator("#miniapp-password").inputValue(),"");
+   await page.getByText("Save your password",{exact:true}).waitFor();
+   await page.waitForFunction(()=>{const b=document.querySelector("[data-access-phase=success]");return b && b.style.getPropertyValue("--done")==="1" && b.style.getPropertyValue("--reveal")==="0%";});
+   assert.equal(await animated.getAttribute("aria-label"),"Access granted");assert.equal(await animated.isDisabled(),true);
+   await page.emulateMedia({reducedMotion:"reduce"});
+   await page.waitForFunction(()=>{const b=document.querySelector("[data-access-phase=success]");return b && b.style.getPropertyValue("--flash")==="0" && b.style.getPropertyValue("--press")==="1";});
+   assert.equal(calls.issue,1);assert.equal(await page.locator("#miniapp-password").inputValue(),fixturePassword);
+   // Even fixture API advertising handoff does not enable it in the packaged
+   // runtime. No actual auto-login is implied by this verification.
+   assert.equal(await page.getByRole("button",{name:"Open website",exact:true}).count(),0);
+   assert.equal(await page.getByRole("link",{name:/Sign in to POTAPoff/}).getAttribute("href"),"https://localhost:28443/");
+   assert.deepEqual(await page.evaluate(()=>window.__fixtureCopied),[]);
+   await page.getByRole("button",{name:"Copy password",exact:true}).click();
+   // The decorative check glyph is aria-hidden. Verify the precise accessible
+   // button label rather than DOM text that also includes the decorative glyph.
+   await page.waitForFunction(()=>window.__fixtureCopied.length===1,null,{timeout:3000});
+   await page.getByRole("button",{name:"Password copied",exact:true}).waitFor({timeout:1500});
+   assert.deepEqual(await page.evaluate(()=>window.__fixtureCopied),[fixturePassword]);
+   await page.getByRole("button",{name:"Русский",exact:true}).click();
+   await page.getByText("Сохрани пароль",{exact:true}).waitFor();
+   await resize();assert.equal(calls.issue,1);assert.equal(calls.invalid,0);assert.deepEqual(errors,[]);
+   assert.deepEqual(await page.evaluate(()=>Object.keys(localStorage)),["potapoff.miniapp.language.v1"]);
+   assert(staticResponses.some(r=>r.path.endsWith(".css")),"no CSS fetched");
+   assert(staticResponses.some(r=>r.path.endsWith(".js")),"no JS fetched");
+   assert(staticResponses.every(r=>r.status===200),"compiled asset failed "+JSON.stringify(staticResponses));
+   // A legitimate TEST-only credential is not proof of a main website account.
+   // Even an advertised handoff cannot bypass the explicit websiteReady gate.
+   websiteReady=false;
+   await page.reload({waitUntil:"domcontentloaded"});
+   await page.getByText("Telegram подключён",{exact:true}).waitFor();
+   await page.locator("#miniapp-login").fill("fixture_only");
+   await page.getByRole("button",{name:"Попробовать бесплатно · 7 дней"}).click();
+   await page.getByText("Эти данные действуют только в TEST. Доступ на основной сайт ещё не подтверждён.",{exact:true}).waitFor();
+   assert.equal(await page.getByRole("link",{name:/Войти на сайт POTAPoff/}).count(),0);
+   assert.equal(await page.locator('a[href="https://localhost:28443/"]').count(),0);
+   assert.equal(await page.locator("#miniapp-password").inputValue(),fixturePassword);
+   assert.equal(calls.issue,2);assert.equal(calls.invalid,0);assert.deepEqual(errors,[]);
+   const result={websiteReadyGate:true,verified:true,windows:true,standalone:true,relocated:true,lockNext:manifest.next_version,node:process.version,bothLanguages:true,responsive:true,accessAnimation:true,testsOnly:true,zeroRealLogins:true,calls,noPageErrors:true,geometry,staticResponses:staticResponses.length};
+   fs.writeFileSync(path.join(artifact,"smoke-verified.json"),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
+   await context.close();
+ }finally{if(browser)await browser.close();if(ui&&ui.exitCode===null){ui.kill();await new Promise(r=>{const t=setTimeout(r,5000);ui.once("exit",()=>{clearTimeout(t);r()})})}await close(relay);await close(api);}
+})().catch(err=>{console.error(err.message);process.exitCode=1;});
+

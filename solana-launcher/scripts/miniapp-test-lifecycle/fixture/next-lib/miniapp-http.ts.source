@@ -1,0 +1,11 @@
+import { NextResponse } from "next/server";
+export class MiniAppRequestError extends Error { constructor(message:string, public status=400){super(message);} }
+export function miniAppJson(data:unknown,init?:ResponseInit){return NextResponse.json(data,{...init,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});}
+export function miniAppRequestFailure(error:unknown){return error instanceof MiniAppRequestError?miniAppJson({error:error.message},{status:error.status}):null;}
+export async function readMiniAppBody(req:Request):Promise<Record<string,unknown>>{
+  if(req.headers.get("origin")!=="http://127.0.0.1:3311") throw new MiniAppRequestError("Origin rejected",403);
+  if(!req.headers.get("content-type")?.startsWith("application/json"))throw new MiniAppRequestError("JSON required",415);
+  const raw=await req.text();if(raw.length>20480)throw new MiniAppRequestError("Too large",413);
+  let v:unknown;try{v=JSON.parse(raw)}catch{throw new MiniAppRequestError("Invalid JSON")}
+  if(!v||typeof v!=="object"||Array.isArray(v))throw new MiniAppRequestError("Invalid body");return v as Record<string,unknown>;
+}

@@ -4,10 +4,14 @@ from fastapi import APIRouter, Depends, Response
 
 from app.api.deps import get_current_subscriber, get_current_user
 from app.api.v1.user_access_admin import router as access_admin_router
+from app.api.v1.test_credential_sync import router as test_credential_sync_router
+from app.api.v1.test_account_delete import router as test_hard_delete_router
 from app.schemas.user import UserRead
 
 router = APIRouter()
 router.include_router(access_admin_router)
+router.include_router(test_credential_sync_router)
+router.include_router(test_hard_delete_router)
 
 
 @router.get("/me", response_model=UserRead)

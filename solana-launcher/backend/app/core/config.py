@@ -224,6 +224,12 @@ class Settings(BaseSettings):
     subscription_admin_key: str = Field(default="", alias="SUBSCRIPTION_ADMIN_KEY")
     user_access_admin_key: str = Field(default="", alias="USER_ACCESS_ADMIN_KEY")
     user_access_protected_ids: str = Field(default="", alias="USER_ACCESS_PROTECTED_IDS")
+    # Local-only TEST operations. Blank defaults; never change production security mode.
+    test_local_control_scope: str = Field(default="", alias="TEST_LOCAL_CONTROL_SCOPE")
+    test_credential_sync_key: str = Field(default="", alias="TEST_CREDENTIAL_SYNC_KEY")
+    test_account_delete_admin_key: str = Field(default="", alias="TEST_ACCOUNT_DELETE_ADMIN_KEY")
+    test_account_delete_issuer_key: str = Field(default="", alias="TEST_ACCOUNT_DELETE_ISSUER_KEY")
+    test_account_delete_audit_key: str = Field(default="", alias="TEST_ACCOUNT_DELETE_AUDIT_KEY")
     # Only the API process needs the checkout/admin credentials. Worker
     # processes can keep these false and start without receiving either key.
     require_subscription_internal_key: bool = Field(

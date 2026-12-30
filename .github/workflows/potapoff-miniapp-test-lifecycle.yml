@@ -1,0 +1,203 @@
+
+name: POTAPoff TEST lifecycle Windows review
+on:
+  pull_request:
+    branches: [review/social-live-public-v5-20261230]
+    paths:
+      - 'solana-launcher/scripts/miniapp-test-lifecycle/**'
+      - 'solana-launcher/scripts/miniapp-test-preview/**'
+      - '.github/workflows/potapoff-miniapp-test-lifecycle.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: miniapp-test-lifecycle-windows-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test-backend-windows:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: e657e0d6be751c041282441d6fa51e346c66a4a7
+          path: legacy-test-base
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify exact head and isolated TEST model base
+        shell: pwsh
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_HEAD) { throw 'Unexpected head' }
+          if ((git -C legacy-test-base rev-parse HEAD) -ne 'e657e0d6be751c041282441d6fa51e346c66a4a7') { throw 'Unexpected TEST base' }
+          python -m pip install -e "$env:GITHUB_WORKSPACE/legacy-test-base/solana-launcher/backend"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run synthetic TEST store and route fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scripts = "$env:GITHUB_WORKSPACE/solana-launcher/scripts/miniapp-test-lifecycle/tests"
+          python "$scripts/general_delete_tests.py"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python "$scripts/core_sync_tests.py"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python "$scripts/lifecycle_route_tests.py"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Exact private TEST backend signed auth and DEMO fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PYTHONPATH = "$env:GITHUB_WORKSPACE/legacy-test-base/solana-launcher/backend"
+          python "$env:GITHUB_WORKSPACE/solana-launcher/scripts/miniapp-test-lifecycle/tests/windows_test_backend_fixture.py"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  checkout-windows:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.18.0'
+      - name: Stage exact checkout source and synthetic adapters
+        shell: pwsh
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_HEAD) { throw 'Unexpected head' }
+          if ((node -v) -ne 'v24.18.0') { throw 'Node runtime mismatch' }
+          python "$env:GITHUB_WORKSPACE/solana-launcher/scripts/miniapp-test-lifecycle/prepare_checkout_fixture.py" --launcher "$env:GITHUB_WORKSPACE/solana-launcher" --out "$env:RUNNER_TEMP/checkout-fixture"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install locked Next dependencies
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/checkout-fixture
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          npm ci --legacy-peer-deps
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node -e "if(require('./node_modules/next/package.json').version !== '16.5.3') process.exit(1)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build actual checkout route in minimal isolated Next fixture
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/checkout-fixture
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          NODE_OPTIONS: '--max-old-space-size=3072'
+        run: |
+          node ./node_modules/next/dist/bin/next build --webpack
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test signed checkout runtime, pending and once-only delivery
+        shell: pwsh
+        run: |
+          node "$env:GITHUB_WORKSPACE/solana-launcher/scripts/miniapp-test-lifecycle/tests/checkout_fixture.test.cjs" "$env:RUNNER_TEMP/checkout-fixture"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: miniapp-checkout-fixture-receipt-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/checkout-fixture/source-manifest.json
+            ${{ runner.temp }}/checkout-fixture/checkout-fixture-verified.json
+          if-no-files-found: error
+          retention-days: 7
+
+  portable-r3-windows:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.18.0'
+      - name: Stage exact allowlisted visual TEST source
+        shell: pwsh
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ((git rev-parse HEAD) -ne $env:EXPECTED_HEAD) { throw 'Unexpected head' }
+          if ((node -v) -ne 'v24.18.0') { throw 'Node runtime mismatch' }
+          $scripts = "$env:GITHUB_WORKSPACE/solana-launcher/scripts/miniapp-test-preview"
+          python "$scripts/prepare_compact.py" --launcher "$env:GITHUB_WORKSPACE/solana-launcher" --output "$env:RUNNER_TEMP/miniapp-stage" --source-commit $env:EXPECTED_HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install exact lock dependencies
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/miniapp-stage
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          npm ci --legacy-peer-deps
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node -e "if(require('./node_modules/next/package.json').version !== '16.5.3') process.exit(1)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build TEST-only Windows standalone
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/miniapp-stage
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          POTAPOFF_MINIAPP_TEST_PROFILE: '1'
+          BACKEND_URL: 'http://127.0.0.1:8311'
+          NODE_OPTIONS: '--max-old-space-size=3072'
+        run: |
+          node ./node_modules/next/dist/bin/next build --webpack
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify fixed relay security
+        shell: pwsh
+        run: |
+          node "$env:RUNNER_TEMP/miniapp-stage/review-tools/relay/relay.test.cjs"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Package and unpack immutable visual runtime
+        shell: pwsh
+        run: |
+          $scripts = "$env:GITHUB_WORKSPACE/solana-launcher/scripts/miniapp-test-preview"
+          python "$scripts/pack_standalone.py" --stage "$env:RUNNER_TEMP/miniapp-stage" --out "$env:RUNNER_TEMP/miniapp-test-preview.zip"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python "$scripts/unpack_verify.py" --archive "$env:RUNNER_TEMP/miniapp-test-preview.zip" --output "$env:RUNNER_TEMP/unpacked-miniapp"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install Chromium from locked Playwright
+        shell: pwsh
+        working-directory: ${{ runner.temp }}/miniapp-stage
+        run: |
+          node ./node_modules/playwright/cli.js install chromium
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify unpacked visual runtime with websiteReady positive and negative fixtures
+        shell: pwsh
+        run: |
+          node "$env:RUNNER_TEMP/miniapp-stage/review-tools/test_browser.cjs" "$env:RUNNER_TEMP/miniapp-stage" "$env:RUNNER_TEMP/unpacked-miniapp"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: miniapp-test-preview-win-x64-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/miniapp-test-preview.zip
+            ${{ runner.temp }}/unpacked-miniapp/smoke-verified.json
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+
