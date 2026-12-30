@@ -141,3 +141,22 @@ New or integrated offline coverage in PR #215 includes:
 The supervisor health records are local stdout only. They do not prove a Prometheus exporter, Alertmanager, webhook delivery, durable alert history or a Windows/systemd process manager.
 
 **Live verification remains NOT RUN:** no real X account, Telegram MTProto session, Solana RPC, production source database, production server, encrypted off-host archive, live restore, credential cutover or deployment was used. CI fixtures and mocked RPC do not change those statuses. Issues #170–#175 remain open.
+
+
+## Addendum 2026-12-30 — independent PostgreSQL backup tooling
+
+PR [#409](https://github.com/vyborovamaria3-maker/claude-project/pull/409) adds shared direct-URL and Compose-exec PostgreSQL backup tooling for Node Intelligence, Memecoin and SolSub. The dedicated workflow [PostgreSQL backup and isolated restore](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52690705890) completed **SUCCESS** on tested head `c06f721a380f644fc6c731c773ff3d4e39824bc4`.
+
+Passed synthetic checks:
+- Bash syntax validation for shared scripts and all service wrappers.
+- Memecoin direct-URL custom-format backup, checksum and isolated restore with a marker-row assertion.
+- SolSub age-encrypted backup, Rclone upload/download byte comparison, checksum validation, decryption and isolated restore.
+- Node Intelligence direct-URL backup and isolated restore with a marker-row assertion.
+- Percent-encoded URI credentials containing colon, wildcard and backslash.
+- Compose-mode backup from a PostgreSQL service with no published host port, using a distinct non-superuser backup role and password delivered over stdin.
+- Compose-mode isolated restore and marker-row assertion.
+- Missing-sidecar and modified-archive rejection; plaintext remote publication and mixed connection-mode rejection.
+
+The current PR head was subsequently advanced only for workflow de-duplication and documentation/help-text wording; the backup/restore implementation tested above did not change after the successful run.
+
+**Live recovery remains NOT RUN:** CI used disposable PostgreSQL 16 fixtures and a local filesystem Rclone destination. No production host, live database, production credential, independent off-host account, retention lock, scheduled task, real backup archive, application-ready restore, owner/ACL cutover, measured RPO/RTO or deployment was accessed or verified. Memecoin/SolSub Redis, RabbitMQ and other independently inventoried stores remain separate recovery work.
