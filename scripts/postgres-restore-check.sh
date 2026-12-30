@@ -9,6 +9,7 @@ Usage: postgres-restore-check.sh ARCHIVE
 Requires ARCHIVE.sha256. Encrypted .age archives also require AGE_IDENTITY_FILE.
 The archive is restored into a new PostgreSQL 16 container with --network none,
 no published ports and no persistent volumes. The target is always disposable.
+Optionally set RESTORE_CHECK_SQL_FILE to a read-only SQL assertion file.
 
 This checks archive integrity and schema/data restoration. It deliberately
 restores with --no-owner/--no-acl; it does not certify role, owner or ACL
@@ -128,5 +129,14 @@ SCHEMA_COUNT="$(docker exec "$CONTAINER" psql -X -h 127.0.0.1 -U postgres -d res
   echo "Restore produced no user schemas" >&2
   exit 1
 }
+
+if [[ -n "${RESTORE_CHECK_SQL_FILE:-}" ]]; then
+  [[ -f "$RESTORE_CHECK_SQL_FILE" && ! -L "$RESTORE_CHECK_SQL_FILE" ]] || {
+    echo "RESTORE_CHECK_SQL_FILE must be a regular non-symlink file" >&2
+    exit 1
+  }
+  docker exec -i "$CONTAINER" psql -X -h 127.0.0.1 -U postgres -d restore_check \
+    -v ON_ERROR_STOP=1 -f - < "$RESTORE_CHECK_SQL_FILE"
+fi
 
 echo "POSTGRES_RESTORE_CHECK_OK tables=$TABLE_COUNT schemas=$SCHEMA_COUNT target=isolated-network-none owner_acl=not_checked"
