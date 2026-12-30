@@ -27,6 +27,10 @@
       <form id="loginForm" class="stack">
         <label>Логин<input id="loginUsername" autocomplete="username" required /></label>
         <label>Пароль<input id="loginPassword" type="password" autocomplete="current-password" required /></label>
+        <label id="adminRememberRow" class="admin-remember-row" hidden>
+          <input id="adminRememberMe" type="checkbox" disabled aria-describedby="adminRememberHint" autocomplete="off" />
+          <span>Запомнить меня на 7 дней<small id="adminRememberHint">Только на личном устройстве. Защищённые действия всё равно требуют подтверждения.</small></span>
+        </label>
         <button class="primary" type="submit">Войти</button>
       </form>
       <p id="loginError" class="error-text"></p>

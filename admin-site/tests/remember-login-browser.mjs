@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.ADMIN_BROWSER_PLAYWRIGHT || "playwright");
+const origin = "https://localhost:28444";
+const cookieName = "potapoff_admin_session";
+const profile = await mkdtemp(join(tmpdir(), "admin-remember-browser-"));
+const totp = () => {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "", arr = [];
+  for (const c of "JBSWY3DPEHPK3PXP") bits += alphabet.indexOf(c).toString(2).padStart(5, "0");
+  for (let i = 0; i + 8 <= bits.length; i += 8) arr.push(parseInt(bits.slice(i, i + 8), 2));
+  const ctr = Buffer.alloc(8);
+  ctr.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const hash = crypto.createHmac("sha1", Buffer.from(arr)).update(ctr).digest();
+  return String((hash.readUInt32BE(hash.at(-1) & 15) & 0x7fffffff) % 1000000).padStart(6, "0");
+};
+const open = () => chromium.launchPersistentContext(profile, {headless: true, ignoreHTTPSErrors: true});
+let context;
+try {
+  context = await open();
+  let page = context.pages()[0];
+  await page.goto(origin);
+  await page.locator("#adminRememberRow").waitFor({state: "visible"});
+  assert.equal(await page.locator("#adminRememberMe").isChecked(), false);
+  await page.locator("#loginUsername").fill("remember-browser-fixture");
+  await page.locator("#loginPassword").fill("synthetic-example-password");
+  await page.locator("#adminRememberMe").check();
+  await page.locator("#loginForm button[type=submit]").click();
+  await page.locator("#adminMfaModal:not(.hidden)").waitFor();
+  await page.locator("#adminSecurityCode").fill(totp());
+  await page.locator("#adminMfaModal [data-sec-submit]").click();
+  await page.locator("#appView:not(.hidden)").waitFor();
+  const remembered = (await context.cookies(origin)).find(x => x.name === cookieName);
+  assert(remembered && remembered.httpOnly && remembered.secure && remembered.sameSite === "Strict");
+  assert(remembered.expires - Math.floor(Date.now() / 1000) > 604700);
+  let exposure = await page.evaluate(() => JSON.stringify({cookie: document.cookie, local: {...localStorage}, session: {...sessionStorage}}));
+  assert(!exposure.includes("synthetic-example-password") && !exposure.includes(cookieName));
+  await page.reload();
+  await page.locator("#appView:not(.hidden)").waitFor();
+  await context.close();
+  context = undefined;
+  context = await open();
+  page = context.pages()[0];
+  await page.goto(origin);
+  await page.locator("#appView:not(.hidden)").waitFor();
+  assert.equal(await page.locator("#loginView").isVisible(), false);
+  assert.equal((await context.cookies(origin)).find(x => x.name === cookieName).expires, remembered.expires);
+  await page.locator("#logoutButton").click();
+  await page.locator("#loginView:not(.hidden)").waitFor();
+  assert(!(await context.cookies(origin)).find(x => x.name === cookieName));
+  await page.reload();
+  await page.locator("#loginView:not(.hidden)").waitFor();
+  console.log("PASS real Chromium: opt-in + password/MFA, secure persistent cookie, reload and reopen same browser profile without prompt, unchanged expiry, no client-visible credential, logout");
+} finally {
+  if (context) await context.close();
+  await rm(profile, {recursive: true, force: true});
+}

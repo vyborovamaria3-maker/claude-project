@@ -221,7 +221,19 @@ async function renderCurrentView() {
   catch (error) { content.innerHTML = `<div class="empty"><strong>Не удалось загрузить данные</strong><p>${escapeHtml(error.message)}</p></div>`; toast(error.message, true); }
 }
 async function bootstrap() { try { state.me = await api("/api/me"); showApp(); await renderCurrentView(); } catch { showLogin(); } }
-$("#loginForm").addEventListener("submit", async (event) => { event.preventDefault(); $("#loginError").textContent = ""; try { await api("/api/login", { method: "POST", body: JSON.stringify({ username: $("#loginUsername").value.trim(), password: $("#loginPassword").value }) }); state.me = await api("/api/me"); $("#loginPassword").value = ""; showApp(); await renderCurrentView(); } catch (error) { $("#loginError").textContent = error.message; } });
+// Only offer remembered login when the local server explicitly enables it.
+void (async function adminRememberCapability() {
+  const box = $("#adminRememberMe"), row = $("#adminRememberRow");
+  if (!box || !row) return;
+  box.checked = false; box.disabled = true; row.hidden = true;
+  try {
+    const response = await fetch("/api/login/options", {cache:"no-store", credentials:"same-origin"});
+    if (response.ok && (await response.json()).remember_me_available === true) {
+      box.disabled = false; row.hidden = false;
+    }
+  } catch {} // Normal short-session login stays available.
+})();
+$("#loginForm").addEventListener("submit", async (event) => { event.preventDefault(); $("#loginError").textContent = ""; try { await api("/api/login", { method: "POST", body: JSON.stringify({ username: $("#loginUsername").value.trim(), password: $("#loginPassword").value, remember_me: Boolean($("#adminRememberMe")?.checked && !$("#adminRememberMe")?.disabled) }) }); state.me = await api("/api/me"); $("#loginPassword").value = ""; if ($("#adminRememberMe")) $("#adminRememberMe").checked = false; showApp(); await renderCurrentView(); } catch (error) { $("#loginError").textContent = error.message; } });
 $("#logoutButton").addEventListener("click", async () => { try { await api("/api/logout", { method: "POST" }); } catch {} state.me = null; showLogin(); });
 $("#navigation").addEventListener("click", async (event) => { const button = event.target.closest("[data-view]"); if (!button) return; state.view = button.dataset.view; await renderCurrentView(); });
 $("#refreshButton").addEventListener("click", renderCurrentView);

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hmac
 import time
-from datetime import datetime, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
 
 import psycopg
 from fastapi import HTTPException
@@ -12,7 +13,6 @@ from psycopg_pool import ConnectionPool
 
 from .postgres_pool import pooled_connection
 from .postgres_schema_policy import preprovisioned_schema_enabled
-
 
 _SCHEMA_LOCK_ID = 726824730
 
@@ -102,7 +102,7 @@ class PostgresAdminSessionStore:
                 """INSERT INTO revoked_admin_sessions(nonce,expires_at,revoked_at)
                    VALUES(%s,%s,%s)
                    ON CONFLICT(nonce) DO UPDATE SET expires_at=EXCLUDED.expires_at, revoked_at=EXCLUDED.revoked_at""",
-                (nonce, int(expires_at), datetime.now(timezone.utc)),
+                (nonce, int(expires_at), datetime.now(UTC)),
             )
 
     def _insert_session(self, payload: dict[str, Any], request: Any, policy: Any, now: int) -> dict[str, Any]:
@@ -132,7 +132,24 @@ class PostgresAdminSessionStore:
         with self._connect() as db, db.cursor() as cur:
             cur.execute("SELECT * FROM admin_security_sessions WHERE nonce=%s", (nonce,))
             row = cur.fetchone()
+        if row is None and payload.get("remember_mode") == "verified":
+            raise HTTPException(status_code=401, detail="Authentication required")
         return dict(row) if row else self._insert_session(payload, request, policy, now)
+
+    def rotate_remembered_session(self, old: dict[str, Any], new: dict[str, Any], request: Any, policy: Any) -> None:
+        """One shared transaction: lock the old nonce, revoke it, insert verified row."""
+        now = int(time.time())
+        with self._connect() as db, db.cursor() as cur:
+            cur.execute("SELECT * FROM admin_security_sessions WHERE nonce=%s FOR UPDATE", (old["nonce"],))
+            row = cur.fetchone()
+            cur.execute("SELECT 1 FROM revoked_admin_sessions WHERE nonce=%s AND expires_at>%s", (old["nonce"], now))
+            if cur.fetchone() or row is None or row["username"] != old["sub"] or row["expires_at"] <= now or row["mfa_verified_at"] is not None:
+                raise HTTPException(status_code=401, detail="Authentication required")
+            cur.execute("INSERT INTO revoked_admin_sessions(nonce,expires_at,revoked_at) VALUES(%s,%s,%s) ON CONFLICT(nonce) DO UPDATE SET expires_at=EXCLUDED.expires_at,revoked_at=EXCLUDED.revoked_at", (old["nonce"], old["exp"], datetime.now(UTC)))
+            cur.execute("DELETE FROM admin_security_sessions WHERE nonce=%s", (old["nonce"],))
+            cur.execute("""INSERT INTO admin_security_sessions(nonce,username,issued_at,expires_at,last_seen_at,mfa_verified_at,reauth_until,ip_hash,user_agent_hash)
+                           VALUES(%s,%s,%s,%s,%s,%s,NULL,%s,%s)""",
+                        (new["nonce"],new["sub"],new["iat"],new["exp"],now,now,self._ip_binding(request) if policy.bind_ip else None,self._ua_binding(request) if policy.bind_user_agent else None))
 
     def validate_and_touch(self, payload: dict[str, Any], request: Any, policy: Any) -> dict[str, Any]:
         now = int(time.time())
@@ -140,10 +157,15 @@ class PostgresAdminSessionStore:
         with self._connect() as db, db.cursor() as cur:
             cur.execute("SELECT * FROM admin_security_sessions WHERE nonce=%s", (nonce,))
             row = cur.fetchone()
+            remembered = payload.get("remember_mode") == "verified"
             if row is None:
+                if remembered:
+                    raise HTTPException(status_code=401, detail="Authentication required")
                 return self._insert_session(payload, request, policy, now)
             item = dict(row)
-            if now - int(item["last_seen_at"]) > policy.idle_timeout_seconds:
+            if remembered and (not item.get("mfa_verified_at") or item["username"] != payload["sub"] or int(item["expires_at"]) != payload["exp"] or int(item["issued_at"]) != payload["iat"] or not item.get("user_agent_hash") or (policy.bind_ip and not item.get("ip_hash"))):
+                raise HTTPException(status_code=401, detail="Authentication required")
+            if not remembered and now - int(item["last_seen_at"]) > policy.idle_timeout_seconds:
                 raise HTTPException(status_code=401, detail="Admin session expired due to inactivity")
             if policy.bind_ip and item.get("ip_hash") and not hmac.compare_digest(item["ip_hash"], self._ip_binding(request)):
                 raise HTTPException(status_code=401, detail="Admin session client binding changed")

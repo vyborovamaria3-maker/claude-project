@@ -1,0 +1,138 @@
+name: Local Admin remembered login review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [review/local-test-lifecycle-20261230]
+permissions:
+  contents: read
+concurrency:
+  group: local-admin-remember-${{ github.event.pull_request.head.ref }}
+  cancel-in-progress: true
+jobs:
+  actual-admin-postgres:
+    if: github.event.pull_request.head.ref == 'review/local-admin-remember-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ["16", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}-bookworm
+        env:
+          POSTGRES_DB: fixture
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture -d fixture" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ADMIN_STATE_TEST_DSN: postgresql://fixture:fixture@127.0.0.1:5432/fixture
+      POTAPOFF_ACCESS_TEST_POSTGRES: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Actual Admin on PostgreSQL, SQLite and all legacy route tests
+        working-directory: admin-site
+        run: |
+          set -Eeuo pipefail
+          python -m pip install -r requirements.txt pytest ruff mypy
+          python -m pytest -q tests/test_local_remember_session.py -rs
+          python -m pytest -q tests
+          python -m pytest -q tests/telegram_identity_postgres.py
+          # Only pre-existing FastAPI Depends defaults and exception handlers are exempt in main.py.
+          ruff check app/auth.py app/main.py app/security_v2.py app/postgres_security_store.py tests/test_local_remember_session.py --per-file-ignores "app/main.py:B008,app/main.py:BLE001"
+          mypy app/auth.py app/main.py app/security_v2.py app/postgres_security_store.py --follow-imports=silent --ignore-missing-imports --no-incremental
+          python -m compileall -q app
+          node --check app/static/app.js
+      - name: Dedicated actual PostgreSQL proof, no skipped remembered tests
+        working-directory: admin-site
+        run: |
+          set -Eeuo pipefail
+          python -m pytest tests/test_local_remember_session.py -v -o junit_family=xunit2 --junitxml="${RUNNER_TEMP}/remember-tests.xml"
+          python - <<'PY'
+          import os, xml.etree.ElementTree as ET
+          root = ET.parse(os.environ['RUNNER_TEMP'] + '/remember-tests.xml').getroot()
+          cases = root.findall('.//testcase')
+          assert len(cases) == 20
+          assert not any(c.find('skipped') is not None or c.find('failure') is not None or c.find('error') is not None for c in cases)
+          print("20/20 genuine SQLite/PostgreSQL route tests PASS, no skips")
+          PY
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: admin-remember-pg${{ matrix.postgres }}-receipt
+          path: ${{ runner.temp }}/remember-tests.xml
+          retention-days: 7
+
+  browser:
+    if: github.event.pull_request.head.ref == 'review/local-admin-remember-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Actual generic Admin HTTPS browser close/reopen, MFA, logout
+        working-directory: admin-site
+        run: |
+          set -Eeuo pipefail
+          python -m pip install -r requirements.txt
+          npm install --prefix "${RUNNER_TEMP}/remember-browser" playwright@1.60.0
+          "${RUNNER_TEMP}/remember-browser/node_modules/.bin/playwright" install --with-deps chromium
+          fixture="${RUNNER_TEMP}/remember-fixture"; mkdir -p "$fixture"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost' -out "$fixture/tls.crt" -keyout "$fixture/tls.key" >/dev/null 2>&1
+          export ADMIN_ENVIRONMENT=test ADMIN_USERNAME=remember-browser-fixture ADMIN_PASSWORD=synthetic-example-password
+          export ADMIN_SESSION_SECRET="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export ADMIN_SECURE_COOKIE=true ADMIN_ALLOWED_ORIGINS=https://localhost:28444 ADMIN_LOCAL_REMEMBER_ME=1
+          export ADMIN_REQUIRE_MFA=true ADMIN_REQUIRE_REAUTH=true ADMIN_SESSION_BIND_USER_AGENT=true ADMIN_SESSION_BIND_IP=false ADMIN_TOTP_SECRET=JBSWY3DPEHPK3PXP
+          export ADMIN_AUDIT_DB="$fixture/audit.sqlite" ADMIN_INTELLIGENCE_BACKEND=sqlite ADMIN_INTELLIGENCE_DB="$fixture/intel.sqlite" ADMIN_DATA_SOURCES='[]' ADMIN_LOG_SOURCES='[]' SOLANA_RPC_URL=http://localhost:8899
+          python -m uvicorn app.main_admin:app --host 127.0.0.1 --port 28444 --ssl-keyfile "$fixture/tls.key" --ssl-certfile "$fixture/tls.crt" > "$fixture/server.log" 2>&1 &
+          pid=$!; trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in {1..30}; do curl --cacert "$fixture/tls.crt" -fsS https://localhost:28444/api/ready >/dev/null && break; sleep 1; done
+          curl --cacert "$fixture/tls.crt" -fsS https://localhost:28444/api/ready
+          ADMIN_BROWSER_PLAYWRIGHT="${RUNNER_TEMP}/remember-browser/node_modules/playwright" node tests/remember-login-browser.mjs
+          # Original #414 real Chromium TEST deletion flow (synthetic route fixture).
+          mkdir -p ../solana-launcher/node_modules
+          ln -s "${RUNNER_TEMP}/remember-browser/node_modules/playwright" ../solana-launcher/node_modules/playwright
+          node tests/test-local-lifecycle-browser.mjs
+
+  core-regression:
+    if: github.event.pull_request.head.ref == 'review/local-admin-remember-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_DB: fixture
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture -d fixture" --health-interval 10s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Core Ruff, mypy, real auth generation and legacy lifecycle
+        working-directory: solana-launcher/backend
+        env:
+          POTAPOFF_ACCESS_TEST_POSTGRES: '1'
+          POTAPOFF_LOCAL_TEST_POSTGRES: '1'
+        run: |
+          set -Eeuo pipefail
+          python3 -m venv "${RUNNER_TEMP}/core"
+          source "${RUNNER_TEMP}/core/bin/activate"
+          pip install -e '.[dev]' 'psycopg[binary]==3.2.9'
+          ruff check app tests alembic/versions/0037_user_auth_generation.py alembic/versions/0038_user_access_web_merge.py alembic/versions/0039_test_local_accounts.py alembic/versions/0040_test_local_accounts_merge.py
+          mypy app
+          pytest -q

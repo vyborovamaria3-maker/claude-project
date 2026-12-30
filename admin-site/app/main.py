@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import time
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,13 +11,21 @@ import httpx
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
-from .tg_collector_admin import build_tg_collector_router
 from .audit import AuditStore
-from .control import ControlStore, inventory, runtime_metrics
-from .auth import LoginLimiter, check_admin_password, issue_session, require_admin
+from .auth import (
+    LOCAL_ADMIN_HOST,
+    LOCAL_ADMIN_ORIGIN,
+    REMEMBER_PENDING_SECONDS,
+    LoginLimiter,
+    check_admin_password,
+    issue_session,
+    remembered_sessions_enabled,
+    require_admin,
+)
 from .config import Settings
+from .control import ControlStore, inventory, runtime_metrics
 from .database import SourceRegistry
 from .services import (
     BLOCKCHAIN_TABLES,
@@ -25,13 +33,14 @@ from .services import (
     X_TABLES,
     combined_users,
     domain_tables,
-    log_catalog,
-    read_log,
-    source_summary,
     global_search,
-    relation_graph,
+    log_catalog,
     queue_overview,
+    read_log,
+    relation_graph,
+    source_summary,
 )
+from .tg_collector_admin import build_tg_collector_router
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -40,6 +49,7 @@ STATIC_DIR = BASE_DIR / "static"
 class LoginBody(BaseModel):
     username: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=1, max_length=1024)
+    remember_me: StrictBool = False
 
 
 class FeatureFlagBody(BaseModel):
@@ -148,6 +158,15 @@ def create_app() -> FastAPI:
     def health() -> dict[str, Any]:
         return {"ok": True, "service": settings.app_name}
 
+    @app.get("/api/login/options")
+    def login_options(request: Request) -> dict[str, bool]:
+        policy = getattr(app.state, "security_policy", None)
+        return {"remember_me_available": bool(
+            remembered_sessions_enabled(settings) and policy and policy.require_mfa
+            and policy.require_reauth and policy.bind_user_agent
+            and request.headers.get("host") == LOCAL_ADMIN_HOST
+        )}
+
     @app.post("/api/login")
     def login(body: LoginBody, request: Request, response: Response) -> dict[str, Any]:
         ip = client_ip(request)
@@ -159,11 +178,14 @@ def create_app() -> FastAPI:
             limiter.record_failure(ip)
             app.state.audit.record(action="login", success=False, username=body.username, ip_address=ip, details={"reason": "invalid_credentials"})
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+        policy = getattr(app.state, "security_policy", None)
+        if body.remember_me and not (remembered_sessions_enabled(settings) and policy and policy.require_mfa and policy.require_reauth and policy.bind_user_agent and request.headers.get("host") == LOCAL_ADMIN_HOST and request.headers.get("origin") == LOCAL_ADMIN_ORIGIN):
+            raise HTTPException(status_code=403, detail="Remembered login is unavailable")
         limiter.clear(ip)
         response.set_cookie(
             settings.session_cookie,
-            issue_session(settings, body.username),
-            max_age=settings.session_ttl_seconds,
+            issue_session(settings, body.username, remember_mode="pending" if body.remember_me else ""),
+            max_age=REMEMBER_PENDING_SECONDS if body.remember_me else settings.session_ttl_seconds,
             httponly=True,
             secure=settings.secure_cookie,
             samesite="strict",
