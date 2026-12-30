@@ -25,8 +25,10 @@ Install Docker Compose v2, `age`, `rclone`, and the repository scripts. The Comp
 Create a distinct backup login for each database while connected as an authorized database administrator. Do not reuse the app, migrator, read-only, or bootstrap login. Example for Memecoin (use `solsub_backup` and database `solsub` for SolSub):
 
 ```sql
+\\set ON_ERROR_STOP on
+\\getenv backup_password BACKUP_ROLE_PASSWORD
 CREATE ROLE memecoin_backup LOGIN
-  PASSWORD '<provision from the approved secret manager>'
+  PASSWORD :'backup_password'
   NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT;
 GRANT CONNECT ON DATABASE memecoin TO memecoin_backup;
 GRANT pg_read_all_data TO memecoin_backup;
@@ -52,7 +54,7 @@ Run each service separately. First inspect the selected Compose project, contain
 # Memecoin
 cd memecoin-intelligence
 export BACKUP_DATABASE_USER=memecoin_backup
-export BACKUP_DATABASE_PASSWORD="$(<retrieve-from-secret-manager>)"
+export BACKUP_DATABASE_PASSWORD="$(< /run/secrets/memecoin_backup_password)"
 export AGE_RECIPIENT="<age-public-recipient>"
 export RCLONE_REMOTE="<independently-managed-rclone-remote>"
 export BACKUP_DIR="/var/backups/potapoff/memecoin"
@@ -62,7 +64,7 @@ printf 'Created Memecoin archive: %s\\n' "$ARCHIVE"
 # SolSub: use a different role, staging directory and bundle.
 cd ../solana-subscription-service
 export BACKUP_DATABASE_USER=solsub_backup
-export BACKUP_DATABASE_PASSWORD="$(<retrieve-from-secret-manager>)"
+export BACKUP_DATABASE_PASSWORD="$(< /run/secrets/solsub_backup_password)"
 export BACKUP_DIR="/var/backups/potapoff/solsub"
 ARCHIVE="$(npm run --silent db:backup)"
 printf 'Created SolSub archive: %s\\n' "$ARCHIVE"
@@ -72,9 +74,25 @@ The command creates a custom-format PostgreSQL archive, inspects its TOC, comput
 
 The script preserves object owner and ACL metadata in the archive, but it does not export cluster-global roles or password hashes. The local archive and sidecar are not proof that the remote account has immutability, access controls or retention lock. Verify those independently. For a reachable managed PostgreSQL endpoint (such as a separately provisioned Node Intelligence target), the shared script also supports direct mode using a secret-managed `BACKUP_DATABASE_URL`.
 
+For Node cross-source Intelligence, which has no production Compose service identified in this repository, use the direct-URL entrypoint only after the physical target, PostgreSQL major version and backup identity are confirmed:
+
+```bash
+export BACKUP_DATABASE_URL="$(< /run/secrets/node_intelligence_backup_url)"
+export BACKUP_DIR="/var/backups/potapoff/node-intelligence"
+export AGE_RECIPIENT="<age-public-recipient>"
+export RCLONE_REMOTE="<independently-managed-rclone-remote>"
+ARCHIVE="$(npm --prefix intelligence run --silent backup:postgres)"
+# Download that exact encrypted object and its .sha256 sidecar before running:
+AGE_IDENTITY_FILE="/secure/path/to/age-identity" \
+POSTGRES_RESTORE_IMAGE="postgres:16-alpine" \
+  npm --prefix intelligence run --silent backup:postgres:verify -- "/private/restore-copy/node-intelligence.dump.age"
+```
+
+The example PostgreSQL image must be changed if the confirmed target uses a different major version. Do not treat this script or its CI fixture as proof that a Node Intelligence production database exists.
+
 ## Isolated restore check
 
-Download the exact archive and sidecar from the remote destination into a private directory. Verify that both files came from the same bundle. Then run the matching wrapper with the age identity stored outside the backup host:
+Download the exact archive and sidecar from the remote destination into a private directory. For the bundle returned in `ARCHIVE`, the remote object directory is `$RCLONE_REMOTE/$(basename "$(dirname "$ARCHIVE")")`. Download both objects with `rclone copyto`, then verify the local sidecar before restoring. Run the matching wrapper with the age identity stored outside the backup host:
 
 ```bash
 export AGE_IDENTITY_FILE="/secure/path/to/age-identity"
