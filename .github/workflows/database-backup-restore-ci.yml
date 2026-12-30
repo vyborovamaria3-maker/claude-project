@@ -257,7 +257,7 @@ jobs:
           docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
             -f "$BACKUP_COMPOSE_FILE" exec -T postgres psql -X -U bootstrap \
             -d compose_backup_ci -v ON_ERROR_STOP=1 -c \
-            "GRANT CONNECT ON DATABASE compose_backup_ci TO backup_reader; GRANT pg_read_all_data TO backup_reader; CREATE TABLE public.compose_backup_fixture(id integer PRIMARY KEY, marker text NOT NULL); INSERT INTO public.compose_backup_fixture VALUES (1, 'private-port-compose-backup-restored')"
+            "GRANT CONNECT ON DATABASE compose_backup_ci TO backup_reader; GRANT pg_read_all_data TO backup_reader; CREATE TABLE public.compose_backup_fixture(id integer PRIMARY KEY, marker text NOT NULL); INSERT INTO public.compose_backup_fixture VALUES (1, 'private-port-compose-backup-restored'); GRANT USAGE ON SCHEMA public TO backup_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO backup_reader"
 
           export BACKUP_DATABASE_USER=backup_reader
           export BACKUP_DATABASE_PASSWORD=backup-reader-ci-password
