@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { Api, type TelegramClient } from "telegram";
+import { Api, type TelegramClient } from "teleproto";
 import bigInt from "big-integer";
 import { pool, migrate } from "../db.js";
 import { authorizedClient } from "../accounts/session.js";

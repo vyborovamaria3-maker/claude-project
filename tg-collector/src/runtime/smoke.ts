@@ -7,7 +7,7 @@ import { normalizePublicUsername, verifiedPublicUsername } from "../validation.j
 import { persistMessage } from "../persistence/messages.js";
 import { refreshGraphDays, utcDay } from "../analytics/rollups.js";
 import type { RawTelegramMessage } from "../analytics/extract.js";
-import type { TelegramClient } from "telegram";
+import type { TelegramClient } from "teleproto";
 
 /**
  * Local live smoke test. Run with your own authorized Telegram account;

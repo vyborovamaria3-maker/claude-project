@@ -7,7 +7,7 @@ import { connectWithRetry } from "./connect-retry.js";
 import { claim, handleFailure } from "../queue/jobs.js";
 import { processJob } from "../engines/channel.js";
 import { startHeartbeat, remainingPauseSeconds } from "../monitoring/heartbeat.js";
-import type { TelegramClient } from "telegram";
+import type { TelegramClient } from "teleproto";
 import { classifyTelegramError } from "../queue/retry.js";
 
 let stopping = false;
