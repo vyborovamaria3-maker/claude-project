@@ -22,7 +22,9 @@
     "prisma:migrate": "npm run prisma:migrate -w @solsub/api",
     "prisma:seed": "npm run prisma:seed -w @solsub/api",
     "db:backup": "bash scripts/backup-postgres.sh",
-    "db:backup:verify": "bash scripts/restore-check-postgres.sh"
+    "db:backup:verify": "bash scripts/restore-check-postgres.sh",
+    "db:redis:backup": "bash scripts/backup-redis.sh",
+    "db:redis:backup:verify": "bash scripts/restore-check-redis.sh"
   },
   "devDependencies": {
     "concurrently": "^9.2.0",
