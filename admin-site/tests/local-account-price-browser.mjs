@@ -90,11 +90,13 @@ try {
   await page.getByRole("button",{name:"Сверить и продолжить TEST"}).click();
   await dialog.waitFor();assert((await dialog.innerText()).includes(operation));
   await dialog.getByRole("button",{name:"Подтвердить"}).click();
-  await page.getByText("verified-test",{exact:true}).waitFor({state:"detached"});
+  await dialog.waitFor({state:"detached"});
+  await page.getByRole("row").filter({hasText:"verified-test"}).waitFor({state:"detached"});
   assert.equal(await count(),4);
   await page.getByRole("row").filter({hasText:"legacy-test"}).getByRole("button",{name:"Удалить TEST-only"}).click();
   await dialog.waitFor();assert((await dialog.innerText()).includes(legacy));await dialog.getByRole("button",{name:"Подтвердить"}).click();
-  await page.getByText("legacy-test",{exact:true}).waitFor({state:"detached"});
+  await dialog.waitFor({state:"detached"});
+  await page.getByRole("row").filter({hasText:"legacy-test"}).waitFor({state:"detached"});
   assert.equal(await count(),5);
   await page.getByText("Subscription",{exact:true}).click();
   await page.locator("#localMonthlySOL").fill("0.123456789");await page.locator("#localMonthlyUSDT").fill("19.000001");

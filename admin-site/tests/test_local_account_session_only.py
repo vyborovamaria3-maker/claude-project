@@ -5,7 +5,9 @@ import contextlib
 import json
 import os
 import sqlite3
+import tempfile
 import time
+import unittest
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +15,6 @@ from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import httpx
-import pytest
 from fastapi.testclient import TestClient
 
 from app.security_v2 import totp_code
@@ -42,13 +43,6 @@ class CoreSource:
         assert "WHERE id=%s" in query
         row = self.row if params == (UUID(self.uid),) else None
         return SimpleNamespace(fetchone=lambda: row)
-
-
-@pytest.fixture(params=["sqlite", "postgres"])
-def backend(request):
-    if request.param == "postgres" and not DSN:
-        pytest.skip("actual Admin PostgreSQL DSN not configured")
-    return DSN if request.param == "postgres" else ""
 
 
 def env_for(root: Path, backend: str):
@@ -80,8 +74,7 @@ def login(client, username, remembered, clock):
     assert client.get("/api/security/session").json()["reauth_valid"] is False
 
 
-@pytest.mark.parametrize("remembered",[False,True])
-def test_access_exact_confirm_and_scope(tmp_path, backend, remembered):
+def _check_access_exact_confirm_and_scope(tmp_path, backend, remembered):
     env=env_for(tmp_path,backend); uid=str(uuid4()); core=CoreSource(uid,active=True); calls=[]
     real_client=httpx.AsyncClient
     def handler(request):
@@ -130,14 +123,12 @@ def test_access_exact_confirm_and_scope(tmp_path, backend, remembered):
             with patch.dict(os.environ,{"POTAPOFF_LOCAL_ACCOUNT_SESSION_ONLY":"0"}):
                 assert c.get("/api/users/access-capability").json()["session_only"] is False
                 assert c.put(path,json=body).status_code==428
-            with patch("app.security_v2.time.time",return_value=clock+(604801 if remembered else 301)):
+            with patch("app.security_v2.time.time",return_value=int(time.time())+(604801 if remembered else 301)):
                 assert c.put(path,json=body).status_code==401
             assert len(calls)==2
 
 
-@pytest.mark.parametrize("legacy",[False,True])
-@pytest.mark.parametrize("remembered",[False,True])
-def test_test_delete_proof_confirmation_and_reconcile(tmp_path, backend, legacy, remembered):
+def _check_test_delete_proof_confirmation_and_reconcile(tmp_path, backend, legacy, remembered):
     uid=str(uuid4());oid=str(uuid4());generation=0 if legacy else 1; env=env_for(tmp_path,backend)
     core=CoreSource(uid,legacy=legacy);projection=tmp_path/"test.sqlite";now=datetime.now(UTC)
     with sqlite3.connect(projection) as db:
@@ -217,8 +208,7 @@ def test_test_delete_proof_confirmation_and_reconcile(tmp_path, backend, legacy,
             assert len(calls)==3
 
 
-@pytest.mark.parametrize("remembered",[False,True])
-def test_local_price_sol_usdt_only_exact_revision(tmp_path, backend, remembered):
+def _check_local_price_sol_usdt_only_exact_revision(tmp_path, backend, remembered):
     from app.telegram_test_demo_store import initialize
     from app.test_website_prices_store import read_prices
 
@@ -262,6 +252,49 @@ def test_local_price_sol_usdt_only_exact_revision(tmp_path, backend, remembered)
             with patch.dict(os.environ,{"POTAPOFF_LOCAL_PRICE_SESSION_ONLY":"0"}):
                 assert c.get(path).json()["session_only"] is False
                 assert c.put(path,json=nxt).status_code==428
-            with patch("app.security_v2.time.time",return_value=clock+(604801 if remembered else 301)):
+            with patch("app.security_v2.time.time",return_value=int(time.time())+(604801 if remembered else 301)):
                 assert c.put(path,json=nxt).status_code==401
             assert read_prices(control)==(0,19000001,2)
+
+
+class LocalConfirmationFixture:
+    postgres = False
+
+    def setUp(self):
+        self.stack = contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
+        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.backend = DSN if self.postgres else ""
+
+    def test_access_short(self):
+        _check_access_exact_confirm_and_scope(self.root, self.backend, False)
+
+    def test_access_remembered(self):
+        _check_access_exact_confirm_and_scope(self.root, self.backend, True)
+
+    def test_canonical_test_delete_short(self):
+        _check_test_delete_proof_confirmation_and_reconcile(self.root, self.backend, False, False)
+
+    def test_canonical_test_delete_remembered(self):
+        _check_test_delete_proof_confirmation_and_reconcile(self.root, self.backend, False, True)
+
+    def test_legacy_test_delete_short(self):
+        _check_test_delete_proof_confirmation_and_reconcile(self.root, self.backend, True, False)
+
+    def test_legacy_test_delete_remembered(self):
+        _check_test_delete_proof_confirmation_and_reconcile(self.root, self.backend, True, True)
+
+    def test_prices_short(self):
+        _check_local_price_sol_usdt_only_exact_revision(self.root, self.backend, False)
+
+    def test_prices_remembered(self):
+        _check_local_price_sol_usdt_only_exact_revision(self.root, self.backend, True)
+
+
+class LocalConfirmationSQLite(LocalConfirmationFixture, unittest.TestCase):
+    pass
+
+
+@unittest.skipUnless(DSN, "actual Admin PostgreSQL DSN not configured")
+class LocalConfirmationPostgreSQL(LocalConfirmationFixture, unittest.TestCase):
+    postgres = True
