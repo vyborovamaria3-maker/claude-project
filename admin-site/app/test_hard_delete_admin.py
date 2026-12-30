@@ -1,13 +1,13 @@
 """Separate irreversible local TEST deletion authorization; never a generic user DELETE."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
 import os
 import re
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any
-from uuid import UUID
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -15,7 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from .auth import require_admin
-from .security_v2 import _effective_client_ip
+from .security_v2 import (
+    _effective_client_ip,
+    local_account_session_only,
+    local_account_session_only_capability,
+)
 from .user_access_admin import _backend_config, _check_security, _read_canonical
 from .user_access_policy import CORE_ID, CORE_TABLE, MAX_GENERATION
 
@@ -68,6 +72,15 @@ def _config() -> tuple[str, str, str, str]:
     except ValueError:
         raise HTTPException(503, "Local TEST bridge is not configured") from None
     return url, core_key, test_url, test_key
+
+
+def _check_test_delete_security(request: Request) -> None:
+    # Independent route gate: only the exact, explicitly enabled local TEST
+    # operation can use an already MFA-verified Admin session. All proof and
+    # typed confirmation checks still run below, and the normal security guard
+    # remains unchanged for every other account access or payment route.
+    if not local_account_session_only(request, test_delete=True):
+        _check_security(request)
 
 
 def _source(request: Request):
@@ -205,7 +218,8 @@ def build_test_hard_delete_router() -> APIRouter:
         try:
             _config()
             _source(request)
-            return {"configured": bool(policy and policy.require_mfa and policy.require_reauth)}
+            configured = bool(policy and policy.require_mfa and policy.require_reauth)
+            return {"configured": configured, "session_only": configured and local_account_session_only_capability(request, test_delete=True)}
         except HTTPException:
             return {"configured": False}
 
@@ -242,7 +256,7 @@ def build_test_hard_delete_router() -> APIRouter:
     async def reconcile(operation_id: UUID, body: ReconcileBody, request: Request,
                         response: Response, admin=Depends(require_admin)) -> dict[str, Any]:
         response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        _check_security(request)
+        _check_test_delete_security(request)
         oid = str(operation_id)
         code = 200
         details: dict[str, Any] = {}
@@ -313,7 +327,7 @@ def build_test_hard_delete_router() -> APIRouter:
     async def hard_delete(source_id: str, table: str, user_id: UUID, body: HardDeleteBody,
                           request: Request, response: Response, admin=Depends(require_admin)) -> dict[str, Any]:
         response.headers["Cache-Control"] = "private, no-store, max-age=0"
-        _check_security(request)
+        _check_test_delete_security(request)
         try:
             oid = str(UUID(body.operation_id))
             if oid != body.operation_id:

@@ -169,8 +169,23 @@
       const payload = {monthly_price_sol:validDecimal(sol,9), monthly_price_usdt:validDecimal(usdt,6),
                        expected_revision:current.revision};
       if (payload.monthly_price_sol === null || payload.monthly_price_usdt === null) return;
-      busy = true; sync(); status.textContent = "Сохраняем тестовые цены…";
+      busy = true; sync();
       try {
+        if (current.session_only === true) {
+          if (typeof window.confirmLocalAction !== "function") {
+            status.textContent = "Не удалось открыть подтверждение. Обновите страницу."; return;
+          }
+          const accepted = await window.confirmLocalAction({
+            title:"Подтвердить изменение тестовых тарифов?",
+            rows:[["SOL",current.monthly_price_sol + " → " + payload.monthly_price_sol],
+                  ["USDT (Solana)",current.monthly_price_usdt + " → " + payload.monthly_price_usdt],
+                  ["Ревизия",String(payload.expected_revision)]],
+            consequence:"Сохраняются только локальные тестовые цены на 30 дней. Платежи, кошелёк получателя и реальные тарифы не изменятся."
+          });
+          if (!accepted) { status.textContent = "Изменения не сохранены."; return; }
+          payload.confirm_revision = payload.expected_revision;
+        }
+        status.textContent = "Сохраняем тестовые цены…";
         state(await request(path,{method:"PUT",body:JSON.stringify(payload)}));
         status.textContent = "Тестовые цены сохранены. " + status.textContent;
       } catch (err) { status.textContent = err.message || "Не удалось подтвердить сохранение."; }

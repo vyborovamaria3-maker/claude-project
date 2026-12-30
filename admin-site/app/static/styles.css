@@ -135,3 +135,14 @@ tr:hover td { background: rgba(147,249,185,.025); }
 .admin-remember-row { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .admin-remember-row input[type=checkbox] { appearance: auto; accent-color: var(--green); width: 17px; height: 17px; flex: 0 0 17px; padding: 0; margin: 2px 0 0; }
 .admin-remember-row small { display: block; color: var(--muted); font-size: 11px; margin-top: 3px; }
+
+/* Explicit account action confirmation: no information rendered as HTML. */
+.account-action-dialog { width:min(440px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); overflow:auto; padding:24px; color:var(--text); background:var(--panel); border:1px solid var(--line); border-radius:20px; box-shadow:0 20px 70px #0009; }
+.account-action-dialog::backdrop { background:#06070dcc; backdrop-filter:blur(8px); }
+.account-action-dialog h3 { margin:0 0 16px; }
+.account-action-target { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:8px 14px; margin:0; }
+.account-action-target dt { color:var(--muted); }
+.account-action-target dd { margin:0; overflow-wrap:anywhere; }
+.account-action-dialog p { line-height:1.55; }
+.account-action-buttons { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.account-action-buttons button:focus-visible { outline:2px solid var(--green); outline-offset:3px; }
