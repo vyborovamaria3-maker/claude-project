@@ -6,6 +6,7 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 
 from app.core.config import get_settings
 from app.db.session import create_engine_and_sessionmaker
+from app.services.cache import cache_scope
 from app.services.etl import (
     get_or_create_jobs,
     run_full_collection,
@@ -24,7 +25,8 @@ async def _run_with_session(coro, operation: str | None = None):
         try:
             if operation:
                 await lock_operation(session, operation)
-            result = await coro(session)
+            async with cache_scope():
+                result = await coro(session)
             await session.commit()
             return result
         except Exception:

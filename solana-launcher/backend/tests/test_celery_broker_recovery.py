@@ -201,7 +201,41 @@ async def test_real_broker_worker_crash_duplicate_delivery_and_retry(tmp_path):
             SECRET_KEY=secrets.token_urlsafe(48),
             CELERY_BROKER_URL=broker,
             CELERY_RESULT_BACKEND=backend,
+            REDIS_URL="redis://127.0.0.1:" + redisports[6379] + "/0",
         )
+
+        # Each task in the same worker process creates its own event loop.
+        # Exercise the real Redis transport on warm reads and after failure.
+        cache_script = """
+import asyncio
+from app.services.cache import cache_scope, cache_json, read_json_cache, delete_cache
+
+async def write():
+    async with cache_scope():
+        await cache_json("cache-fixture", {"count": 1}, 60)
+        assert await read_json_cache("cache-fixture") == {"count": 1}
+        raise ValueError("fixture rollback")
+
+try:
+    asyncio.run(write())
+except ValueError as error:
+    assert str(error) == "fixture rollback"
+assert asyncio.run(read_json_cache("cache-fixture")) == {"count": 1}
+asyncio.run(delete_cache("cache-fixture"))
+assert asyncio.run(read_json_cache("cache-fixture")) is None
+"""
+
+        def check_cache():
+            return subprocess.run(
+                [sys.executable, "-c", cache_script],
+                cwd=Path(__file__).resolve().parents[1],
+                env=env,
+                capture_output=True,
+                timeout=25,
+            )
+
+        cache_result = await asyncio.to_thread(check_cache)
+        assert cache_result.returncode == 0, "Worker Redis cache failed across event loops"
 
         def worker():
             path = tmp_path / f"worker-{len(workers)}.log"
