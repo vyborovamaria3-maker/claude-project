@@ -26,6 +26,10 @@ const backend = createServer(async (req, res) => {
     res.writeHead(401).end('{}');
     return;
   }
+  if (req.url === "/api/v1/users/me" && req.method === "GET") {
+    res.end(JSON.stringify({ id: randomUUID(), is_active: true, email: "fixture_user", telegram_id: "123" }));
+    return;
+  }
   if (req.url === "/api/v1/telegram/channels?limit=10") {
     res.end('{"items":[]}');
     return;
@@ -76,6 +80,7 @@ try {
   assert(ready, `Isolated production frontend did not become ready: ${readiness}`);
 
   const credentials = { login: "fixture_user", password: "A".repeat(32) };
+  assert.deepEqual(await (await request("/api/auth/session")).json(), { authenticated: false });
   assert.equal((await request("/api/social-intelligence/telegram/channels?limit=10")).status, 401);
   assert.equal((await request("/api/v1/auth/login-password", {
     method: "POST", body: credentials, origin: "https://foreign.fixture",
@@ -90,6 +95,12 @@ try {
   assert.match(setCookie, /SameSite=strict/i);
   assert.match(setCookie, /Secure/i);
   const cookie = setCookie.split(";", 1)[0];
+  const identity = await request("/api/auth/session", { cookie });
+  assert.equal(identity.status, 200);
+  assert.match(identity.headers.get("cache-control"), /no-store/i);
+  assert.deepEqual(await identity.json(), { authenticated: true, username: "fixture_user" });
+  const expired = await request("/api/auth/session", { cookie: "potapoff_access_token=expired" });
+  assert.deepEqual(await expired.json(), { authenticated: false });
   const channels = await request("/api/social-intelligence/telegram/channels?limit=10", { cookie });
   assert.equal(channels.status, 200);
   assert.deepEqual(await channels.json(), { items: [] });
@@ -119,6 +130,7 @@ try {
   const logout = await request("/api/v1/auth/logout", { method: "POST", cookie });
   assert.equal(logout.status, 200);
   assert.match(logout.headers.get("set-cookie"), /Max-Age=0/i);
+  assert.deepEqual(await (await request("/api/auth/session")).json(), { authenticated: false });
   assert.equal((await request("/api/social-intelligence/telegram/channels?limit=10")).status, 401);
   console.log("SESSION_HTTP_SMOKE_OK login cookie, protected read, scope/origin checks, upload bounds and logout");
 } catch (error) {

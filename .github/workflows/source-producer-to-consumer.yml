@@ -66,16 +66,16 @@ jobs:
 
       - name: Install and build shared contracts
         run: |
-          npm install --prefix packages/contracts --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm ci --prefix packages/contracts --ignore-scripts --no-audit --no-fund
           npm --prefix packages/contracts run build
-          npm install --prefix packages/event-outbox --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm ci --prefix packages/event-outbox --ignore-scripts --no-audit --no-fund
           npm --prefix packages/event-outbox run build
-          npm install --prefix packages/ai-gateway --ignore-scripts --no-package-lock --no-audit --no-fund
+          npm ci --prefix packages/ai-gateway --ignore-scripts --no-audit --no-fund
           npm --prefix packages/ai-gateway run build
 
       - name: Install Intelligence dependencies and build destination consumer
         run: |
-          npm install --prefix intelligence --no-package-lock --no-audit --no-fund
+          npm ci --prefix intelligence --no-audit --no-fund
           npm --prefix intelligence run build
 
       - name: Install X and Telegram producer dependencies without browsers or sessions

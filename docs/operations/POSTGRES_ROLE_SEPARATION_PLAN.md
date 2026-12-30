@@ -135,6 +135,38 @@ rehearsals only; they have **not** been run against a production database.
   cannot bypass RLS. A dump that cannot see all rows because of RLS must fail
   and be investigated rather than silently omit data.
 
+### Large-object backup ACL cadence (issue #216)
+
+PostgreSQL large objects have independent ACLs and do not support default
+privileges. The one-time grant in `provision-postgres-roles.sql` therefore
+covers only objects that exist when provisioning runs; it cannot protect
+large objects created by later migrations.
+
+The scheduled `backup-production.sh` now runs
+`grant-postgres-large-object-backup-access.sql` as the bootstrap superuser
+immediately before the product `pg_dump`. On every backup cycle it:
+
+- verifies the caller is a superuser and all three role identities exist and
+  are distinct;
+- refuses to proceed if any large object is not owned by the configured
+  migration role (unknown ownership must be reviewed, not silently skipped);
+- grants only `SELECT` on each migration-owned large object to the dedicated
+  backup and read-only identities; it never changes ownership or grants write
+  access;
+- runs transactionally and is safe to repeat.
+
+The helper SQL is included in the private recovery bundle. The disconnected
+CI regression creates a large object *after* role creation, refreshes the
+ACLs, dumps using the backup identity, checks the archive's large-object
+payload, restores to a fresh database and compares the restored bytes. It
+also proves that non-superuser invocation and unexpected large-object
+ownership fail closed.
+
+This closes the recurring grant-cadence gap in code and isolated CI only.
+The P0 #172 off-host restore rehearsal with a real recovery set, independent
+destination and measured RPO/RTO remains an operator gate; CI does not prove
+production backup completeness or authorize a live cutover.
+
 The provisioner is intentionally not an ownership migration. Its automatic object grants and default privileges are scoped to `public`; a non-public schema containing non-extension application objects is blocked by the guard until its grants/default privileges are separately reviewed and provisioned. The deploy
 sequence creates/refreshes roles so the dedicated backup login is available,
 takes and verifies the backup, then runs

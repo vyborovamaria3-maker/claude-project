@@ -9,8 +9,9 @@ vi.mock("@/lib/authProxy", () => ({
 
 import { POST as login } from "../app/api/v1/auth/login-password/route";
 import { POST as logout } from "../app/api/v1/auth/logout/route";
+import { GET as getSession } from "../app/api/auth/session/route";
 import { GET as socialGet, POST as socialPost } from "../app/api/social-intelligence/[...path]/route";
-import { authHeaders, clearLegacyAuthStorage } from "./clientAuth";
+import { authHeaders, clearLegacyAuthStorage, fetchCurrentUser } from "./clientAuth";
 
 const origin = "https://app.fixture";
 const session = "fixture-server-session-credential";
@@ -93,6 +94,73 @@ describe("browser server sessions", () => {
     expect(getItem).not.toHaveBeenCalled();
     vi.stubGlobal("window", { get localStorage() { throw new Error("storage disabled"); } });
     expect(() => clearLegacyAuthStorage()).not.toThrow();
+  });
+});
+
+describe("workspace session identity", () => {
+  const request = () => new NextRequest(`${origin}/api/auth/session`, {
+    headers: { cookie: `potapoff_access_token=${session}` },
+  });
+  const active = { is_active: true, id: "fixture-user-id" };
+
+  it("ignores browser bearer headers and does not query upstream without a cookie", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected request"));
+    const response = await getSession(new NextRequest(`${origin}/api/auth/session`, {
+      headers: { authorization: `Bearer ${session}` },
+    }));
+    expect(await response.json()).toEqual({ authenticated: false });
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ email: "fixture_user" }, "fixture_user"],
+    [{ telegram_username: "fixture_tg" }, "fixture_tg"],
+    [{ first_name: " Алекс " }, "Алекс"],
+    [{ wallet_address: "3333444455556666" }, "3333…6666"],
+  ] as const)("returns only the display name for %j", async (fields, username) => {
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ ...active, ...fields, telegram_id: "123", access_token: session }),
+    );
+    const response = await getSession(request());
+    expect(await response.json()).toEqual({ authenticated: true, username });
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(response.headers.get("vary")).toContain("Cookie");
+    expect(upstream).toHaveBeenCalledWith("http://backend.fixture:8000/api/v1/users/me", expect.objectContaining({
+      headers: { Authorization: `Bearer ${session}` }, redirect: "error", cache: "no-store",
+    }));
+  });
+
+  it.each([401, 403])("handles rejected sessions (%i) without returning server details", async (status) => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ detail: session }, { status }));
+    expect(await (await getSession(request())).json()).toEqual({ authenticated: false });
+  });
+
+  it("distinguishes malformed identities and backend failures from anonymous sessions", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ ...active, id: "", email: "bad" }))
+      .mockResolvedValueOnce(Response.json({ ...active, is_active: false, email: "bad" }))
+      .mockResolvedValueOnce(Response.json(active))
+      .mockResolvedValueOnce(Response.json({ detail: session }, { status: 500 }))
+      .mockRejectedValueOnce(new Error(session));
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const response = await getSession(request());
+      expect(response.status).toBe(503);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+      expect(await response.json()).toEqual({ detail: "Session service unavailable" });
+    }
+  });
+
+  it("accepts only validated browser session payloads", async () => {
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ authenticated: true, username: "fixture_user", private: session }))
+      .mockResolvedValueOnce(Response.json({ authenticated: false }))
+      .mockResolvedValueOnce(Response.json({ authenticated: true }))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    await expect(fetchCurrentUser()).resolves.toEqual({ username: "fixture_user" });
+    await expect(fetchCurrentUser()).resolves.toBeNull();
+    await expect(fetchCurrentUser()).rejects.toThrow("Invalid session response");
+    await expect(fetchCurrentUser()).rejects.toThrow("Session unavailable");
   });
 });
 

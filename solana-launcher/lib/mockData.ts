@@ -25,11 +25,6 @@ export const masterWallet = {
   balanceSol: 18.4321,
 };
 
-// data-tag: user.session  (GET /api/me)
-export const currentUser = {
-  username: "user_potapoff",
-};
-
 type PersonalLaunch = {
   id: string;
   symbol: string;

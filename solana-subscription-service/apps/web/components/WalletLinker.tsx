@@ -62,7 +62,7 @@ export function WalletLinker() {
 
 function base58Encode(bytes: Uint8Array) {
   const alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-  let digits = [0];
+  const digits = [0];
   for (const byte of bytes) {
     let carry = byte;
     for (let i = 0; i < digits.length; i += 1) {

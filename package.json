@@ -3,6 +3,8 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
+    "predeploy": "node scripts/predeploy.mjs",
+    "predeploy:test": "node --test scripts/predeploy.test.mjs scripts/predeploy-fixtures.test.mjs",
     "db:report": "npm --prefix solana-launcher run db:report",
     "db:audit": "npm --prefix solana-launcher run db:audit",
     "migrations:import": "npm --prefix solana-launcher run migrations:import --",

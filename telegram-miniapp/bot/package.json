@@ -1,20 +1,22 @@
 {
   "name": "telegram-miniapp-bot",
   "version": "1.0.0",
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
   "description": "Telegram bot for launching Mini App",
   "scripts": {
-    "dev": "ts-node bot.ts",
+    "dev": "node --import tsx bot.ts",
     "build": "tsc",
+    "test": "npm run build && node --test tests/bot.test.mjs",
     "start": "node dist/bot.js"
   },
   "dependencies": {
     "dotenv": "^16.4.0",
-    "node-telegram-bot-api": "^0.64.0"
+    "node-telegram-bot-api": "1.1.1"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
-    "@types/node-telegram-bot-api": "^0.64.0",
-    "ts-node": "^10.9.2",
+    "tsx": "4.23.16",
     "typescript": "^5.9.3"
   }
 }

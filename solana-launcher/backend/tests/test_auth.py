@@ -553,6 +553,35 @@ async def test_register_password_accepts_only_subscription_internal_key(client, 
 
 
 @pytest.mark.asyncio
+async def test_paid_login_profile_accepts_username_identity_without_exposing_credentials(
+    client, test_app
+):
+    from app.core.security import get_password_hash
+
+    password = "A" * 32
+    async with test_app.state.sessionmaker() as session:
+        session.add(
+            User(
+                email="paid_profile_user",
+                hashed_password=get_password_hash(password),
+                is_active=True,
+            )
+        )
+        await session.commit()
+    login = await client.post(
+        "/api/v1/auth/login-password",
+        json={"login": "paid_profile_user", "password": password},
+    )
+    assert login.status_code == 200
+    token = login.json()["access_token"]
+    response = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    assert response.json()["email"] == "paid_profile_user"
+    assert "hashed_password" not in response.json()
+    assert token not in response.text
+
+
+@pytest.mark.asyncio
 async def test_inactive_user_cannot_login_with_legacy_password_endpoint(client, test_app):
     from datetime import UTC, datetime, timedelta
 

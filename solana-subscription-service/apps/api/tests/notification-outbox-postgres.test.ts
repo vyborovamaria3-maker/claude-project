@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { randomInt } from "node:crypto";
 import { prisma } from "../src/lib/prisma";
 import { deliverTelegramMessage } from "../src/services/telegram.service";
 import {
@@ -15,14 +16,21 @@ const enabled = process.env.GITHUB_ACTIONS === "true" &&
   process.env.DATABASE_URL === "postgresql://outbox_ci:ci-outbox-fixture@127.0.0.1:55439/outbox_ci";
 
 describe.skipIf(!enabled)("disposable PostgreSQL notification outbox", () => {
-  afterAll(async () => { await prisma.$disconnect(); });
+  let fixtureUserId: string | undefined;
+  afterAll(async () => {
+    try {
+      if (fixtureUserId) await prisma.user.deleteMany({ where: { id: fixtureUserId } });
+    } finally { await prisma.$disconnect(); }
+  });
 
   it("atomically records expiry, retries failures, fences duplicate claims and retains terminal records", async () => {
-    const plan = await prisma.subscriptionPlan.create({
-      data: { id: "BASIC", name: "Fixture", description: "Fixture",
+    const plan = await prisma.subscriptionPlan.upsert({
+      where: { id: "BASIC" }, update: {},
+      create: { id: "BASIC", name: "Fixture", description: "Fixture",
         monthlySol: 1, yearlySol: 10, features: [] },
     });
-    const user = await prisma.user.create({ data: { telegramId: "9910701" } });
+    const user = await prisma.user.create({ data: { telegramId: String(9_000_000_000_000 + randomInt(1_000_000)) } });
+    fixtureUserId = user.id;
     const endsAt = new Date(Date.now() - 60_000);
     const subscription = await prisma.subscription.create({
       data: { userId: user.id, planId: plan.id, status: "ACTIVE", endsAt },

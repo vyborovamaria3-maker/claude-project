@@ -61,6 +61,7 @@ export default function PasswordLoginForm() {
           <UserRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neon-green/75" />
           <input
             type="text"
+            autoComplete="username"
             value={login}
             onChange={(e) => setLogin(e.target.value)}
             placeholder="Введите логин"
@@ -76,7 +77,8 @@ export default function PasswordLoginForm() {
         <span className="relative block">
           <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neon-green/75" />
           <input
-            type="text"
+            type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(e) => setPassword(e.target.value.toUpperCase())}
             placeholder="Введите пароль"

@@ -21,6 +21,9 @@ class UserCreate(UserBase):
 
 
 class UserRead(UserBase):
+    # Paid-password accounts historically store their validated login in this
+    # column. Input registration still requires EmailStr on UserCreate.
+    email: str | None = None
     id: UUID
     is_active: bool
     is_superuser: bool

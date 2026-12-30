@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { apiFetch } from "../lib/api";
 
 declare global {
@@ -10,18 +10,12 @@ declare global {
   }
 }
 
-export function TelegramLoginButton({ onAuthenticated }: { onAuthenticated: () => void }) {
+export function TelegramLoginButton({ onAuthenticated, isLocalDev }: {
+  onAuthenticated: () => void; isLocalDev: boolean;
+}) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [isLocalDev, setIsLocalDev] = useState(true);
   const botUsername = process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME ?? "";
   const publicWebUrl = process.env.NEXT_PUBLIC_WEB_URL ?? process.env.NEXT_PUBLIC_TELEGRAM_WEBAPP_URL ?? "";
-
-  useEffect(() => {
-    setIsLocalDev(
-      typeof window !== "undefined" &&
-        ["localhost", "127.0.0.1", "::1"].includes(window.location.hostname)
-    );
-  }, []);
 
   useEffect(() => {
     window.onTelegramAuth = async (loginData) => {

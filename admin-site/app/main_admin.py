@@ -18,7 +18,7 @@ from .main import create_app as create_base_app
 from .observability import Observability, monotonic
 from .postgres_admin_state import PostgresAuditStore, PostgresControlStore, PostgresLiveAnalysisProfileStore
 from .postgres_pool import build_postgres_pool
-from .postgres_security_store import PostgresAdminSessionStore
+from .postgres_security_store import PostgresAdminSessionStore, PostgresLoginLimiter
 from .postgres_task_queue import PostgresTaskQueue
 from .postgres_schema_policy import require_admin_postgres_dsn, verify_preprovisioned_schema
 from .x_collector_admin import build_x_collector_router
@@ -91,6 +91,7 @@ def create_app() -> FastAPI:
             pool=state_pool,
         )
         app.state.shared_security = shared_security
+        app.state.login_limiter = PostgresLoginLimiter(state_dsn, pool=state_pool)
         app.state.security_backend = "postgres"
         app.state.audit.is_session_revoked = shared_security.is_revoked
         app.state.audit.revoke_session = shared_security.revoke

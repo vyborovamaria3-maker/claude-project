@@ -45,7 +45,7 @@ export function DashboardPageClient({ isLocalDev }: { isLocalDev: boolean }) {
                   </p>
                 </div>
               </div>
-              <TelegramLoginButton onAuthenticated={refresh} />
+              <TelegramLoginButton onAuthenticated={refresh} isLocalDev={isLocalDev} />
             </section>
           )}
 

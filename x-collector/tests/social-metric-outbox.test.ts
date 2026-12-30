@@ -4,26 +4,29 @@ import { PGlite } from "@electric-sql/pglite";
 import type { PoolClient } from "pg";
 import { emitXAuthorScamRatioObservations } from "../src/collector/persistence/social-metric-outbox";
 
-test("X author/day scam ratios are scoped, privacy-safe and revisioned", async () => {
+for (const databaseTimezone of ["UTC", "America/Los_Angeles", "Asia/Kathmandu"]) {
+test(`X author/day scam ratios are scoped, privacy-safe and revisioned (${databaseTimezone})`, async () => {
   const db = new PGlite();
   const previous = process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
   const previousMetrics = process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED;
   process.env.X_INTELLIGENCE_OUTBOX_ENABLED = "true";
   process.env.X_INTELLIGENCE_AUTHOR_METRICS_ENABLED = "true";
   try {
+    await db.query("SELECT set_config('TimeZone', $1, false)", [databaseTimezone]);
     await db.exec(`CREATE TABLE twitter_tweets(tweet_id text PRIMARY KEY,author_id text,posted_at bigint);
       CREATE TABLE tweet_toxicity(tweet_id text PRIMARY KEY,scam_score numeric NOT NULL,
         score_model text NOT NULL DEFAULT 'heuristic-v1',scored_at bigint NOT NULL);
       CREATE TABLE outbox_events(id bigserial PRIMARY KEY,source_system text NOT NULL,event_kind text NOT NULL,
         event_key text NOT NULL,schema_version text NOT NULL,payload jsonb NOT NULL,created_at timestamptz NOT NULL,
         UNIQUE(source_system,event_kind,event_key));`);
-    const day = Date.parse("2026-10-22T12:00:00Z");
+    // At UTC midnight these posts fall on the previous local day in Los Angeles.
+    const day = Date.parse("2026-10-22T00:00:00Z");
     await db.query("INSERT INTO twitter_tweets VALUES ($1,$2,$3),($4,$2,$5),($6,$2,$7),($8,NULL,$3)",
       ["1","9223372036854775808123",day,"2",day+1000,"3",day+2000,"4"]);
     await db.query("INSERT INTO tweet_toxicity(tweet_id,scam_score,scored_at) VALUES ($1,0.8,$2),($3,0.2,$4),($5,0.9,$6)",
       ["1",day+3000,"2",day+4000,"3",day+5000]);
     const client = { async query(sql: string, params?: unknown[]) { const result = await db.query(sql, params); return { rows: result.rows, rowCount: result.affectedRows }; } } as unknown as PoolClient;
-    const legacyTestOptions={windowDays:90,threshold:0.5,minSample:1,asOf:new Date()};
+    const legacyTestOptions={windowDays:90,threshold:0.5,minSample:1,asOf:new Date("2026-10-23T12:00:00Z")};
     assert.equal(await emitXAuthorScamRatioObservations(client,legacyTestOptions), 1);
     let rows = (await db.query<{event_key:string;payload:Record<string,any>}>(
       "SELECT event_key,payload FROM outbox_events")).rows;
@@ -33,7 +36,9 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
     assert.equal(first.metric,"scam_ratio");
     assert.equal(first.scope,"author_window");
     assert.equal(first.subjectRef,"x:author:9223372036854775808123");
-    assert.equal(first.windowStart,"2026-10-22T00:00:00+00:00");
+    // PostgreSQL serializes timestamptz using the session's offset.
+    assert.equal(Date.parse(first.windowStart),day);
+    assert.equal(Date.parse(first.windowEnd),day+86_400_000);
     assert.equal(first.numerator,2);
     assert.equal(first.denominator,3);
     assert.ok(Math.abs(first.value-2/3)<1e-9);
@@ -61,6 +66,7 @@ test("X author/day scam ratios are scoped, privacy-safe and revisioned", async (
     await db.close();
   }
 });
+}
 
 test("X scam metric producer requires both source outbox and dedicated author-metric opt-ins", async () => {
   const previous = process.env.X_INTELLIGENCE_OUTBOX_ENABLED;
@@ -97,7 +103,7 @@ test("bounded X author metric refresh enforces as-of, threshold and minimum samp
       CREATE TABLE outbox_events(id bigserial PRIMARY KEY,source_system text NOT NULL,event_kind text NOT NULL,
         event_key text NOT NULL,schema_version text NOT NULL,payload jsonb NOT NULL,created_at timestamptz NOT NULL,
         UNIQUE(source_system,event_kind,event_key));`);
-    const asOf=Date.now();
+    const asOf=Date.parse("2026-10-23T12:00:00Z");
     const windowEnd=Date.UTC(new Date(asOf).getUTCFullYear(),new Date(asOf).getUTCMonth(),new Date(asOf).getUTCDate());
     const postedAt=windowEnd-3_600_000;
     for(let i=0;i<10;i++){

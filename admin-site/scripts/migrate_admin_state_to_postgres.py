@@ -41,6 +41,7 @@ EXPECTED_TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
         "success", "details_json",
     ),
     "revoked_admin_sessions": ("nonce", "expires_at", "revoked_at"),
+    "admin_totp_steps": ("username", "last_step", "accepted_at"),
 }
 
 
@@ -253,7 +254,7 @@ def main() -> None:
             # the SQLite snapshot. This is a one-time cutover, not a merge tool.
             cur.execute(
                 "LOCK TABLE feature_flags, alerts, analysis_parameter_overrides, "
-                "admin_audit, revoked_admin_sessions, admin_state_migrations "
+                "admin_audit, revoked_admin_sessions, admin_totp_steps, admin_state_migrations "
                 "IN SHARE ROW EXCLUSIVE MODE"
             )
             cur.execute(
@@ -381,6 +382,19 @@ def main() -> None:
                     )
                 counts["revoked_admin_sessions"] = len(rows)
                 _assert_keys_migrated(cur, "revoked_admin_sessions", "nonce", _source_keys(source, "revoked_admin_sessions", "nonce", "nonce"))
+
+            # Like revocations, the replay high-water mark may only advance.
+            # Copy it on initial cutover; do not reset live PostgreSQL state on
+            # subsequent deploys. Active sessions remain intentionally invalid.
+            if _table_exists(source, "admin_totp_steps"):
+                rows = source.execute("SELECT username,last_step,accepted_at FROM admin_totp_steps").fetchall()
+                for row in rows:
+                    cur.execute("""INSERT INTO admin_totp_steps(username,last_step,accepted_at)
+                        VALUES(%s,%s,%s) ON CONFLICT(username) DO UPDATE SET
+                          last_step=GREATEST(admin_totp_steps.last_step,EXCLUDED.last_step),
+                          accepted_at=GREATEST(admin_totp_steps.accepted_at,EXCLUDED.accepted_at)""",
+                        (row["username"], int(row["last_step"]), int(row["accepted_at"])))
+                counts["admin_totp_steps"] = len(rows)
 
             cur.execute(
                 "INSERT INTO admin_state_migrations(migration_key,source_fingerprint) "

@@ -1,5 +1,12 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: solsub
@@ -16,6 +23,7 @@ services:
       retries: 20
 
   redis:
+    logging: *default-logging
     image: redis:7-alpine
     ports:
       - "6380:6379"
@@ -26,6 +34,7 @@ services:
       retries: 20
 
   api:
+    logging: *default-logging
     build:
       context: .
       dockerfile: apps/api/Dockerfile
@@ -43,6 +52,7 @@ services:
       - /app/node_modules
 
   web:
+    logging: *default-logging
     build:
       context: .
       dockerfile: apps/web/Dockerfile
@@ -65,6 +75,7 @@ services:
       - /app/apps/web/.next
 
   bot:
+    logging: *default-logging
     build:
       context: .
       dockerfile: apps/bot/Dockerfile
@@ -82,6 +93,7 @@ services:
       - /app/node_modules
 
   ngrok:
+    logging: *default-logging
     image: ngrok/ngrok:alpine
     entrypoint: ["/bin/sh", "-c", "tail -f /dev/null"]
     environment:

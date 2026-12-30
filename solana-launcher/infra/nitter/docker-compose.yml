@@ -1,5 +1,12 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   nitter:
+    logging: *default-logging
     image: zedeus/nitter:latest
     container_name: nitter
     restart: unless-stopped
@@ -16,6 +23,7 @@ services:
       retries: 3
 
   redis:
+    logging: *default-logging
     image: redis:7-alpine
     container_name: nitter-redis
     restart: unless-stopped

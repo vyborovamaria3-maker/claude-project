@@ -1,4 +1,10 @@
 {
+  "session.loading": "Checking session…",
+  "session.anonymous": "Sign in to view your workspace.",
+  "session.unavailable": "Your session could not be verified. Try again.",
+  "session.signIn": "Sign in",
+  "session.retry": "Try again",
+  "dashboard.metricsUnavailableCopy": "Personal launch and trade statistics are currently unavailable.",
   "header.rpcDegraded.title": "RPC Degraded.",
   "header.rpcDegraded.body": "Helius RPC is not responding. Data may be unavailable.",
   "header.rpcChecking": "Checking connection…",

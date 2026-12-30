@@ -1,5 +1,12 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:16-alpine
     container_name: potapoff-postgres
     restart: unless-stopped
@@ -16,6 +23,7 @@ services:
       retries: 5
 
   redis:
+    logging: *default-logging
     image: redis:7-alpine
     container_name: potapoff-redis
     restart: unless-stopped
@@ -36,6 +44,7 @@ services:
       retries: 5
 
   rabbitmq:
+    logging: *default-logging
     image: rabbitmq:3-management-alpine
     container_name: potapoff-rabbitmq
     restart: unless-stopped
@@ -50,6 +59,7 @@ services:
       start_period: 60s
 
   backend:
+    logging: *default-logging
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -94,6 +104,7 @@ services:
       start_period: 60s
 
   celery-worker:
+    logging: *default-logging
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -122,6 +133,7 @@ services:
         condition: service_started
 
   celery-beat:
+    logging: *default-logging
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -150,6 +162,7 @@ services:
         condition: service_started
 
   twitter-discovery:
+    logging: *default-logging
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -170,6 +183,7 @@ services:
         condition: service_healthy
 
   frontend:
+    logging: *default-logging
     build:
       context: .
       dockerfile: Dockerfile.frontend.prod
@@ -206,6 +220,7 @@ services:
       start_period: 30s
 
   nginx:
+    logging: *default-logging
     image: nginx:1.27-alpine
     container_name: potapoff-nginx
     restart: unless-stopped
@@ -223,6 +238,7 @@ services:
       - potapoff-shared
 
   prometheus:
+    logging: *default-logging
     image: prom/prometheus:v2.54.1
     container_name: potapoff-prometheus
     restart: unless-stopped
