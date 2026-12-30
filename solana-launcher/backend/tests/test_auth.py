@@ -188,3 +188,45 @@ async def test_register_password_accepts_only_subscription_internal_key(client, 
 
     assert response.status_code == 200
     assert response.json()["status"] == "success"
+
+
+
+@pytest.mark.asyncio
+async def test_authentication_fails_closed_when_shared_redis_is_unavailable(client, test_app):
+    from app.core.rate_limit import RateLimiter
+
+    class BrokenRedis:
+        async def eval(self, *_args):
+            raise ConnectionError("redis offline")
+
+    test_app.state.settings.environment = "production"
+    test_app.state.rate_limiter = RateLimiter(BrokenRedis())
+
+    response = await client.post(
+        "/api/v1/auth/login-json",
+        json={"email": "user@example.com", "password": "irrelevant"},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Authentication protection unavailable"
+
+
+@pytest.mark.asyncio
+async def test_registration_is_rate_limited(client, test_app):
+    class DenyAllLimiter:
+        async def allow(self, *_args, **_kwargs):
+            from app.core.rate_limit import RateLimitResult
+            return RateLimitResult(allowed=False, remaining=0, retry_after=30)
+
+    test_app.state.rate_limiter = DenyAllLimiter()
+    response = await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "new-user@example.com",
+            "full_name": "New User",
+            "password": "supersecret123",
+        },
+    )
+
+    assert response.status_code == 429
+    assert response.headers["retry-after"] == "30"
