@@ -3,10 +3,10 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import delete, select
 
 from app.models.analytics import Token, Wallet, WalletLink, WalletTrade
 from app.services.etl import sync_wallet_links_and_top_wallets
-from sqlalchemy import delete, select
 
 
 def _trade(wallet_id: int, token_id: int, timestamp: datetime) -> WalletTrade:
