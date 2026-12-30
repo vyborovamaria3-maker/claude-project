@@ -1,7 +1,6 @@
 name: PostgreSQL backup and isolated restore
 
 on:
-  workflow_call:
   pull_request:
     paths:
       - "scripts/postgres-backup.sh"
