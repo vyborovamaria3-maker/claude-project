@@ -27,6 +27,7 @@ for stmt in tree.body:
             )
 DDL = """
 CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,telegram_id TEXT,is_active INTEGER);
+CREATE TABLE subscription_orders(payload TEXT PRIMARY KEY,login TEXT,telegram_user_id INTEGER);
 CREATE TABLE test_credential_syncs(request_id TEXT PRIMARY KEY,user_id TEXT UNIQUE,
  telegram_id TEXT UNIQUE,login_key TEXT UNIQUE,demo_grant_id TEXT UNIQUE,credential_digest TEXT);
 CREATE TABLE test_account_deletion_ops(operation_id TEXT PRIMARY KEY,
@@ -43,6 +44,8 @@ def db_init(db):
     db.executescript(DDL)
     db.executescript(constants["SQLITE_INSERT"])
     db.executescript(constants["SQLITE_UPDATE"])
+    db.executescript(constants["SQLITE_ORDER_INSERT"])
+    db.executescript(constants["SQLITE_ORDER_UPDATE"])
 
 
 class PurePolicy(unittest.TestCase):
@@ -167,6 +170,25 @@ class SQLiteGate(unittest.TestCase):
                 (policy.digest(UID),),
             ).fetchone()[0],
             1,
+        )
+
+    def test_pending_identity_blocks_only_matching_order_writes(self):
+        self.db.execute(
+            "INSERT INTO test_account_deletion_ops VALUES(?,?,?,?,?)",
+            ("op", NEW, "555", "legacy", "authorized"),
+        )
+        self.denied("INSERT INTO subscription_orders VALUES(?,?,?)", ("one", "LEGACY", 999))
+        self.denied("INSERT INTO subscription_orders VALUES(?,?,?)", ("two", "fresh", 555))
+        self.db.execute("INSERT INTO subscription_orders VALUES(?,?,?)", ("other", "fresh", 999))
+        self.denied(
+            "UPDATE subscription_orders SET telegram_user_id=? WHERE payload=?", (555, "other")
+        )
+        self.db.execute(
+            "UPDATE test_account_deletion_ops SET state='completed' WHERE operation_id='op'"
+        )
+        self.db.execute("INSERT INTO subscription_orders VALUES(?,?,?)", ("one", "legacy", 555))
+        self.assertEqual(
+            self.db.execute("SELECT count(*) FROM subscription_orders").fetchone()[0], 2
         )
 
     def test_sqlite_concurrent_writers_one_ledger(self):

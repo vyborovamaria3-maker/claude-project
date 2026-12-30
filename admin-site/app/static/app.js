@@ -105,9 +105,16 @@ async function renderUsers() {
     && typeof row.access_control.active === "boolean"
     && Number.isSafeInteger(row.access_control.generation)
     && row.access_control.generation >= 0;
+  const canonicalUuid = value => {
+    const hex = String(value || "").toLowerCase().replace(/-/g, "");
+    return /^[0-9a-f]{32}$/.test(hex) ? hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5") : null;
+  };
+  const legacy = row => deleteCapability.configured === true && row.source_id === "telegram-test"
+    && row.table === "users" && canonicalUuid(row.id)
+    && !rows.some(other => other.source_id === "potapoff" && canonicalUuid(other.id) === canonicalUuid(row.id));
   content.innerHTML = `<div class="cards">${renderMetric("Всего найдено", formatNumber(data.total))}</div>
     <section class="section full"><div class="section-head"><div><h3>Объединённые пользователи</h3>
-    <p>Отключение закрывает доступ. История и платежи сохраняются. Внешние источники доступны только для просмотра.</p>
+    <p>Отключение закрывает доступ. История и платежи сохраняются. Внешние источники доступны только для просмотра; отдельное полное удаление возможно только для подтверждённого бесплатного TEST.</p>
     </div></div>
     ${deleteCapability.configured === true ? '<div class="lookup"><input id="testDeleteOperationId" placeholder="UUID операции TEST удаления" /><button id="testDeleteStatus" type="button" class="secondary">Проверить операцию</button><button id="testDeleteReconcile" type="button" class="secondary">Сверить и продолжить TEST</button><span id="testDeleteStatusResult" class="muted"></span></div>' : ""}
     ${!capability.configured ? '<p class="muted">Управление доступом не настроено.</p>' : ''}
@@ -116,7 +123,7 @@ async function renderUsers() {
       ${columns.map(name => `<th>${escapeHtml(name === "active" ? "Статус" : name === "telegram_username" ? "Telegram @username" : name === "login" ? "Логин" : name)}</th>`).join("")}
       </tr></thead><tbody>${rows.map((row, i) => `<tr>
       <td>${permitted(row) ? `<button type="button" class="secondary" data-access-index="${i}">${row.access_control.active ? "Отключить" : "Восстановить"}</button>`
-      : '<span class="muted">Только просмотр</span>'}${deleteCapability.configured === true && permitted(row) && row.access_control.active === false ? `<button type="button" class="secondary" data-hard-delete-index="${i}">Удалить полностью (TEST)</button>` : ""}</td>
+      : '<span class="muted">Только просмотр</span>'}${deleteCapability.configured === true && ((permitted(row) && row.access_control.active === false) || legacy(row)) ? `<button type="button" class="secondary" data-hard-delete-index="${i}">${legacy(row) ? "Удалить TEST-only" : "Удалить полностью (TEST)"}</button>` : ""}</td>
       ${columns.map(name => `<td>${name === "telegram_username" ? telegramCell(row) : name === "active" && typeof row.active === "boolean"
         ? (row.active ? "Активен" : "Отключён") : cell(row[name])}</td>`).join("")}
 </tr>`).join("")}</tbody></table></div>`
@@ -177,9 +184,12 @@ async function renderUsers() {
   for (const button of content.querySelectorAll("button[data-hard-delete-index]")) {
     button.addEventListener("click", async () => {
       const row = rows[Number(button.dataset.hardDeleteIndex)];
-      if (!row || !permitted(row) || row.access_control.active !== false || deleteCapability.configured !== true || button.disabled) return;
-      const uid = row.access_control.id;
-      const path = `/api/users/potapoff/users/${encodeURIComponent(uid)}/test-hard-delete`;
+      if (!row || deleteCapability.configured !== true || button.disabled) return;
+      const legacyOnly = Boolean(legacy(row));
+      if (!legacyOnly && (!permitted(row) || row.access_control.active !== false)) return;
+      const uid = legacyOnly ? canonicalUuid(row.id) : row.access_control.id;
+      const source = legacyOnly ? "telegram-test" : "potapoff";
+      const path = `/api/users/${source}/users/${encodeURIComponent(uid)}/test-hard-delete`;
       button.disabled = true;
       try {
         const eligible = await api(`${path}-eligibility`);
@@ -189,7 +199,7 @@ async function renderUsers() {
         if (!window.crypto?.randomUUID) { toast("Безопасный идентификатор операции недоступен", true); return; }
         const operationId = window.crypto.randomUUID();
         try { window.sessionStorage?.setItem("lastTestDeleteOperation", operationId); } catch {}
-        const result = await api(path, { method: "POST", body: JSON.stringify({ operation_id: operationId, confirm_user_id: typed, expected_generation: row.access_control.generation }) });
+        const result = await api(path, { method: "POST", body: JSON.stringify({ operation_id: operationId, confirm_user_id: typed, expected_generation: legacyOnly ? 0 : row.access_control.generation }) });
         if (result.status === "completed") toast("TEST-аккаунт полностью удалён");
         else toast(`Удаление ожидает сверки (${operationId}). Не повторяйте операцию.`, true);
       } catch (error) { toast(error.message || "Результат удаления не подтверждён. Не повторяйте операцию.", true); }

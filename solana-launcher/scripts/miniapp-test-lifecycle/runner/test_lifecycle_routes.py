@@ -17,12 +17,12 @@ def reply(body,status=200):
  return JSONResponse(body,status_code=status,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
 def key_ok(request,name,key):
  return isinstance(key,str) and len(key)>=32 and hmac.compare_digest(request.headers.get(name,"").encode(),key.encode())
-async def body(request,keys):
+async def body(request,keys,optional=()):
  if request.headers.get("content-type","").split(";")[0].lower()!="application/json":raise ValueError()
  raw=await request.body()
  if len(raw)>20*1024:raise ValueError()
  value=json.loads(raw)
- if not isinstance(value,dict) or set(value)!=set(keys):raise ValueError()
+ if not isinstance(value,dict) or not set(keys)<=set(value)<=set(keys)|set(optional):raise ValueError()
  return value
 class CoreDeleteAuthority:
  def __init__(self,base_url,key,transport=None):
@@ -31,6 +31,7 @@ class CoreDeleteAuthority:
   self.base=base_url.rstrip("/");self.key=key;self.transport=transport
  async def call(self,kind,a,extra=None):
   b={"operation_id":a.operation_id,"user_id":a.user_id,"telegram_id":a.telegram_id,"revoked_generation":a.revoked_generation}
+  if a.legacy_grant_digest is not None:b["legacy_grant_digest"]=a.legacy_grant_digest
   if extra:b.update(extra)
   async with httpx.AsyncClient(base_url=self.base,timeout=5,follow_redirects=False,trust_env=False,transport=self.transport) as client:
    async with client.stream("POST","/api/v1/users/internal/telegram-test/hard-delete/"+kind,json=b,headers={"X-Test-Account-Delete-Issuer-Key":self.key}) as response:
@@ -40,7 +41,7 @@ class CoreDeleteAuthority:
      raw.extend(chunk)
      if len(raw)>4096:raise DeleteDenied()
     d=json.loads(raw)
-    if d.get("operation_id")!=a.operation_id or d.get("user_id")!=a.user_id or type(d.get("revoked_generation")) is not int or d["revoked_generation"]!=a.revoked_generation or d.get("status") not in ("authorized","prepared","core_deleted","completed"):raise DeleteDenied()
+    if d.get("operation_id")!=a.operation_id or d.get("user_id")!=a.user_id or type(d.get("revoked_generation")) is not int or d["revoked_generation"]!=a.revoked_generation or d.get("status") not in ("authorized","prepared","core_deleted","completed") or (a.legacy_grant_digest is not None and d.get("legacy_grant_digest")!=a.legacy_grant_digest) or (a.legacy_grant_digest is None and "legacy_grant_digest" in d):raise DeleteDenied()
     return d["status"]
 
 def existing_paid_payload(store,tgid,login):
@@ -67,9 +68,10 @@ def make_lifecycle_router(*,delete_store=None,delete_authority=None,delete_admin
   if delete_store is None or delete_authority is None:return reply({"error":"DELETE_DISABLED"},503)
   if not key_ok(request,"X-Test-Hard-Delete-Admin-Key",delete_admin_key):return reply({"error":"FORBIDDEN"},403)
   try:
-   d=await body(request,("operation_id","user_id","telegram_id","revoked_generation","scope"));a=Authorization(**d);identity(a)
+   d=await body(request,("operation_id","user_id","telegram_id","revoked_generation","scope"),optional=("legacy_grant_digest",));a=Authorization(**d);identity(a)
   except (ValueError,TypeError,DeleteDenied):return reply({"error":"INVALID_REQUEST"},400)
   base={"operation_id":a.operation_id,"user_id":a.user_id,"revoked_generation":a.revoked_generation}
+  if a.legacy_grant_digest is not None:base["legacy_grant_digest"]=a.legacy_grant_digest
   try:
    existing=delete_store.operation_state(a)
    if existing is not None:return reply({**base,"status":"completed" if existing=="completed" else "pending"})

@@ -41,6 +41,8 @@ async def enable(test_app, monkeypatch):
     async with test_app.state.engine.begin() as conn:
         await conn.exec_driver_sql(migration.SQLITE_INSERT)
         await conn.exec_driver_sql(migration.SQLITE_UPDATE)
+        await conn.exec_driver_sql(migration.SQLITE_ORDER_INSERT)
+        await conn.exec_driver_sql(migration.SQLITE_ORDER_UPDATE)
     return cfg
 
 
@@ -273,3 +275,46 @@ async def test_non_test_account_or_real_auth_history_not_deletable(client, test_
     assert (
         await client.post(f"/api/v1/users/admin/{uid}/test-hard-delete", json=grant, headers=ah())
     ).status_code == 409
+
+@pytest.mark.asyncio
+async def test_legacy_delete_is_absence_reservation_not_account_revocation(
+    client, test_app, monkeypatch,
+):
+    await enable(test_app, monkeypatch)
+    body = signup(login="legacyfixture")
+    uid, tg = body["user_id"], body["telegram_id"]
+    oid = str(uuid4())
+    endpoint = f"/api/v1/users/admin/test-only/{uid}/hard-delete"
+    approval = {
+        "operation_id": oid, "telegram_id": tg, "login": body["login"],
+        "expires_at": body["expires_at"], "demo_grant_id": body["demo_grant_id"],
+        "revoked_generation": 0, "operator": "fixture",
+    }
+    assert (await client.post(endpoint, json=approval, headers=ih())).status_code == 403
+    grant = await client.post(endpoint, json=approval, headers=ah())
+    assert grant.status_code == 200 and grant.json()["legacy_grant_digest"] == body["demo_grant_id"]
+    ident = {**identity(body, oid, 0), "legacy_grant_digest": body["demo_grant_id"]}
+    assert (await client.post(SYNC, json=body, headers=sh())).status_code == 409
+    assert (await client.post(DELETE + "/status", json=identity(body, oid, 1),
+                              headers=ih())).status_code == 409
+    assert (await client.post(DELETE + "/status", json={**ident, "legacy_grant_digest": "a"*64},
+                              headers=ih())).status_code == 409
+    commit = await client.post(
+        DELETE + "/commit", json={**ident, "prepare_receipt_id": str(uuid4())}, headers=ih(),
+    )
+    assert commit.status_code == 200 and commit.json()["status"] == "core_deleted"
+    finished = await client.post(
+        DELETE + "/finalize", json={**ident, "test_deleted_receipt_id": str(uuid4())}, headers=ih(),
+    )
+    assert finished.status_code == 200 and finished.json()["status"] == "completed"
+    assert (await client.post(SYNC, json=body, headers=sh())).status_code == 409
+    # Same Telegram ID may register a new random identity, never resurrect the old UUID or grant.
+    fresh = signup(tg=tg, login="freshfixture")
+    assert (await client.post(SYNC, json=fresh, headers=sh())).status_code == 200
+    async with test_app.state.sessionmaker() as session:
+        assert await session.get(User, uid) is None
+        assert await session.get(Tombstone, hashlib.sha256(uid.encode()).hexdigest()) is not None
+    conflicted = {**approval, "operation_id": str(uuid4()), "login": fresh["login"],
+                  "telegram_id": fresh["telegram_id"], "demo_grant_id": fresh["demo_grant_id"]}
+    conflict = await client.post(endpoint, json=conflicted, headers=ah())
+    assert conflict.status_code == 409

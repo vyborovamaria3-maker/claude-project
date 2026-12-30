@@ -160,8 +160,8 @@ async def sync_test_credential(
     hash_digest = digest(hashed)
     try:
         # Same advisory lock keys as DB trigger and deletion authority.
-        await identity_lock(session, uid, login, tg)
         await payment_history_lock(session)
+        await identity_lock(session, uid, login, tg)
         await _gate(session, uid, login_key, tg)
         await _no_canonical_order(session, tg, login_key)
         tombstone = await session.scalar(

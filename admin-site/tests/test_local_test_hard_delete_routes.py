@@ -19,21 +19,32 @@ from app.security_v2 import totp_code
 
 
 class CoreSource:
-    def __init__(self, uid):
+    def __init__(self, uid, legacy=False):
+        self.uid = uid
         self.config = SimpleNamespace(id="potapoff", kind="postgres", role="core", schema="public")
         self.row = {"id": uid, "email": "fixture", "is_active": False,
                     "is_superuser": False, "auth_generation": 1}
+        if legacy:
+            self.row = None
 
     @contextlib.contextmanager
     def connect(self):
         yield self
 
     def execute(self, query, params):
-        assert 'WHERE id=%s' in query and params == (UUID(self.row["id"]),)
+        assert 'WHERE id=%s' in query and params == (UUID(self.uid),)
         return SimpleNamespace(fetchone=lambda: self.row)
 
 
 def test_hard_delete_admin_requires_mfa_reauth_and_explicit_confirmation(tmp_path):
+    _exercise_hard_delete(tmp_path, False)
+
+
+def test_legacy_test_only_delete_requires_mfa_reauth_and_confirmation(tmp_path):
+    _exercise_hard_delete(tmp_path, True)
+
+
+def _exercise_hard_delete(tmp_path, legacy):
     uid = str(uuid4())
     oid = str(uuid4())
     root = Path(tmp_path)
@@ -70,7 +81,9 @@ def test_hard_delete_admin_requires_mfa_reauth_and_explicit_confirmation(tmp_pat
             db.execute("PRAGMA query_only=ON")
             yield db
 
-    core = CoreSource(uid)
+    core = CoreSource(uid, legacy)
+    generation = 0 if legacy else 1
+    legacy_fields = {"legacy_grant_digest": "a" * 64} if legacy else {}
     test = SimpleNamespace(
         config=SimpleNamespace(id="telegram-test", kind="sqlite", role="test-miniapp"),
         connect=test_connect,
@@ -114,28 +127,31 @@ def test_hard_delete_admin_requires_mfa_reauth_and_explicit_confirmation(tmp_pat
     def handler(request):
         calls.append((request.method, request.url.path))
         path = request.url.path
-        if path.endswith(f"/admin/{uid}/test-hard-delete"):
+        expected_core = (f"/admin/test-only/{uid}/hard-delete" if legacy
+                         else f"/admin/{uid}/test-hard-delete")
+        if path.endswith(expected_core):
             assert request.headers["X-Test-Account-Delete-Admin-Key"] == core_key
             assert "X-Test-Account-Delete-Issuer-Key" not in request.headers
             body = json.loads(request.content)
-            assert body["operation_id"] == oid and body["revoked_generation"] == 1
+            assert body["operation_id"] == oid and body["revoked_generation"] == generation
             assert body["demo_grant_id"] == "a" * 64 and body["telegram_id"] == "123"
             return httpx.Response(200, json={
-                "operation_id": oid, "user_id": uid, "revoked_generation": 1,
-                "status": "authorized",
+                "operation_id": oid, "user_id": uid, "revoked_generation": generation,
+                "status": "authorized", **legacy_fields,
             })
         if path.endswith("/hard-delete/prepare"):
             assert request.headers["X-Test-Hard-Delete-Admin-Key"] == test_key
             assert "X-Test-Account-Delete-Issuer-Key" not in request.headers
             assert json.loads(request.content)["operation_id"] == oid
+            assert json.loads(request.content).get("legacy_grant_digest") == legacy_fields.get("legacy_grant_digest")
             return httpx.Response(200, json={
-                "operation_id": oid, "user_id": uid, "revoked_generation": 1,
-                "status": "pending",
+                "operation_id": oid, "user_id": uid, "revoked_generation": generation,
+                "status": "pending", **legacy_fields,
             })
         if path.endswith(f"/{oid}/status"):
             assert request.headers["X-Test-Account-Delete-Admin-Key"] == core_key
             return httpx.Response(200, json={
-                "operation_id": oid, "revoked_generation": 1, "status": "core_deleted",
+                "operation_id": oid, "revoked_generation": generation, "status": "core_deleted",
             })
         if path.endswith("/hard-delete/reconcile"):
             assert request.headers["X-Test-Hard-Delete-Admin-Key"] == test_key
@@ -152,8 +168,9 @@ def test_hard_delete_admin_requires_mfa_reauth_and_explicit_confirmation(tmp_pat
         from app.main_admin import create_app
         client = TestClient(create_app(), headers={"origin": "http://testserver"})
         client.app.state.registry = registry
-        path = f"/api/users/potapoff/users/{uid}/test-hard-delete"
-        body = {"operation_id": oid, "confirm_user_id": uid, "expected_generation": 1}
+        source = "telegram-test" if legacy else "potapoff"
+        path = f"/api/users/{source}/users/{uid}/test-hard-delete"
+        body = {"operation_id": oid, "confirm_user_id": uid, "expected_generation": generation}
         assert client.post(path, json=body).status_code == 401
         assert client.post("/api/login", json={
             "username": "admin", "password": "fixture-password",
@@ -168,7 +185,7 @@ def test_hard_delete_admin_requires_mfa_reauth_and_explicit_confirmation(tmp_pat
             "code": totp_code(secret, at=int(time.time()) + 30),
         }).status_code == 200
         assert client.post(path, json={**body, "confirm_user_id": str(uuid4())}).status_code == 403
-        assert client.post(path, json={**body, "expected_generation": 2}).status_code == 409
+        assert client.post(path, json={**body, "expected_generation": 2}).status_code == (403 if legacy else 409)
         assert calls == []
         assert client.get(path + "-eligibility").json() == {"eligible": True}
         result = client.post(path, json=body)

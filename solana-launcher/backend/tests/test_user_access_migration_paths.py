@@ -259,7 +259,8 @@ def test_sqlite_branch_from_disposable_0035_boundary(tmp_path, entry):
             conn.execute(
                 sa.text(
                     "CREATE TABLE subscription_orders "
-                    "(payload TEXT PRIMARY KEY, payment_signature TEXT UNIQUE)"
+                    "(payload TEXT PRIMARY KEY, payment_signature TEXT UNIQUE, "
+                    "login TEXT, telegram_user_id BIGINT)"
                 )
             )
             conn.execute(
@@ -279,7 +280,8 @@ def test_sqlite_branch_from_disposable_0035_boundary(tmp_path, entry):
             conn.execute(sa.text("INSERT INTO users (id,is_active) VALUES ('fixture-user',true)"))
             conn.execute(
                 sa.text(
-                    "INSERT INTO subscription_orders VALUES ('fixture-order','fixture-signature')"
+                    "INSERT INTO subscription_orders(payload,payment_signature) "
+                    "VALUES ('fixture-order','fixture-signature')"
                 )
             )
             conn.execute(

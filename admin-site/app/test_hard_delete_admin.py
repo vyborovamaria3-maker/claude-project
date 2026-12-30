@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 import os
 import re
+from typing import Any
 from uuid import UUID
 from urllib.parse import urlsplit
 
@@ -35,7 +36,7 @@ class HardDeleteBody(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     operation_id: str = Field(min_length=36, max_length=36)
     confirm_user_id: str = Field(min_length=36, max_length=36)
-    expected_generation: int = Field(ge=1, le=MAX_GENERATION)
+    expected_generation: int = Field(ge=0, le=MAX_GENERATION)
 
 
 def _config() -> tuple[str, str, str, str]:
@@ -140,11 +141,13 @@ def _read_test(request: Request, uid: UUID) -> dict[str, str]:
         raise HTTPException(503, "Verified TEST projection unavailable") from None
 
 
-def _validate_receipt(data: object, oid: str, uid: UUID, gen: int, allowed: set[str]) -> str:
+def _validate_receipt(data: object, oid: str, uid: UUID, gen: int, allowed: set[str],
+                      legacy_grant: str | None = None) -> str:
     if (
         not isinstance(data, dict) or data.get("operation_id") != oid or data.get("user_id") != str(uid)
         or type(data.get("revoked_generation")) is not int or data["revoked_generation"] != gen
         or data.get("status") not in allowed
+        or (gen == 0 and (legacy_grant is None or data.get("legacy_grant_digest") != legacy_grant))
     ):
         raise HTTPException(502, "Deletion receipt not confirmed; reconcile without repeating")
     return data["status"]
@@ -156,8 +159,12 @@ async def _start(uid: UUID, oid: str, gen: int, binding: dict[str, str], operato
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=False, trust_env=False,
         ) as client:
+            legacy = gen == 0
+            endpoint = (f"{url}/api/v1/users/admin/test-only/{uid}/hard-delete" if legacy
+                        else f"{url}/api/v1/users/admin/{uid}/test-hard-delete")
+            grant = binding["demo_grant_id"] if legacy else None
             response = await client.post(
-                f"{url}/api/v1/users/admin/{uid}/test-hard-delete",
+                endpoint,
                 headers={"X-Test-Account-Delete-Admin-Key": core_key},
                 json={"operation_id": oid, **binding, "revoked_generation": gen, "operator": operator},
             )
@@ -165,7 +172,7 @@ async def _start(uid: UUID, oid: str, gen: int, binding: dict[str, str], operato
                 raise HTTPException(response.status_code, "Core denied TEST deletion; refresh")
             if response.status_code != 200:
                 return {"operation_id": oid, "status": "pending", "message": "Core result unconfirmed; reconcile"}
-            status = _validate_receipt(response.json(), oid, uid, gen, {"authorized", "prepared", "core_deleted", "completed"})
+            status = _validate_receipt(response.json(), oid, uid, gen, {"authorized", "prepared", "core_deleted", "completed"}, grant)
             if status != "authorized":
                 # Never automatically replay destructive operations. TEST
                 # orchestrator has its durable pending state for reconciliation.
@@ -176,11 +183,12 @@ async def _start(uid: UUID, oid: str, gen: int, binding: dict[str, str], operato
                 f"{test_url}/api/v1/test-admin/hard-delete/prepare",
                 headers={"X-Test-Hard-Delete-Admin-Key": test_key},
                 json={"operation_id": oid, "user_id": str(uid), "telegram_id": binding["telegram_id"],
-                      "revoked_generation": gen, "scope": SCOPE},
+                      "revoked_generation": gen, "scope": SCOPE,
+                      **({"legacy_grant_digest": grant} if legacy else {})},
             )
             if response.status_code != 200:
                 return {"operation_id": oid, "status": "pending", "message": "TEST gate awaits reconciliation"}
-            status = _validate_receipt(response.json(), oid, uid, gen, {"prepared", "pending", "completed"})
+            status = _validate_receipt(response.json(), oid, uid, gen, {"prepared", "pending", "completed"}, grant)
             return {"operation_id": oid, "status": "completed" if status == "completed" else "pending"}
     except (httpx.RequestError, ValueError):
         return {"operation_id": oid, "status": "pending", "message": "Deletion response unknown; reconcile, do not repeat"}
@@ -285,9 +293,17 @@ def build_test_hard_delete_router() -> APIRouter:
         response.headers["Cache-Control"] = "private, no-store, max-age=0"
         try:
             _config()
-            row = await run_in_threadpool(_read_canonical, request, source_id, table, user_id)
-            if row["active"] is not False or row["generation"] < 1:
-                return {"eligible": False}
+            if source_id == TEST_ID and table == CORE_TABLE:
+                try:
+                    await run_in_threadpool(_read_canonical, request, CORE_ID, CORE_TABLE, user_id)
+                    return {"eligible": False}
+                except HTTPException as exc:
+                    if exc.status_code != 404 or exc.detail != "Account not found":
+                        return {"eligible": False}
+            else:
+                row = await run_in_threadpool(_read_canonical, request, source_id, table, user_id)
+                if row["active"] is not False or row["generation"] < 1:
+                    return {"eligible": False}
             await run_in_threadpool(_read_test, request, user_id)
             return {"eligible": True}
         except HTTPException:
@@ -307,11 +323,25 @@ def build_test_hard_delete_router() -> APIRouter:
         status_code = 200
         details: dict[str, Any] = {"expected_generation": body.expected_generation}
         try:
-            if source_id != CORE_ID or table != CORE_TABLE or body.confirm_user_id != str(user_id):
-                raise HTTPException(403, "Typed exact canonical UUID confirmation required")
-            row = await run_in_threadpool(_read_canonical, request, source_id, table, user_id)
-            if row["active"] is not False or row["generation"] != body.expected_generation:
-                raise HTTPException(409, "Disable account first; state changed, refresh")
+            if table != CORE_TABLE or body.confirm_user_id != str(user_id):
+                raise HTTPException(403, "Typed exact UUID confirmation required")
+            if source_id == TEST_ID and body.expected_generation == 0:
+                # This exact TEST-only row must not have any canonical association.
+                # The authoritative Core endpoint independently checks all identity/history.
+                try:
+                    await run_in_threadpool(_read_canonical, request, CORE_ID, CORE_TABLE, user_id)
+                except HTTPException as exc:
+                    if exc.status_code != 404 or exc.detail != "Account not found":
+                        raise
+                else:
+                    raise HTTPException(409, "Canonical account exists; use its access controls")
+                details["scope"] = "legacy-test-only"
+            elif source_id == CORE_ID and body.expected_generation >= 1:
+                row = await run_in_threadpool(_read_canonical, request, source_id, table, user_id)
+                if row["active"] is not False or row["generation"] != body.expected_generation:
+                    raise HTTPException(409, "Disable account first; state changed, refresh")
+            else:
+                raise HTTPException(403, "Untrusted TEST deletion source")
             binding = await run_in_threadpool(_read_test, request, user_id)
             result = await _start(user_id, oid, body.expected_generation, binding, admin["sub"])
             details["result"] = result["status"]

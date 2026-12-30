@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 UTC=timezone.utc
 MARKER="Telegram test only; never use for production"
 TABLE="telegram_test_credential_sync"
+ACTIVATION="telegram_test_sync_activation"
+LEGACY="telegram_test_sync_legacy_exclusion"
 DDL=f"""CREATE TABLE {TABLE} (
  request_id TEXT PRIMARY KEY NOT NULL, user_id TEXT UNIQUE NOT NULL,
  telegram_id TEXT UNIQUE NOT NULL, demo_grant_id TEXT UNIQUE NOT NULL,
@@ -31,6 +33,7 @@ def hash_ok(value):
         re.fullmatch(r"\$bcrypt-sha256\$v=2,t=2b,r=1[0-4]\$[./A-Za-z0-9]{22}\$[./A-Za-z0-9]{31}",value)
     )
 def hash_digest(value):return hashlib.sha256(value.encode("ascii")).hexdigest()
+def legacy_binding_digest(user_id,tgid,grant_digest):return hash_digest(f"{str(UUID(user_id))}:{str(int(tgid))}:{grant_digest}")
 def stamp():return datetime.now(UTC).isoformat()
 @dataclass(frozen=True)
 class Snapshot:
@@ -60,12 +63,35 @@ class SQLiteSyncStore:
         else:c.execute("PRAGMA foreign_keys=ON")
         return c
     def provision_explicitly(self):
-        with closing(self._conn()) as c,c:c.execute(DDL)
+        # Only explicit offline provision can establish the activation cutoff. A
+        # previously provisioned v1 journal must not be silently upgraded or
+        # recaptured: any missing cutoff remains fail-closed.
+        with closing(self._conn()) as c,c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute(DDL)
+            c.execute(f"CREATE TABLE {ACTIVATION}(singleton INTEGER PRIMARY KEY CHECK(singleton=1), activated_at TEXT NOT NULL)")
+            c.execute(f"CREATE TABLE {LEGACY}(kind TEXT NOT NULL CHECK(kind IN ('user','order','binding')), digest TEXT NOT NULL CHECK(length(digest)=64), PRIMARY KEY(kind,digest))")
+            # Snapshot every existing user and order, not only paid DEMO.
+            # No handles, Telegram IDs, passwords or ciphertext enter this table.
+            for row in c.execute("SELECT id FROM users"):
+                c.execute(f"INSERT INTO {LEGACY} VALUES('user',?)",(hash_digest(str(UUID(row[0]))),))
+            for row in c.execute("SELECT payload FROM subscription_orders"):
+                c.execute(f"INSERT INTO {LEGACY} VALUES('order',?)",(hash_digest(row[0]),))
+            for row in c.execute("SELECT u.id,u.telegram_id,o.payload FROM users u JOIN subscription_orders o ON CAST(o.telegram_user_id AS TEXT)=u.telegram_id"):
+                c.execute(f"INSERT INTO {LEGACY} VALUES('binding',?)",(legacy_binding_digest(row[0],row[1],hash_digest(row[2])),))
+            c.execute(f"INSERT INTO {ACTIVATION} VALUES(1,?)",(stamp(),))
+            for table in (ACTIVATION,LEGACY):
+                for op in ("INSERT","UPDATE","DELETE"):
+                    c.execute(f"CREATE TRIGGER {table}_deny_{op.lower()} BEFORE {op} ON {table} BEGIN SELECT RAISE(ABORT,'immutable TEST sync activation'); END")
+    def _check_cutoff(self,c,user_id,payload):
+        if c.execute(f"SELECT COUNT(*) FROM {ACTIVATION} WHERE singleton=1").fetchone()[0]!=1:raise SyncDenied()
+        if c.execute(f"SELECT 1 FROM {LEGACY} WHERE (kind='user' AND digest=?) OR (kind='order' AND digest=?)",(hash_digest(str(UUID(user_id))),hash_digest(payload))).fetchone():raise SyncDenied()
     def _snapshot(self,c,tgid,payload):
         if any(c.execute(f"SELECT 1 FROM {table} WHERE telegram_id=?",(tgid,)).fetchone() for table in ("telegram_test_hard_delete_pending","telegram_test_hard_delete_pending_v2")):raise SyncDenied()
         users=c.execute("SELECT id,telegram_id,email,subscription_expires_at,hashed_password,is_active,is_superuser FROM users WHERE telegram_id=?",(tgid,)).fetchall()
         if len(users)!=1:raise SyncDenied()
         u=users[0]
+        self._check_cutoff(c,u["id"],payload)
         if u["is_active"]!=1 or u["is_superuser"]!=0 or not u["email"] or not re.fullmatch(r"[A-Za-z0-9_]{4,32}",u["email"]) or not hash_ok(u["hashed_password"]) or not u["subscription_expires_at"]:raise SyncDenied()
         expiry=utc(u["subscription_expires_at"])
         if expiry<=datetime.now(UTC):raise SyncDenied()

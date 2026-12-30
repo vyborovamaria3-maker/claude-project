@@ -45,6 +45,11 @@ class TestAccountDeletion(Base):
             "state IN ('authorized','prepared','core_deleted','completed')",
             name="ck_test_deletion_state",
         ),
+        CheckConstraint(
+            "(revoked_generation = 0 AND legacy_grant_digest IS NOT NULL) OR "
+            "(revoked_generation > 0 AND legacy_grant_digest IS NULL)",
+            name="ck_test_deletion_legacy_mode",
+        ),
         Index(
             "ux_test_deletion_pending_user",
             "user_id",
@@ -69,6 +74,7 @@ class TestAccountDeletion(Base):
     )
 
     operation_id: Mapped[str] = mapped_column(Uuid(as_uuid=False), primary_key=True)
+    legacy_grant_digest: Mapped[str | None] = mapped_column(String(64))
     # No FK: the durable gate must survive deletion until both stores finish.
     user_id: Mapped[str | None] = mapped_column(Uuid(as_uuid=False))
     telegram_id: Mapped[str | None] = mapped_column(String(32))

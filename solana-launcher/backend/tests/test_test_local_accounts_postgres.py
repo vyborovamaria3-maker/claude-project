@@ -243,6 +243,44 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
                         )
                 return receipt
 
+            async def authorize_legacy_delete(
+                *, user_id, telegram_id, login, expires_at, demo_grant_id, operation_id,
+            ):
+                endpoint = f"/api/v1/users/admin/test-only/{user_id}/hard-delete"
+                body = {
+                    "operation_id": operation_id, "telegram_id": telegram_id,
+                    "login": login, "expires_at": expires_at, "demo_grant_id": demo_grant_id,
+                    "revoked_generation": 0, "operator": "pg-fixture",
+                }
+                wrong_key = await client.post(
+                    endpoint, json=body, headers={"X-Test-Credential-Sync-Key": SYNC_KEY},
+                )
+                assert wrong_key.status_code == 403
+                grant = await client.post(
+                    endpoint, json=body, headers={"X-Test-Account-Delete-Admin-Key": ADMIN_KEY},
+                )
+                assert grant.status_code == 200, grant.text
+                # A new canonical order or identity must never race the pending reservation.
+                with pytest.raises(sa.exc.IntegrityError, match="TEST account deletion pending"):
+                    async with engine.begin() as conn:
+                        await conn.execute(sa.text(
+                            "INSERT INTO subscription_orders(payload,telegram_user_id,login,"
+                            "currency,"
+                            "total_amount,access_days,status,created_at,expires_at,updated_at)"
+                            " VALUES('legacy-race',:tg,:login,'SOL',100,30,'pending',"
+                            "now(),now(),now())"
+                        ), {"tg": int(telegram_id), "login": login})
+                with pytest.raises(sa.exc.IntegrityError, match="TEST account deletion pending"):
+                    async with engine.begin() as conn:
+                        await conn.execute(sa.text(
+                            "INSERT INTO users(id,email,is_active,is_superuser,"
+                            "created_at,updated_at)"
+                            " VALUES(:id,:login,true,false,now(),now())"
+                        ), {"id": uuid4(), "login": login})
+                async with sessions() as session:
+                    assert await session.get(User, user_id) is None
+                return grant.json()
+
             harness = load_harness()
             result = await harness.run_actual_core_fixture(
                 core,
@@ -250,12 +288,25 @@ async def test_postgres_actual_signed_test_sync_delete_reconnect(tmp_path):
                 sync_issuer_key=SYNC_KEY,
                 delete_issuer_key=ISSUER_KEY,
                 authorize_core_delete=authorize_core_delete,
+                authorize_legacy_delete=authorize_legacy_delete,
                 verify_core_login=verify_core_login,
             )
             deleted = result["deleted_user_id"]
             fresh = result["new_user_id"]
             operation_id = result["operation_id"]
             assert deleted != fresh
+            legacy_uid = result["legacy_deleted_user_id"]
+            legacy_op = result["legacy_operation_id"]
+            async with sessions() as session:
+                assert await session.get(User, legacy_uid) is None
+                legacy_tombstone = await session.get(
+                    Tombstone, hashlib.sha256(legacy_uid.encode()).hexdigest()
+                )
+                assert legacy_tombstone is not None and legacy_tombstone.request_digest is None
+                old_op = await session.get(Deletion, legacy_op)
+                assert old_op.state == "completed" and old_op.revoked_generation == 0
+                assert old_op.deleted_auth_count == 0 and old_op.user_id is None
+                assert old_op.legacy_grant_digest == result["legacy_grant_digest"]
             assert len(old_tokens) == 2
             stale = await client.get(
                 "/api/v1/users/me",

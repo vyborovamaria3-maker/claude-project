@@ -27,7 +27,7 @@ def signed_init_data(token,tid):
     values["hash"]=hmac.new(secret,"\n".join(f"{k}={v}" for k,v in sorted(values.items())).encode(),hashlib.sha256).hexdigest()
     return urlencode(values)
 
-async def run_actual_core_fixture(core_app,tmp_path,*,sync_issuer_key,delete_issuer_key,authorize_core_delete,verify_core_login=None):
+async def run_actual_core_fixture(core_app,tmp_path,*,sync_issuer_key,delete_issuer_key,authorize_core_delete,verify_core_login=None,authorize_legacy_delete=None):
     fixture_root=Path(tmp_path)/("miniapp-test-run-ci-"+secrets.token_hex(6))
     fixture_root.mkdir()
     (fixture_root/"isolated-test-only").write_text("Telegram test only; never use for production")
@@ -41,7 +41,7 @@ CREATE TABLE subscription_order_audit_events(id INTEGER PRIMARY KEY,order_payloa
 CREATE TABLE subscription_payment_evidence(id INTEGER PRIMARY KEY,order_payload TEXT REFERENCES subscription_orders(payload));
 CREATE TABLE telegram_test_hard_delete_pending(telegram_id TEXT PRIMARY KEY);
 """)
-    sync=SQLiteSyncStore(db);sync.provision_explicitly()
+    sync=SQLiteSyncStore(db)
     delete=TestDeleteStore(db,secrets.token_bytes(32));delete.provision_explicitly()
     # Both internal issuer clients exercise actual Core FastAPI routes against the
     # running PostgreSQL CI fixture, never a mocked Core response.
@@ -85,8 +85,42 @@ CREATE TABLE telegram_test_hard_delete_pending(telegram_id TEXT PRIMARY KEY);
             headers={"X-Test-Credential-Sync-Front-Key":front_key})
         assert replay.status_code==409, "A password must not be returned twice"
         if verify_core_login is not None:await verify_core_login(login,password,expected_active=True)
+    # The pre-cutoff grant is deliberately installed BEFORE explicit provisioning.
+    # Its authentic signed request must never create a Core account.
+    legacy=create_test_grant() if authorize_legacy_delete is not None else None
+    sync.provision_explicitly()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://fixture.invalid") as client:
+        legacy_result={}
+        if legacy is not None:
+            old_uid,old_login,old_payload,old_expiry,old_password=legacy
+            denied=await client.post("/api/v1/test-admin/core-credential-sync",
+                json={"initData":signed_init_data(test_bot_token,tid),"login":old_login},
+                headers={"X-Test-Credential-Sync-Front-Key":front_key})
+            assert denied.status_code==409 and "password" not in denied.json()
+            with closing(sqlite3.connect(db)) as c:
+                assert c.execute("SELECT COUNT(*) FROM telegram_test_credential_sync").fetchone()[0]==0
+            if verify_core_login is not None:await verify_core_login(old_login,old_password,expected_active=False)
+            op=str(uuid4());digest=hashlib.sha256(old_payload.encode()).hexdigest()
+            grant=await authorize_legacy_delete(user_id=old_uid,telegram_id=tid,login=old_login,
+                expires_at=old_expiry,demo_grant_id=digest,operation_id=op)
+            assert grant["operation_id"]==op and grant["status"]=="authorized" and grant["revoked_generation"]==0
+            assert grant["legacy_grant_digest"]==digest
+            body={"operation_id":op,"user_id":old_uid,"telegram_id":tid,"revoked_generation":0,
+                "scope":SCOPE,"legacy_grant_digest":digest}
+            wrong=dict(body,revoked_generation=1);wrong.pop("legacy_grant_digest")
+            rejected=await client.post("/api/v1/test-admin/hard-delete/prepare",json=wrong,headers={"X-Test-Hard-Delete-Admin-Key":test_admin_key})
+            assert rejected.status_code==200 and rejected.json()["status"]=="pending"
+            assert not registration_blocked(db,tid)
+            result=await client.post("/api/v1/test-admin/hard-delete/prepare",json=body,headers={"X-Test-Hard-Delete-Admin-Key":test_admin_key})
+            assert result.status_code==200 and result.json()["status"]=="completed"
+            assert result.json()["legacy_grant_digest"]==digest and not registration_blocked(db,tid)
+            with closing(sqlite3.connect(db)) as c:
+                assert verified_resume_counts(c)==(0,0,0)
+                assert c.execute("SELECT COUNT(*) FROM telegram_test_sync_legacy_exclusion").fetchone()[0]==3
+            passwords.pop(old_payload)
+            legacy_result={"legacy_deleted_user_id":old_uid,"legacy_operation_id":op,"legacy_grant_digest":digest}
         first=create_test_grant();await sync_and_login(client,first)
+        if legacy is not None:assert first[0]!=legacy[0] and first[1]!=legacy[1] and first[4]!=legacy[4]
         old_uid,old_login,old_payload,old_expiry,old_password=first
         op=str(uuid4());grant=await authorize_core_delete(user_id=old_uid,telegram_id=tid,login=old_login,expires_at=old_expiry,
             demo_grant_id=hashlib.sha256(old_payload.encode()).hexdigest(),operation_id=op)
@@ -103,5 +137,5 @@ CREATE TABLE telegram_test_hard_delete_pending(telegram_id TEXT PRIMARY KEY);
         new=create_test_grant()
         assert new[0]!=old_uid and new[1]!=old_login and new[4]!=old_password
         await sync_and_login(client,new)
-        return {"deleted_user_id":old_uid,"new_user_id":new[0],"operation_id":op}
+        return {"deleted_user_id":old_uid,"new_user_id":new[0],"operation_id":op,**legacy_result}
 

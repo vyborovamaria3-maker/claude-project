@@ -24,8 +24,10 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.t=tempfile.TemporaryDirectory(prefix='synthetic-sync-');p=Path(self.t.name)/'miniapp-test-run-fixture';p.mkdir();(p/'isolated-test-only').write_text(MARKER);self.db=p/'telegram-test.sqlite3';self.uid=uuid4();self.payload='sub:'+'a'*64;self.expiry=(datetime.now(UTC)+timedelta(days=7)).replace(tzinfo=None).isoformat();self.fake_hash='$bcrypt-sha256$v=2,t=2b,r=12$'+'A'*22+'$'+'B'*31
   with closing(sqlite3.connect(self.db)) as c,c:
    c.executescript("""CREATE TABLE users(id TEXT PRIMARY KEY,telegram_id TEXT,email TEXT,subscription_expires_at TEXT,hashed_password TEXT,is_active INTEGER,is_superuser INTEGER);CREATE TABLE auth_logs(id TEXT PRIMARY KEY,user_id TEXT,telegram_id TEXT,event_type TEXT,provider TEXT,success INTEGER,created_at TEXT,meta TEXT);CREATE TABLE subscription_orders(payload TEXT PRIMARY KEY,telegram_user_id INTEGER,login TEXT,currency TEXT,total_amount INTEGER,status TEXT,recipient_wallet TEXT,payment_reference TEXT,payment_url TEXT,payment_signature TEXT);CREATE TABLE subscription_order_audit_events(id INTEGER PRIMARY KEY,order_payload TEXT);CREATE TABLE subscription_payment_evidence(id INTEGER PRIMARY KEY,order_payload TEXT);CREATE TABLE telegram_test_hard_delete_pending(telegram_id TEXT PRIMARY KEY);CREATE TABLE telegram_test_hard_delete_pending_v2(telegram_id TEXT PRIMARY KEY);""")
+  self.store=SQLiteSyncStore(self.db);self.store.provision_explicitly()
+  with closing(sqlite3.connect(self.db)) as c,c:
    c.execute("INSERT INTO users VALUES(?,?,?,?,?,?,?)",(self.uid.hex,TG,'fixture_login',self.expiry,self.fake_hash,1,0));c.execute("INSERT INTO subscription_orders VALUES(?,?,?,?,?,?,?,?,?,?)",(self.payload,int(TG),'fixture_login','DEMO',0,'paid',None,None,None,None));c.execute("INSERT INTO auth_logs VALUES(?,?,?,?,?,?,?,?)",(uuid4().hex,self.uid.hex,TG,'telegram_login','telegram',1,datetime.now(UTC).replace(tzinfo=None).isoformat(),json.dumps({'telegram_identity_source':'signed_init_data','telegram_username':None})))
-  self.store=SQLiteSyncStore(self.db);self.store.provision_explicitly();self.calls=[];self.commit_seen=set();self.mode='normal';self.key='fixture-key-'+'X'*40
+  self.calls=[];self.commit_seen=set();self.mode='normal';self.key='fixture-key-'+'X'*40
   def handler(req):
    assert req.headers['X-Test-Credential-Sync-Key']==self.key
    body=json.loads(req.content);assert set(body)=={'request_id','user_id','telegram_id','login','expires_at','password_hash','demo_grant_id','proof_timestamp'}
@@ -42,6 +44,37 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   with closing(sqlite3.connect(self.db)) as c,c:c.execute(sql,args)
  async def go(self,raw=None,payload=None,authority=True):
   return await sync_paid(init_data=raw or sign(),payload=payload or self.payload,verify_signed=verify,store=self.store,authority=self.authority if authority else None)
+ async def test_legacy_exclusion_atomic_restart_and_no_replay(self):
+  # Construct independent pre-activation schema/data from the fresh fixture.
+  # Remove the empty journal and immutable cutoff only in this disposable DB.
+  with closing(sqlite3.connect(self.db)) as c,c:
+   c.execute(f"DROP TABLE {TABLE}");c.execute(f"DROP TABLE {ACTIVATION}");c.execute(f"DROP TABLE {LEGACY}")
+  self.store.provision_explicitly()
+  for _ in range(2):
+   self.store=SQLiteSyncStore(self.db)
+   with self.assertRaises(SyncDenied):await self.go()
+   self.assertFalse(self.calls)
+  with closing(sqlite3.connect(self.db)) as c,c:
+   self.assertEqual(c.execute(f"SELECT COUNT(*) FROM {LEGACY}").fetchone()[0],3)
+   with self.assertRaises(sqlite3.IntegrityError):c.execute(f"DELETE FROM {LEGACY}")
+  # New UUID alone cannot reuse legacy paid order; fresh UUID + new order works.
+  new=uuid4().hex
+  self.update("UPDATE users SET id=?",(new,));self.update("UPDATE auth_logs SET user_id=?",(new,))
+  with self.assertRaises(SyncDenied):await self.go()
+  self.assertFalse(self.calls)
+  self.payload='sub:'+'b'*64
+  self.update("UPDATE subscription_orders SET payload=?",(self.payload,))
+  req=await self.go();self.assertEqual(req.snapshot.user_id,str(UUID(new)))
+  self.assertEqual(len(self.calls),1)
+ async def test_missing_cutoff_fails_closed(self):
+  self.update(f"DROP TABLE {ACTIVATION}")
+  self.store=SQLiteSyncStore(self.db)
+  with self.assertRaises(SyncDenied):await self.go()
+  self.assertFalse(self.calls)
+ async def test_missing_legacy_table_fails_closed(self):
+  self.update(f"DROP TABLE {LEGACY}")
+  with self.assertRaises(SyncDenied):await self.go()
+  self.assertFalse(self.calls)
  async def test_exact_hash_delivery_once(self):
   req=await self.go();self.assertEqual(req.snapshot.password_hash,self.fake_hash)
   delivered=await deliver_synced_password(request=req,payload=self.payload,store=self.store,recover_password=lambda p:PW,verify_password=lambda p,h:p==PW and h==self.fake_hash)

@@ -45,6 +45,34 @@ CREATE TRIGGER tr_test_local_account_identity
 BEFORE INSERT OR UPDATE OF email,telegram_id,is_active ON users
 FOR EACH ROW EXECUTE FUNCTION guard_test_local_account_identity();
 """
+PG_ORDER_FUNCTION = """
+CREATE FUNCTION guard_test_pending_subscription_order() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS(SELECT 1 FROM test_account_deletion_ops p WHERE p.state <> 'completed'
+      AND (p.login_key=lower(NEW.login) OR p.telegram_id=NEW.telegram_user_id::text))
+  THEN RAISE EXCEPTION 'TEST account deletion pending' USING ERRCODE='23514'; END IF;
+  RETURN NEW;
+END $$;
+"""
+PG_ORDER_TRIGGER = """
+CREATE TRIGGER tr_test_pending_subscription_order
+BEFORE INSERT OR UPDATE OF login,telegram_user_id ON subscription_orders
+FOR EACH ROW EXECUTE FUNCTION guard_test_pending_subscription_order();
+"""
+SQLITE_ORDER_BODY = """
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM test_account_deletion_ops p WHERE p.state <> 'completed'
+      AND (p.login_key=lower(NEW.login) OR p.telegram_id=CAST(NEW.telegram_user_id AS TEXT)))
+ THEN RAISE(ABORT,'TEST account deletion pending') END;
+"""
+SQLITE_ORDER_INSERT = (
+    "CREATE TRIGGER tr_test_pending_subscription_order_insert BEFORE INSERT ON subscription_orders "
+    "BEGIN " + SQLITE_ORDER_BODY + " END;"
+)
+SQLITE_ORDER_UPDATE = (
+    "CREATE TRIGGER tr_test_pending_subscription_order_update BEFORE UPDATE OF "
+    "login,telegram_user_id ON subscription_orders BEGIN " + SQLITE_ORDER_BODY + " END;"
+)
 SQLITE_BODY = """
  SELECT CASE WHEN EXISTS(SELECT 1 FROM test_account_deletion_ops p WHERE p.state <> 'completed'
       AND (p.user_id=NEW.id OR p.login_key=lower(NEW.email) OR p.telegram_id=NEW.telegram_id))
@@ -102,6 +130,7 @@ def upgrade() -> None:
         sa.Column("telegram_id", sa.String(32)),
         sa.Column("login_key", sa.String(32)),
         sa.Column("binding_digest", sa.String(64), nullable=False),
+        sa.Column("legacy_grant_digest", sa.String(64)),
         sa.Column("revoked_generation", sa.BigInteger(), nullable=False),
         sa.Column("state", sa.String(24), nullable=False),
         sa.Column("operator", sa.String(255), nullable=False),
@@ -115,6 +144,11 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "state IN ('authorized','prepared','core_deleted','completed')",
             name="ck_test_deletion_state",
+        ),
+        sa.CheckConstraint(
+            "(revoked_generation = 0 AND legacy_grant_digest IS NOT NULL) OR "
+            "(revoked_generation > 0 AND legacy_grant_digest IS NULL)",
+            name="ck_test_deletion_legacy_mode",
         ),
     )
     for name, column in (
@@ -134,9 +168,13 @@ def upgrade() -> None:
     if dialect == "postgresql":
         op.execute(PG_FUNCTION)
         op.execute(PG_TRIGGER)
+        op.execute(PG_ORDER_FUNCTION)
+        op.execute(PG_ORDER_TRIGGER)
     elif dialect == "sqlite":
         op.execute(SQLITE_INSERT)
         op.execute(SQLITE_UPDATE)
+        op.execute(SQLITE_ORDER_INSERT)
+        op.execute(SQLITE_ORDER_UPDATE)
     else:
         raise RuntimeError("Unsupported database for TEST identity gate")
 
@@ -150,9 +188,13 @@ def downgrade() -> None:
     ):
         raise RuntimeError("TEST credential/deletion history exists; downgrade forbidden")
     if conn.dialect.name == "postgresql":
+        op.execute("DROP TRIGGER tr_test_pending_subscription_order ON subscription_orders")
+        op.execute("DROP FUNCTION guard_test_pending_subscription_order()")
         op.execute("DROP TRIGGER tr_test_local_account_identity ON users")
         op.execute("DROP FUNCTION guard_test_local_account_identity()")
     elif conn.dialect.name == "sqlite":
+        op.execute("DROP TRIGGER tr_test_pending_subscription_order_insert")
+        op.execute("DROP TRIGGER tr_test_pending_subscription_order_update")
         op.execute("DROP TRIGGER tr_test_local_account_insert")
         op.execute("DROP TRIGGER tr_test_local_account_update")
     else:
