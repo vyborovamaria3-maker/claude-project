@@ -43,7 +43,9 @@
     "token:report": "npm run build && node scripts/local-token-report.mjs",
     "ai:gateway": "node ai-gateway/start.mjs",
     "etl:fingerprint-backfill": "node scripts/backfill-inbox-fingerprints.mjs",
-    "social-metrics:availability": "npm run build && node scripts/social-metric-availability.mjs"
+    "social-metrics:availability": "npm run build && node scripts/social-metric-availability.mjs",
+    "backup:postgres": "bash scripts/backup-postgres.sh",
+    "backup:postgres:verify": "bash scripts/restore-check-postgres.sh"
   },
   "exports": {
     ".": {

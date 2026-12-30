@@ -73,7 +73,9 @@
     "compose:down:volumes": "node scripts/compose-down-volumes.mjs",
     "wallet-summary:rebuild": "node scripts/rebuild-wallet-summary.cjs",
     "wallet-summary:test": "node scripts/wallet-summary-regression.cjs",
-    "bot:build": "tsc -p telegram-bot/tsconfig.json"
+    "bot:build": "tsc -p telegram-bot/tsconfig.json",
+    "redis:backup": "bash scripts/backup-redis.sh",
+    "redis:backup:verify": "bash scripts/restore-check-redis.sh"
   },
   "dependencies": {
     "@coral-xyz/anchor": "^0.30.1",
