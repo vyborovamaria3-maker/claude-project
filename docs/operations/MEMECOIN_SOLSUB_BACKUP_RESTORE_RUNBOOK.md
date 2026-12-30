@@ -134,9 +134,58 @@ Use a new isolated PostgreSQL 16 instance with network access restricted to the 
 
 A backup is **RESTORE VERIFIED** only when the off-host artifact itself has passed checksum, decryption, archive validation, isolated restore, ownership/schema checks and application-relevant data checks. CI fixtures do not satisfy this gate.
 
-## Redis is a separate recovery decision
+## Redis RDB backup and isolated restore
 
-Both Compose files configure Redis AOF on a separate `redis_data` named volume. AOF improves process/container persistence but is not an off-host backup. Before production activation, the service owner must decide which Redis keys are durable business state versus reconstructible cache/queue state. For BullMQ, document delayed/repeatable jobs, active jobs, retry state, deduplication keys and replay/duplicate-delivery behavior. If Redis data must survive host loss, design and rehearse a separate encrypted RDB/AOF export and isolated restore. Do not assume PostgreSQL backup covers Redis.
+Memecoin, SolSub and the main Solana Launcher Compose stack use Redis 7 with AOF persistence and a separate named volume. AOF improves process/container persistence but is not an off-host backup. The shared RDB tooling now snapshots **all logical Redis databases** at one point in time, validates the RDB, writes a SHA-256 sidecar, optionally encrypts with age, and (when Rclone is configured) downloads both remote objects again and byte-compares them before publishing the local bundle.
+
+The RDB does not include Redis server configuration, ACL users/passwords, replication topology or Compose secrets. Recreate those from the reviewed Compose configuration and secret manager. It does include keys and their Redis data structures/expiry metadata. The backup is a point-in-time snapshot, not an export of the AOF log.
+
+Run the matching service wrapper with a secret-managed password. Rclone publication is rejected unless age encryption is enabled:
+
+```bash
+# Memecoin Redis
+cd memecoin-intelligence
+export REDIS_BACKUP_PASSWORD="$(< /run/secrets/memecoin_redis_password)"
+export AGE_RECIPIENT="<age-public-recipient>"
+export RCLONE_REMOTE="<independently-managed-rclone-remote>"
+export BACKUP_DIR="/var/backups/potapoff/memecoin-redis"
+ARCHIVE="$(npm run --silent db:redis:backup)"
+
+# SolSub Redis: separate password, staging directory and bundle.
+cd ../solana-subscription-service
+export REDIS_BACKUP_PASSWORD="$(< /run/secrets/solsub_redis_password)"
+export BACKUP_DIR="/var/backups/potapoff/solsub-redis"
+ARCHIVE="$(npm run --silent db:redis:backup)"
+
+# Main Solana Launcher Redis, if that Compose stack is deployed.
+cd ../solana-launcher
+export REDIS_BACKUP_PASSWORD="$(< /run/secrets/launcher_redis_password)"
+export BACKUP_DIR="/var/backups/potapoff/launcher-redis"
+ARCHIVE="$(npm run --silent redis:backup)"
+```
+
+The wrappers select their production Compose file and `redis` service. They work without a published Redis host port. The password is passed to the container over stdin and exposed to `redis-cli` through `REDISCLI_AUTH`, not a command-line password argument. The temporary RDB file is created inside the Redis container's `/tmp`, checked with `redis-check-rdb`, streamed to the host and removed on normal exit.
+
+Download the exact RDB and its sidecar from the remote bundle before restore. Use the same Redis 7 major version (default restore image: `redis:7-alpine`):
+
+```bash
+bundle="$(basename "$(dirname "$ARCHIVE")")"
+file="$(basename "$ARCHIVE")"
+restore_dir="/private/redis-restore-copy"
+install -d -m 0700 "$restore_dir"
+rclone copyto "$RCLONE_REMOTE/$bundle/$file" "$restore_dir/$file"
+rclone copyto "$RCLONE_REMOTE/$bundle/$file.sha256" "$restore_dir/$file.sha256"
+(cd "$restore_dir" && sha256sum --check "$file.sha256")
+
+export AGE_IDENTITY_FILE="/secure/path/to/age-identity"
+REDIS_RESTORE_CHECK_KEY="<known-non-secret-key-in-the-backup>" \
+REDIS_RESTORE_CHECK_DB=0 \
+  npm run --silent db:redis:backup:verify -- "$restore_dir/$file"
+```
+
+For the Launcher wrapper use `npm run --silent redis:backup:verify`; for SolSub run the same `db:redis:backup:verify` command from its project directory. The verifier validates the exact sidecar, decrypts age archives, checks the RDB, then loads it into a disposable Redis 7 container with `--network none`, no published ports, no persistent volume and a read-only bind mount of the temporary RDB. It verifies a non-empty keyspace and can assert one known key. The check container is removed on exit.
+
+This is tooling and synthetic CI evidence only. No schedule, retention pruning, independent production object-store account or live Redis restore is installed or claimed. Before activation, the service owner must decide which Redis keys are durable business state versus reconstructible cache/queue state. For BullMQ, document delayed/repeatable jobs, active jobs, retry state, deduplication keys and replay/duplicate-delivery behavior. A Redis RDB does not replace a queue replay policy.
 
 ## Evidence required before removing the existing-volume cutover block
 
