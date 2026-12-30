@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -90,7 +90,16 @@ async def fetch_pumpfun_tokens(settings: Settings | None = None) -> list[TokenSo
     cache_key = "pumpfun:tokens:active"
     cached = await read_json_cache(cache_key)
     if cached is not None:
-        return [TokenSourcePayload(**item) for item in cached]
+        return [
+            TokenSourcePayload(
+                **{
+                    **item,
+                    "creation_date": _parse_datetime(item.get("creation_date")),
+                    "migration_date": _parse_datetime(item.get("migration_date")),
+                }
+            )
+            for item in cached
+        ]
 
     url = f"{settings.pumpfun_api_base.rstrip('/')}/coins"
     payload = await _request_json(url)
@@ -111,7 +120,7 @@ async def fetch_pumpfun_tokens(settings: Settings | None = None) -> list[TokenSo
                 ),
             )
         )
-    await cache_json(cache_key, [item.__dict__ for item in tokens], ttl_seconds=60)
+    await cache_json(cache_key, [asdict(item) for item in tokens], ttl_seconds=60)
     return tokens
 
 
@@ -243,7 +252,7 @@ async def upsert_wallet(
 async def add_token_metric(
     session: AsyncSession, token_id: int, payload: TokenMetricPayload
 ) -> TokenMetric:
-    metric = TokenMetric(token_id=token_id, **payload.__dict__)
+    metric = TokenMetric(token_id=token_id, **asdict(payload))
     session.add(metric)
     await session.flush()
     return metric
@@ -762,10 +771,11 @@ async def list_jobs(session: AsyncSession) -> list[CollectorJob]:
     return list(result.scalars().all())
 
 
-async def get_or_create_jobs(session: AsyncSession) -> None:
+async def get_or_create_jobs(session: AsyncSession, *, commit: bool = True) -> None:
     for name in ("pumpfun_tokens", "token_metrics", "insider_clusters"):
         await ensure_job(session, name)
-    await session.commit()
+    if commit:
+        await session.commit()
 
 
 def _parse_datetime(value: Any) -> datetime | None:

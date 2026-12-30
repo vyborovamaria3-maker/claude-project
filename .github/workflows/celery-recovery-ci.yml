@@ -1,0 +1,33 @@
+name: Celery broker and projection recovery
+on:
+  pull_request:
+    paths:
+      - "solana-launcher/backend/**"
+      - ".github/workflows/celery-recovery-ci.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: celery-recovery-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  actual-broker-recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ENVIRONMENT: test
+      RUN_CELERY_RECOVERY_TESTS: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.11"
+      - name: Install backend
+        run: python -m pip install -e "solana-launcher/backend[dev]"
+      - name: Check delivery policy and actual recovery
+        working-directory: solana-launcher/backend
+        run: |
+          python -m ruff check app/tasks tests/test_celery_delivery_policy.py tests/test_celery_broker_recovery.py
+          pytest -q tests/test_periodic_work.py tests/test_celery_delivery_policy.py tests/test_celery_broker_recovery.py

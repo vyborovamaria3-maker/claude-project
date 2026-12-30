@@ -1,6 +1,7 @@
 import os
 
 from celery import Celery
+from kombu import Exchange, Queue
 
 from app.core.config import get_settings
 
@@ -31,6 +32,7 @@ celery_app = Celery(
         "app.tasks.etl",
         "app.tasks.intelligence",
         "app.tasks.kols",
+        "app.tasks.periodic",
     ],
 )
 
@@ -40,6 +42,29 @@ celery_app.conf.update(
     accept_content=["json"],
     timezone="UTC",
     enable_utc=True,
+    task_default_queue="celery",
+    task_default_exchange="celery",
+    task_default_routing_key="celery",
+    task_queues=(
+        Queue("celery", Exchange("celery", durable=True), routing_key="celery", durable=True),
+    ),
+    task_default_delivery_mode=2,
+    # Keep early acknowledgement for tasks without proven replay semantics.
+    task_acks_late=False,
+    task_reject_on_worker_lost=False,
+    worker_prefetch_multiplier=1,
+    broker_connection_retry_on_startup=True,
+    broker_connection_timeout=3,
+    broker_transport_options={"confirm_publish": True},
+    beat_scheduler="app.tasks.periodic_scheduler:DatabaseScheduler",
+    task_publish_retry=True,
+    task_publish_retry_policy={
+        "max_retries": 3,
+        "interval_start": 0.2,
+        "interval_step": 0.5,
+        "interval_max": 2.0,
+    },
+    result_expires=86400,
     beat_schedule={
         "collect-pumpfun-tokens-every-5-minutes": {
             "task": "app.tasks.etl.collect_tokens",
