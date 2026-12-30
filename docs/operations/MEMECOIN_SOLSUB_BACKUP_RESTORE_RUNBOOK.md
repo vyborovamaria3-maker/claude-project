@@ -20,9 +20,9 @@ The two projects have separate PostgreSQL 16 named volumes. Never infer one proj
 
 ## Prerequisites and backup identity
 
-Install Docker Compose v2, `age`, `rclone`, and the repository scripts. The Compose-mode backup entrypoints run `pg_dump` inside the already-running PostgreSQL service, so they do not require a published host port or a host-side PostgreSQL client.
+Install Docker Compose v2, `age`, `rclone`, and the repository scripts. The Compose-mode backup entrypoints run `pg_dump` inside the already-running PostgreSQL service, so they do not require a published host port or a host-side PostgreSQL client. Direct-URL mode (used by Node Intelligence) also requires host-side `pg_dump`, `pg_restore`, `psql`, Python 3 and `sha256sum`.
 
-Create a distinct backup login for each database while connected as an authorized database administrator. Do not reuse the app, migrator, read-only, or bootstrap login. Example for Memecoin (use `solsub_backup` and database `solsub` for SolSub):
+Create a distinct backup login for each database while connected as an authorized database administrator. Do not reuse the app, migrator, read-only, or bootstrap login. Before running the following psql snippet, load the new password from the secret manager into `BACKUP_ROLE_PASSWORD` (for example, from a mode-0600 mounted secret file). Example for Memecoin (use `solsub_backup` and database `solsub` for SolSub):
 
 ```sql
 \set ON_ERROR_STOP on
@@ -44,7 +44,7 @@ Set these variables in the operator shell (not in a committed file):
 - `RCLONE_REMOTE`: independently controlled remote directory.
 - `BACKUP_DIR`: absolute, private local staging directory (mode 0700).
 
-The service wrappers select the exact production Compose file and `postgres` service automatically. If the deployed Compose project uses a different project name or file location, override `BACKUP_COMPOSE_PROJECT_DIR`, `BACKUP_COMPOSE_FILE`, and (only if needed) `BACKUP_COMPOSE_SERVICE` after verifying them against the host inventory.
+The service wrappers select the exact production Compose file and `postgres` service automatically. If the deployed Compose project uses a different project name or file location, override `COMPOSE_PROJECT_NAME`, `BACKUP_COMPOSE_PROJECT_DIR`, `BACKUP_COMPOSE_FILE`, and (only if needed) `BACKUP_COMPOSE_SERVICE` after verifying them against the host inventory.
 
 ## Create and publish one encrypted backup
 
@@ -92,7 +92,19 @@ The example PostgreSQL image must be changed if the confirmed target uses a diff
 
 ## Isolated restore check
 
-Download the exact archive and sidecar from the remote destination into a private directory. For the bundle returned in `ARCHIVE`, the remote object directory is `$RCLONE_REMOTE/$(basename "$(dirname "$ARCHIVE")")`. Download both objects with `rclone copyto`, then verify the local sidecar before restoring. Run the matching wrapper with the age identity stored outside the backup host:
+Download the exact archive and sidecar from the remote destination into a private directory. For the bundle returned in `ARCHIVE`, the remote object directory is `$RCLONE_REMOTE/$(basename "$(dirname "$ARCHIVE")")`. Download both objects with `rclone copyto`, then verify the local sidecar before restoring. Example (run from the service project directory):
+
+```bash
+bundle="$(basename "$(dirname "$ARCHIVE")")"
+file="$(basename "$ARCHIVE")"
+restore_dir="/private/restore-copy"
+install -d -m 0700 "$restore_dir"
+rclone copyto "$RCLONE_REMOTE/$bundle/$file" "$restore_dir/$file"
+rclone copyto "$RCLONE_REMOTE/$bundle/$file.sha256" "$restore_dir/$file.sha256"
+(cd "$restore_dir" && sha256sum --check "$file.sha256")
+```
+
+Run the matching wrapper with the age identity stored outside the backup host:
 
 ```bash
 export AGE_IDENTITY_FILE="/secure/path/to/age-identity"
