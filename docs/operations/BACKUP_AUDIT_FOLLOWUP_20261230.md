@@ -23,6 +23,12 @@ freezes the clock, runs two real backups concurrently, checks distinct complete
 bundles and checksums, and restores both. PostgreSQL restore checks the original
 fixture row. Redis restore checks its marker key.
 
+The new plaintext Redis case also reproduced a pre-existing failure. The
+unencrypted archive was moved onto its own filename, which made mv fail.
+The redundant move is removed. Encryption still replaces plaintext through
+the existing age branch. The concurrent regression restores plaintext Redis
+archives as well as the existing encrypted Rclone-copy scenario.
+
 The change preserves archive names, encryption, checksum format and source
 credentials. Consumers must discover the bundle from the returned artifact path.
 They must not assume a directory name ends at the UTC second.
