@@ -1,0 +1,103 @@
+# Engineering audit report
+
+The production decision is **NO-GO**. This report records implemented changes
+and verified fixture results. It does not certify every repository subsystem
+or production deployment. The owner confirmed that independent external backup
+storage is unavailable. No production migration, queue purge, live account
+login, data reconciliation or deployment was performed.
+
+The audit started from main `e9b2407f93e2123ef2596ce0caa4df3dc21bb12e`.
+It independently reviewed PRs #410, #412, #418 and #420 and issues #413,
+#415, #416, #417, #419 and #421. Earlier #392 results concern another candidate.
+They are not reused as proof of this candidate's correctness.
+
+| Area and confirmed finding | Status | Change and evidence |
+|---|---|---|
+| Replayed wallet-link counts and concurrent stale overwrites | FIXED, CI PENDING | #420 derives distinct tokens, exact first interaction and canonical pairs. PostgreSQL transaction locking fences overlapping refreshes. Seven focused tests passed. |
+| First calibration bucket crashes on unset defaults | FIXED, CI PENDING | #423 initializes counters. A new test reproduced the TypeError before correction. |
+| Concurrent outcome/calibration updates and stale unknown contributions | FIXED, CI PENDING | #423 makes outcome and calibration changes atomic, handles retraction and refreshes ORM state. Eleven combined PostgreSQL/SQLite tests passed. |
+| Launcher Telegram dependency incorrectly classified as unused | FIXED, CI PENDING | #410 preserves dynamic Tginvite imports through teleproto. Build and 160 tests passed. |
+| Archived TG Collector client and vulnerable parser graph | FIXED, CI PENDING | #424 pins teleproto, preserves v1 sessions and explicit proxy routing. Clean install, TypeScript and 127 real-PostgreSQL tests passed with no skips. Production audit reports zero vulnerabilities. |
+| Implicit broker durability and unverified projection replay | FIXED, CI PENDING | #418 explicitly configures durable queue/messages and prefetch one. Only the verified projection uses late acknowledgement. Real broker/worker failure tests passed. |
+| Concurrent backup bundle publication | FIXED, CI PENDING | #412 adds unique bundle IDs and publication that cannot nest a directory. Real concurrent PostgreSQL backup/restore passed in the first CI run. |
+| Plaintext Redis backup moves the file onto itself | FIXED, CI PENDING | The new Redis case reproduced the failure. #412 removes the redundant move. Fresh restore CI is required. |
+| Worker lacks readiness probe and startup error repeats secret input | FIXED, CI PENDING | #425 adds a local-worker pong check and hides validation input. Eight real-worker/policy/health tests passed, with seven configuration/health unit cases checked separately. |
+| Nineteen MODERATE Launcher transitive findings | IDENTIFIED, NOT FIXED | Solana/jayson reaches stream-json and uuid. The inspected web3.js import uses the browser RPC client and uuid.v4. This limited review is not an approved exception. No suppression or force downgrade was used. |
+| Distributed Beat singleton and all-task durable reconciliation | IDENTIFIED, NOT FIXED | The source inventory remains open for all tasks beyond the verified projection. No global late acknowledgement or exactly-once claim is made. |
+| RabbitMQ cold message-store recovery and delayed work | NOT VERIFIED | Restart persistence passed locally. Definitions export is not a queued-message backup. No live volume was copied. |
+| Full source/provider/analytics acceptance | NOT VERIFIED | No live provider, paid account, wallet transaction or historical production backfill was used. |
+| Independent off-host restore and production RPO/RTO | NOT VERIFIED | No external storage exists. Fixture copy/restore results do not establish production recovery. |
+
+No finding has status ACCEPTED RISK. Passing a severity threshold does not
+silently accept the remaining findings.
+
+The work is split for review
+
+| Plan stage | PR | Scope |
+|---|---|---|
+| A | #420 | Wallet-link determinism, transaction concurrency and regressions |
+| B | #410 and #424 | Independent Launcher and collector client migrations |
+| C | #418 | Durable broker policy and actual projection recovery |
+| D | #412 | Independent-store tools and backup publication corrections |
+| E | #423 | Outcome and calibration integrity |
+| F | #425 | Worker readiness, graceful shutdown and startup redaction |
+| G | Integration audit candidate | Combined source and final CI qualification |
+
+The review stack is #420 → #423 → #418 → #425. Dependency and backup PRs are
+independent. The integration candidate combines these branches without merging
+main. Its check results must be evaluated on its own complete source SHA.
+
+| Local verification | Result and limit |
+|---|---|
+| Backend baseline on the ETL correction | 358 passed, three PostgreSQL cases skipped in the generic run. Those cases passed separately in the actual PostgreSQL rehearsal. |
+| ETL replay and PostgreSQL concurrency | Seven passed, including repeated tokens, removal, inflated counters, first interaction, two workers, loaded stale objects and full collection rollback. |
+| Outcome and ETL integrity | Eleven passed on temporary PostgreSQL 16/SQLite. Five advanced-intelligence/outcome cases passed separately. |
+| TG Collector | Clean npm ci, strict TypeScript, 127 tests passed with PostgreSQL and zero skips. Session fixtures contain synthetic keys only. |
+| Launcher | Full production build and analytics regressions passed. 160 Tginvite tests passed in 20 files, including session compatibility and owner isolation. |
+| RabbitMQ/Redis/PostgreSQL recovery | Broker restart, duplicate delivery, unacked worker death, replacement, database interruption/retry and result-store loss passed. |
+| Worker readiness and redaction | Eight policy/real-worker/health cases passed. Ruff passed for backend app/tests. Mypy passed for 151 files. |
+| Infrastructure | Compose configuration rendered successfully. Worker health parameters and two-minute shutdown grace were inspected. Actionlint and shell syntax checks passed for changed workflows/scripts. |
+
+The two-minute worker shutdown grace is a provisional choice. It needs review
+against representative task duration and measured load. The local recovery
+rehearsal took about 54–56 seconds. This is not a production RTO.
+
+All required GitHub jobs must complete before CI can be reported successful.
+The branch-specific failures caused by an independent unremediated dependency
+graph are retained in the audit history. Integration checks, actual source SHA,
+run URLs and final conclusions are recorded in the PR and evidence packet.
+No tests, audit policies, Trivy gates or linters were disabled.
+
+| Store | Repository mechanism | Production evidence and RPO/RTO |
+|---|---|---|
+| Product PostgreSQL and Admin PostgreSQL | Central dump/restore contracts and restricted-role CI | NOT VERIFIED for independent production recovery |
+| Node Intelligence, Memecoin and SolSub PostgreSQL | #412 shared dump, checksum, optional age and Rclone, isolated restore | NOT VERIFIED for deployed source, schedule, retention and off-host restore |
+| X Collector PostgreSQL | Existing Windows dump, SHA-256, optional Rclone byte checks and retention | NOT VERIFIED for live schedule and independently encrypted destination |
+| Telegram Collector PostgreSQL | Existing backup/restore scripts with checksum and optional transfer | NOT VERIFIED for live schedule and independent encrypted destination |
+| Launcher/Python Intelligence SQLite | Existing online WAL-safe backup mechanisms | NOT VERIFIED for each deployed source and independent recovery |
+| Optional bot and Mini App SQLite | Deployment and data ownership require confirmation | NOT VERIFIED |
+| Redis application state | #412 RDB tooling and isolated restore checks | NOT VERIFIED for deployed ACL/config/topology and independent backup |
+| Redis result DB 1 for the projection | Discard/reconstruct metadata with worker and result-consumer restart | Fixture tested. Production RPO/RTO NOT VERIFIED |
+| RabbitMQ and Beat | Durable queue restart rehearsal, code schedule inventory and runbook | Cold restore, message backup, singleton, delayed work and RPO/RTO NOT VERIFIED |
+
+Changed file groups are the ETL/outcome services and tests, Celery
+configuration/task/probe and recovery tests, dependency manifests and lockfiles,
+Telegram imports and transport/session tests, shared backup scripts and
+concurrency regression, Compose worker health and the corresponding workflows.
+Each PR contains the exact diff and rollback notes.
+
+Rollback must preserve source dependencies in the stack. Revert package/import
+changes together. Before changing acknowledgement behavior, inspect in-flight
+deliveries and restart only reviewed workers. Existing backup archives remain
+readable. Data rollback or historical correction requires an independently
+verified backup and an approved isolated before/after report. No automatic
+production backfill was introduced.
+
+Detailed evidence and procedures are in
+[wallet-link reconciliation](WALLET_LINK_RECONCILIATION.md),
+[outcome integrity](INTELLIGENCE_OUTCOME_INTEGRITY.md),
+[Telegram migration](TELEGRAM_CLIENT_MIGRATION.md),
+[Launcher dependencies](LAUNCHER_DEPENDENCY_REMEDIATION.md),
+[broker recovery](CELERY_PROJECTION_RECOVERY_RUNBOOK.md),
+[backup audit](BACKUP_AUDIT_FOLLOWUP_20261230.md) and
+[worker hardening](WORKER_PREDEPLOY_HARDENING.md).
