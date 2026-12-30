@@ -74,7 +74,7 @@ jobs:
           pg_dump --version | grep -Eq ' 16[.]'
           pg_restore --version | grep -Eq ' 16[.]'
           age --version
-          rclone version | head -n 1
+          rclone version >/dev/null
           bash -n scripts/postgres-backup.sh scripts/postgres-restore-check.sh
           bash -n memecoin-intelligence/scripts/backup-postgres.sh memecoin-intelligence/scripts/restore-check-postgres.sh
           bash -n solana-subscription-service/scripts/backup-postgres.sh solana-subscription-service/scripts/restore-check-postgres.sh
