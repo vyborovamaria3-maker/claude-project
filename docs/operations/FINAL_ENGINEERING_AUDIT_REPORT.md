@@ -13,23 +13,24 @@ They are not reused as proof of this candidate's correctness.
 
 | Area and confirmed finding | Status | Change and evidence |
 |---|---|---|
-| Replayed wallet-link counts and concurrent stale overwrites | FIXED, CI PENDING | #420 derives distinct tokens, exact first interaction and canonical pairs. PostgreSQL transaction locking fences overlapping refreshes. Seven focused tests passed. |
-| First calibration bucket crashes on unset defaults | FIXED, CI PENDING | #423 initializes counters. A new test reproduced the TypeError before correction. |
-| Concurrent outcome/calibration updates and stale unknown contributions | FIXED, CI PENDING | #423 makes outcome and calibration changes atomic, handles retraction and refreshes ORM state. Eleven combined PostgreSQL/SQLite tests passed. |
-| Retired zero-count links still appear as current research relationships | FIXED, CI PENDING | #426 filters retired similarity rows while retaining independent collector funding evidence. Both removal and preserved-funding cases were tested. |
-| Slotted ETL payload serialization and cached date hydration fail | FIXED, CI PENDING | #418 replaces missing `__dict__` access with `asdict` and restores cached datetime values. Cold/warm cache regression reproduced the date failure before correction. |
-| Token ATH is overwritten by every current price, including invalid numbers | FIXED, CI PENDING | #426 preserves the highest valid observed historical price/ATH and its date, updates on a new high and rejects nonfinite/nonpositive prices. Five cases reproduced corruption before correction. Six regressions cover declining/invalid prices, new highs and repeated refresh in one session. Existing observations are not rewritten. This is the stored observed high, not proof of a provider's complete all-time history. |
-| Launcher Telegram dependency incorrectly classified as unused | FIXED, CI PENDING | #410 preserves dynamic Tginvite imports through teleproto. Build and 160 tests passed. |
-| Archived TG Collector client and vulnerable parser graph | FIXED, CI PENDING | #424 pins teleproto, preserves v1 sessions and explicit proxy routing. Clean install, TypeScript and 127 real-PostgreSQL tests passed with no skips. Production audit reports zero vulnerabilities. |
-| Implicit broker durability and unverified projection replay | FIXED, CI PENDING | #418 explicitly configures durable queue/messages and prefetch one. Only the verified projection uses late acknowledgement. Real broker/worker failure tests passed. |
-| Concurrent backup bundle publication | FIXED, CI PENDING | #412 adds unique bundle IDs and publication that cannot nest a directory. Real concurrent PostgreSQL backup/restore passed in the first CI run. |
-| Plaintext Redis backup moves the file onto itself | FIXED, CI PENDING | The new Redis case reproduced the failure. #412 removes the redundant move. Fresh restore CI is required. |
-| Worker lacks readiness probe and startup error repeats secret input | FIXED, CI PENDING | #425 adds a local-worker pong check and hides validation input. Eight real-worker/policy/health tests passed, with seven configuration/health unit cases checked separately. |
-| Incomplete repository dependency coverage and additional HIGH/CRITICAL graphs | FIXED, CI PENDING | #426 adds clean installation and validated audit reports for all ten lockfile roots. MCP tooling, Mini App Bot API and Zod/resolver corrections passed their compatibility tests. The final locked scan has zero HIGH/CRITICAL per root. |
+| Replayed wallet-link counts and concurrent stale overwrites | FIXED AND VERIFIED | #420 derives distinct tokens, exact first interaction and canonical pairs. PostgreSQL transaction locking fences overlapping refreshes. Seven focused tests passed. |
+| First calibration bucket crashes on unset defaults | FIXED AND VERIFIED | #423 initializes counters. A new test reproduced the TypeError before correction. |
+| Concurrent outcome/calibration updates and stale unknown contributions | FIXED AND VERIFIED | #423 makes outcome and calibration changes atomic, handles retraction and refreshes ORM state. Eleven combined PostgreSQL/SQLite tests passed. |
+| Retired zero-count links still appear as current research relationships | FIXED AND VERIFIED | #426 filters retired similarity rows while retaining independent collector funding evidence. Both removal and preserved-funding cases were tested. |
+| Slotted ETL payload serialization and cached date hydration fail | FIXED AND VERIFIED | #418 replaces missing `__dict__` access with `asdict` and restores cached datetime values. Cold/warm cache regression reproduced the date failure before correction. |
+| Token ATH is overwritten by every current price, including invalid numbers | FIXED AND VERIFIED | #426 preserves the highest valid observed historical price/ATH and its date, updates on a new high and rejects nonfinite/nonpositive prices. Five cases reproduced corruption before correction. Six regressions cover declining/invalid prices, new highs and repeated refresh in one session. Existing observations are not rewritten. This is the stored observed high, not proof of a provider's complete all-time history. |
+| Launcher Telegram dependency incorrectly classified as unused | FIXED AND VERIFIED | #410 preserves dynamic Tginvite imports through teleproto. Build and 160 tests passed. |
+| Archived TG Collector client and vulnerable parser graph | FIXED AND VERIFIED | #424 pins teleproto, preserves v1 sessions and explicit proxy routing. Clean install, TypeScript and 127 real-PostgreSQL tests passed with no skips. Production audit reports zero vulnerabilities. |
+| Implicit broker durability and unverified projection replay | FIXED AND VERIFIED | #418 explicitly configures durable queue/messages and prefetch one. The verified projection and transactional periodic wrapper use late acknowledgement. Real broker/worker failure tests passed. |
+| Concurrent backup bundle publication | FIXED AND VERIFIED | #412 adds unique bundle IDs and publication that cannot nest a directory. Real concurrent PostgreSQL backup/restore passed in the first CI run. |
+| Plaintext Redis backup moves the file onto itself | FIXED AND VERIFIED | The new Redis case reproduced the failure. #412 removes the redundant move. Fresh isolated PostgreSQL/Redis restore CI passed on the qualified source. |
+| Worker lacks readiness probe and startup error repeats secret input | FIXED AND VERIFIED | #425 adds a local-worker pong check and hides validation input. Eight real-worker/policy/health tests passed, with seven configuration/health unit cases checked separately. |
+| Incomplete repository dependency coverage and additional HIGH/CRITICAL graphs | FIXED AND VERIFIED | #426 adds clean installation and validated audit reports for all ten lockfile roots. MCP tooling, Mini App Bot API and Zod/resolver corrections passed their compatibility tests. The final locked scan has zero HIGH/CRITICAL per root. |
 | Nineteen MODERATE Launcher transitive findings | IDENTIFIED, NOT FIXED | Solana/jayson reaches stream-json and uuid. The inspected web3.js import uses the browser RPC client and uuid.v4. This limited review is not an approved exception. No suppression or force downgrade was used. |
-| Beat duplicates, lost periodic messages and completion outside service transactions | FIXED, CI PENDING | #418 adds a PostgreSQL-fenced publisher and completion ledger for all seven periodic operations. Two actual Beat processes, replacement, lost fixture queue reconstruction and atomic duplicate/rollback cases passed. Arbitrary external tasks remain outside the allowlist. |
+| Beat duplicates, lost periodic messages and completion outside service transactions | FIXED AND VERIFIED | #418 adds a PostgreSQL-fenced publisher and completion ledger for all seven periodic operations. Two actual Beat processes, replacement, lost fixture queue reconstruction and atomic duplicate/rollback cases passed. Arbitrary external tasks remain outside the allowlist. |
 | RabbitMQ cold message-store recovery and delayed work | NOT VERIFIED | Restart persistence passed locally. Definitions export is not a queued-message backup. No live volume was copied. |
 | Full source/provider/analytics acceptance | NOT VERIFIED | No live provider, paid account, wallet transaction or historical production backfill was used. |
+| Complete production image exposure and unfixed CVEs | NOT VERIFIED | Applicable image gates passed their configured fixable HIGH/CRITICAL policy. Existing `ignore-unfixed: true` does not establish absence or approval of unfixed vulnerabilities. Every deployed service/broker image still needs inventory and qualification. |
 | Independent off-host restore and production RPO/RTO | NOT VERIFIED | No external storage exists. Fixture copy/restore results do not establish production recovery. |
 
 No finding has status ACCEPTED RISK. Passing a severity threshold does not
@@ -41,7 +42,7 @@ The work is split for review
 |---|---|---|
 | A | #420 | Wallet-link determinism, transaction concurrency and regressions |
 | B | #410 and #424 | Independent Launcher and collector client migrations |
-| C | #418 | Durable broker policy and actual projection recovery |
+| C | #418 | Durable broker policy, periodic outbox/completion and actual Beat/worker recovery |
 | D | #412 | Independent-store tools and backup publication corrections |
 | E | #423 | Outcome and calibration integrity |
 | F | #425 | Worker readiness, graceful shutdown and startup redaction |
@@ -62,6 +63,7 @@ main. Its check results must be evaluated on its own complete source SHA.
 | RabbitMQ/Redis/PostgreSQL recovery | Broker restart, duplicate delivery, unacked worker death, replacement, database interruption/retry and result-store loss passed. |
 | Periodic ledger and Beat | All seven operations passed duplicate/rollback checks. Real PostgreSQL tests covered concurrent metric creation, publisher fencing, durable failed-publication intent, locked work, bounded blocking and health. Expanded real Beat/worker/lost-queue rehearsal plus unit regressions passed 13 cases in 88.58 seconds. |
 | Wallet reconciliation preview | Two SQLite cases verify inflated existing rows and missing pairs without writing rows or allocating IDs. Eleven combined ETL/outcome PostgreSQL cases passed again after extracting the shared pure derivation. |
+| Final observed-high source | 387 backend tests passed, nine infrastructure cases skipped in the generic run and passed separately. Fourteen combined actual PostgreSQL/SQLite cases passed after the high-price correction. Ruff app/tests and mypy on 157 files passed. |
 | Worker readiness and redaction | Eight policy/real-worker/health cases passed. Ruff passed for backend app/tests. Mypy passed for 151 files. |
 | Infrastructure | Compose configuration rendered successfully. Worker health parameters and two-minute shutdown grace were inspected. Actionlint and shell syntax checks passed for changed workflows/scripts. |
 | Mini App | Reused the reviewed #392 schema/resolver and maintained bot changes. Two frontend cases, strict types and build passed. Three bot behavior/redaction cases and one loopback form/multipart transport case passed. |
@@ -99,6 +101,12 @@ graph are retained in the audit history. Integration checks, actual source SHA,
 run URLs and final conclusions are recorded in the PR and evidence packet.
 No tests, audit policies, Trivy gates or linters were disabled.
 
+The existing final-image Trivy policy uses `ignore-unfixed: true` with
+HIGH/CRITICAL severity. Passing that policy does not establish zero CVEs and
+does not constitute approval of unfixed vulnerabilities. Complete unfixed-image
+exposure and deployment-specific residual risk remain NOT VERIFIED. The new
+ten-root npm gate rejects every reported HIGH/CRITICAL without an exception.
+
 The initial combined source `55aaed408b29894e3fc1aea0dc5968109ea28598`
 completed 43 successful checks. One conditional Security Lock Refresh check
 was skipped. Subsequent dependency fixes and the new audit matrix require
@@ -109,6 +117,22 @@ subsequently completed all 25 active workflow runs successfully, including the
 ten-root audit matrix, backup restore, security/image scans, predeploy and
 actual broker recovery. One conditional workflow was skipped. The later
 preview and periodic-ledger changes require a new exact-source CI result.
+
+That final code qualification is now complete on
+`912137516e869a9499a687fab8c2a63eb593fd29`, with base main still
+`e9b2407f93e2123ef2596ce0caa4df3dc21bb12e`.
+All 25 active workflow runs and all 53 active checks succeeded. The only
+skipped check was conditional Security Lock Refresh. There were no running,
+queued, failed or cancelled checks when qualification was recorded.
+This includes [predeploy, migration and production-image checks](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537751),
+[Security Gates](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537723),
+[all ten locked dependency roots](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537586),
+[actual Celery/Beat recovery](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537580),
+[independent-store fixture restore](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537651)
+and [PostgreSQL/SQLite WAL full restore](https://github.com/vyborovamaria3-maker/claude-project/actions/runs/52809537686).
+The final documentation-only follow-up must also finish its checks before
+merge. Its exact head is tracked in #426 and the delivered evidence packet.
+PR #426 remains a draft and GitHub requires review. No merge was performed.
 
 | Store | Repository mechanism | Production evidence and RPO/RTO |
 |---|---|---|

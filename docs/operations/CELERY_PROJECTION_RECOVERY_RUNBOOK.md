@@ -6,9 +6,11 @@ can repeat the calculation without adding contributions. Celery task IDs remain
 correlation identifiers. They are not a general deduplication mechanism.
 
 The durable celery queue/exchange use persistent messages and prefetch one.
-Only refresh_links acknowledges after completion and rejects on worker loss.
-It retries transient connection errors at most three times. Other tasks keep
-their existing early acknowledgement until their replay contracts are verified.
+The direct refresh_links task and transactional periodic wrapper acknowledge
+after completion and reject on worker loss. Direct refresh_links retries
+transient connection errors at most three times. Other direct entrypoints keep
+early acknowledgement. The seven periodic operations use the database ledger
+described in [periodic recovery](PERIODIC_OUTBOX_RECOVERY.md).
 
 Recovery sequence
 
@@ -36,8 +38,10 @@ production queue or existing volume is used.
 Local delivery-policy and recovery checks passed three tests. The recovery
 rehearsal completed in about 56 seconds. This is a fixture duration.
 Production RPO and RTO are NOT VERIFIED. No independent storage is available.
-RabbitMQ cold restore, distributed Beat singleton, durable outbox/reconciliation
-for all other tasks, delayed-message recovery, retention and alerts remain open.
+The follow-up verified database-fenced Beat ticks, durable outbox/completion
+and lost-queue reconstruction for all seven periodic operations. RabbitMQ cold
+restore of irreducible messages, arbitrary delayed-message recovery, production
+retention and measured alert thresholds remain open.
 There is no production queued-message backup claim.
 
 To roll back, revert the queue policy and task options together and restart
