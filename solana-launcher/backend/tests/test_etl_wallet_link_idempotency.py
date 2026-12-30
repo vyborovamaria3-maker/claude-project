@@ -62,6 +62,7 @@ async def test_wallet_link_refresh_is_idempotent_and_counts_distinct_shared_toke
         assert link.details["token_ids"] == sorted([token_a.id, token_b.id])
 
         second_created = await sync_wallet_links_and_top_wallets(session)
+        await session.flush()
         await session.refresh(link)
         assert second_created == 0
         assert link.shared_tokens_count == 2
@@ -77,6 +78,7 @@ async def test_wallet_link_refresh_is_idempotent_and_counts_distinct_shared_toke
         await session.flush()
 
         third_created = await sync_wallet_links_and_top_wallets(session)
+        await session.flush()
         await session.refresh(link)
         assert third_created == 0
         assert link.shared_tokens_count == 3
@@ -122,6 +124,7 @@ async def test_wallet_link_refresh_zeros_pairs_without_shared_tokens(test_app):
         )
         await session.flush()
         await sync_wallet_links_and_top_wallets(session)
+        await session.flush()
         await session.refresh(link)
 
         assert link.shared_tokens_count == 0
