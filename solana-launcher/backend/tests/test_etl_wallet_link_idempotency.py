@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import delete, select
 
 from app.models.analytics import Token, Wallet, WalletLink, WalletTrade
 from app.services.etl import sync_wallet_links_and_top_wallets
@@ -49,7 +50,7 @@ async def test_wallet_link_refresh_is_idempotent_and_counts_distinct_shared_toke
         first_created = await sync_wallet_links_and_top_wallets(session)
         link = (
             await session.execute(
-                select_wallet_link(wallet_a.id, wallet_b.id)
+                select(WalletLink).where(\n                    WalletLink.wallet_a_id == wallet_a.id,\n                    WalletLink.wallet_b_id == wallet_b.id,\n                )
             )
         ).scalar_one()
         assert first_created == 1
@@ -108,7 +109,7 @@ async def test_wallet_link_refresh_zeros_pairs_without_shared_tokens(test_app):
         assert link.shared_tokens_count == 1
 
         await session.execute(
-            delete_wallet_trades(wallet_a.id, token.id)
+            delete(WalletTrade).where(\n                WalletTrade.wallet_id == wallet_a.id,\n                WalletTrade.token_id == token.id,\n            )
         )
         await session.flush()
         await sync_wallet_links_and_top_wallets(session)
@@ -120,19 +121,49 @@ async def test_wallet_link_refresh_zeros_pairs_without_shared_tokens(test_app):
         assert link.details["token_ids"] == []
 
 
-def select_wallet_link(wallet_a_id: int, wallet_b_id: int):
-    from sqlalchemy import select
-
-    return select(WalletLink).where(
-        WalletLink.wallet_a_id == wallet_a_id,
-        WalletLink.wallet_b_id == wallet_b_id,
-    )
 
 
-def delete_wallet_trades(wallet_id: int, token_id: int):
-    from sqlalchemy import delete
+@pytest.mark.asyncio
+async def test_wallet_link_refresh_repairs_legacy_inflated_values(test_app):
+    now = datetime.now(UTC)
+    async with test_app.state.sessionmaker() as session:
+        wallet_a = Wallet(wallet_address="wallet-link-legacy-a", first_seen_date=now, tags=[])
+        wallet_b = Wallet(wallet_address="wallet-link-legacy-b", first_seen_date=now, tags=[])
+        session.add_all([wallet_a, wallet_b])
+        await session.flush()
+        token_a = Token(mint_address="wallet-link-legacy-token-a", name="A", symbol="A")
+        token_b = Token(mint_address="wallet-link-legacy-token-b", name="B", symbol="B")
+        session.add_all([token_a, token_b])
+        await session.flush()
+        session.add_all(
+            [
+                _trade(wallet_a.id, token_a.id, now - timedelta(minutes=5)),
+                _trade(wallet_b.id, token_a.id, now - timedelta(minutes=4)),
+                _trade(wallet_a.id, token_b.id, now - timedelta(minutes=3)),
+                _trade(wallet_b.id, token_b.id, now - timedelta(minutes=2)),
+                WalletLink(
+                    wallet_a_id=wallet_a.id,
+                    wallet_b_id=wallet_b.id,
+                    shared_tokens_count=88,
+                    first_interaction_date=now - timedelta(days=1),
+                    similarity_score=88.0,
+                    details={"legacy": True, "last_token_id": token_b.id},
+                ),
+            ]
+        )
+        await session.flush()
 
-    return delete(WalletTrade).where(
-        WalletTrade.wallet_id == wallet_id,
-        WalletTrade.token_id == token_id,
-    )
+        created = await sync_wallet_links_and_top_wallets(session)
+        link = (
+            await session.execute(
+                select(WalletLink).where(
+                    WalletLink.wallet_a_id == wallet_a.id,
+                    WalletLink.wallet_b_id == wallet_b.id,
+                )
+            )
+        ).scalar_one()
+
+        assert created == 0
+        assert link.shared_tokens_count == 2
+        assert link.similarity_score == 2.0
+        assert link.details["token_ids"] == sorted([token_a.id, token_b.id])
