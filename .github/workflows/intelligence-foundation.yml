@@ -41,7 +41,7 @@ jobs:
       OUTBOX_TEST_PG_URL: postgresql://test:testpass@127.0.0.1:5432/intelligence_test
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - run: npm install --prefix packages/contracts --ignore-scripts --no-package-lock --no-audit
