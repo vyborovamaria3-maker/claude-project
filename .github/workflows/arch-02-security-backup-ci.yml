@@ -15,6 +15,16 @@ on:
       - ".github/workflows/potapoff-backup.yml"
       - ".github/workflows/potapoff-production.yml"
       - ".github/workflows/landing-release.yml"
+      - ".github/workflows/database-backup-restore-ci.yml"
+      - "scripts/postgres-backup.sh"
+      - "scripts/postgres-restore-check.sh"
+      - "memecoin-intelligence/scripts/**"
+      - "memecoin-intelligence/package.json"
+      - "solana-subscription-service/scripts/**"
+      - "solana-subscription-service/package.json"
+      - "intelligence/scripts/backup-postgres.sh"
+      - "intelligence/scripts/restore-check-postgres.sh"
+      - "intelligence/package.json"
       - "solana-launcher/scripts/backup-production.sh"
       - "solana-launcher/scripts/verify-backup-restore.sh"
       - "solana-launcher/scripts/run-offhost-recovery-evidence.sh"
@@ -98,3 +108,10 @@ jobs:
         run: bash -n .github/scripts/test-postgres-role-separation.sh
       - name: Check least-privilege migration/runtime/backup roles in disconnected fixtures
         run: bash .github/scripts/test-postgres-role-separation.sh
+
+
+  independent-postgres-backup-restore:
+    name: Independent PostgreSQL backup and isolated restore fixtures
+    permissions:
+      contents: read
+    uses: ./.github/workflows/database-backup-restore-ci.yml
