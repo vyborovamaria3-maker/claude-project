@@ -276,7 +276,7 @@ if [[ -n "$AGE_RECIPIENT" ]]; then
   ENCRYPTION="age"
 else
   ARTIFACT_NAME="$LABEL.dump"
-  mv -- "$PLAIN_ARCHIVE" "$WORK/$ARTIFACT_NAME"
+  # PLAIN_ARCHIVE already has the final local artifact name.
   ENCRYPTION="none"
 fi
 
