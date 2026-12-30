@@ -10,6 +10,8 @@ Requires ARCHIVE.sha256. Encrypted .age archives also require AGE_IDENTITY_FILE.
 The archive is restored into a new PostgreSQL 16 container with --network none,
 no published ports and no persistent volumes. The target is always disposable.
 Optionally set RESTORE_CHECK_SQL_FILE to a read-only SQL assertion file.
+POSTGRES_RESTORE_IMAGE selects the matching official PostgreSQL image (default:
+postgres:16-alpine); use the source database's major version.
 
 This checks archive integrity and schema/data restoration. It deliberately
 restores with --no-owner/--no-acl; it does not certify role, owner or ACL
@@ -78,6 +80,11 @@ PY
 fi
 
 command -v docker >/dev/null 2>&1 || { echo "docker is required" >&2; exit 1; }
+RESTORE_IMAGE="${POSTGRES_RESTORE_IMAGE:-postgres:16-alpine}"
+[[ "$RESTORE_IMAGE" =~ ^postgres(:[0-9][A-Za-z0-9._-]*|@sha256:[0-9a-fA-F]{64})$ ]] || {
+  echo "POSTGRES_RESTORE_IMAGE must be an official postgres tag or digest" >&2
+  exit 1
+}
 if [[ -n "${DOCKER_HOST:-}" ]]; then
   case "$DOCKER_HOST" in
     unix://*|npipe://*) ;;
@@ -93,7 +100,7 @@ esac
 docker info >/dev/null
 
 docker run --detach --name "$CONTAINER" --network none \
-  --env POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine >/dev/null
+  --env POSTGRES_HOST_AUTH_METHOD=trust "$RESTORE_IMAGE" >/dev/null
 
 READY=0
 for _ in $(seq 1 60); do
@@ -104,7 +111,7 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 if [[ "$READY" -ne 1 ]]; then
-  echo "Isolated PostgreSQL 16 container did not become ready" >&2
+  echo "Isolated PostgreSQL restore container ($RESTORE_IMAGE) did not become ready" >&2
   docker logs "$CONTAINER" >&2 || true
   exit 1
 fi
@@ -139,4 +146,4 @@ if [[ -n "${RESTORE_CHECK_SQL_FILE:-}" ]]; then
     -v ON_ERROR_STOP=1 -f - < "$RESTORE_CHECK_SQL_FILE"
 fi
 
-echo "POSTGRES_RESTORE_CHECK_OK tables=$TABLE_COUNT schemas=$SCHEMA_COUNT target=isolated-network-none owner_acl=not_checked"
+echo "POSTGRES_RESTORE_CHECK_OK tables=$TABLE_COUNT schemas=$SCHEMA_COUNT image=$RESTORE_IMAGE target=isolated-network-none owner_acl=not_checked"
