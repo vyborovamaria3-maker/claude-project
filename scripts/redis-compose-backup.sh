@@ -138,7 +138,7 @@ redis_dump_command='
   export REDISCLI_AUTH
   dump_file="/tmp/redis-backup-$$.rdb"
   test ! -e "$dump_file"
-  trap '''rm -f -- "$dump_file"''' EXIT
+  trap "rm -f -- \"$dump_file\"" EXIT
   redis-cli -h 127.0.0.1 -p "$1" --rdb "$dump_file" >&2
   redis-check-rdb "$dump_file" >&2
   test -s "$dump_file"
