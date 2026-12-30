@@ -1,0 +1,36 @@
+import { NextRequest, NextResponse } from "next/server";
+
+// Isolated visual frontend only. Relay owns fixed same-origin API forwarding;
+// these direct Next routes cannot authorize a user, issue access or transact.
+export function proxy(request: NextRequest) {
+  const validProfile = process.env.POTAPOFF_MINIAPP_TEST_PROFILE === "1"
+    && process.env.BACKEND_URL === "http://127.0.0.1:8311";
+  if (!validProfile || request.nextUrl.pathname !== "/miniapp"
+    || request.method !== "GET" || request.nextUrl.search !== ""
+    || request.headers.get("host") !== "127.0.0.1:3398") {
+    return NextResponse.json({error:"Disabled in isolated preview"},{status:403,headers:{"Cache-Control":"no-store"}});
+  }
+  const nonce = crypto.randomUUID().replaceAll("-","");
+  const csp = [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'self'",
+    "form-action 'self'",
+  ].join("; ");
+  const headers = new Headers(request.headers);
+  headers.set("x-nonce",nonce);
+  headers.set("Content-Security-Policy",csp);
+  const response = NextResponse.next({request:{headers}});
+  response.headers.set("Content-Security-Policy", csp);
+  response.headers.set("Cache-Control", "private, no-store");
+  response.headers.set("Referrer-Policy","no-referrer");
+  response.headers.set("X-Content-Type-Options","nosniff");
+  return response;
+}
+export const config = { matcher:["/((?!_next/static).*)"] };

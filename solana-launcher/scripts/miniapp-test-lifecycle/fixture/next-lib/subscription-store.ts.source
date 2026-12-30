@@ -1,0 +1,12 @@
+export type SubscriptionCurrency="DEMO"|"SOL"|"USDT";
+export class SubscriptionStoreError extends Error { constructor(public status:number){super("Fixture subscription error");} }
+async function call(route:string,method:string,body?:unknown){
+ if(process.env.BACKEND_URL!=="http://127.0.0.1:8311"||!process.env.SUBSCRIPTION_INTERNAL_KEY)throw new SubscriptionStoreError(503);
+ const r=await fetch("http://127.0.0.1:8311/api/v1/subscriptions"+route,{method,headers:{"Content-Type":"application/json","X-API-Key":process.env.SUBSCRIPTION_INTERNAL_KEY},body:body===undefined?undefined:JSON.stringify(body),cache:"no-store",redirect:"error"});
+ if(!r.ok)throw new SubscriptionStoreError(r.status);return r.json();
+}
+export async function getSubscriptionSettings(){return call("/settings","GET");}
+export async function createSubscriptionOrder(input:{payload:string;telegramUserId:number;username:string|null;login:string;currency:SubscriptionCurrency;totalAmount:number;accessDays:number;recipientWallet?:string;paymentReference?:string;paymentUrl?:string}){
+ return call("/orders","POST",{payload:input.payload,telegram_user_id:input.telegramUserId,username:input.username,login:input.login,currency:input.currency,total_amount:input.totalAmount,access_days:input.accessDays,recipient_wallet:input.recipientWallet,payment_reference:input.paymentReference,payment_url:input.paymentUrl});
+}
+export async function markSubscriptionPaid(input:{payload:string;password:string}){return call("/orders/"+input.payload+"/complete","POST",{password:input.password});}

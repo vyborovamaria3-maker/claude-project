@@ -48,6 +48,11 @@ from app.models.subscription_payment_evidence import SubscriptionPaymentEvidence
 from app.models.subscription_settings import SubscriptionSettings
 from app.models.telegram_invite_consent import TelegramInviteConsent, TelegramInviteJob
 from app.models.telegram_invite_session import TelegramInviteSession
+from app.models.test_local_accounts import (
+    TestAccountDeletion,
+    TestCredentialSync,
+    TestDeletedIdentity,
+)
 from app.models.twitter_crawler_run import TwitterCrawlerRun
 from app.models.twitter_crawler_settings import TwitterCrawlerSettings
 from app.models.twitter_discovery_admin import TwitterDiscoveryConfig, TwitterDiscoveryRun
@@ -67,6 +72,9 @@ from app.models.user import User
 __all__ = [
     "CollectorJob",
     "AuthLog",
+    "TestCredentialSync",
+    "TestAccountDeletion",
+    "TestDeletedIdentity",
     "Token",
     "TokenMetric",
     "TokenStatus",

@@ -1,0 +1,15 @@
+import crypto from "node:crypto";
+import { MiniAppRequestError } from "./miniapp-http";
+export function requireMiniAppUser(raw:unknown){
+ const secret=process.env.TELEGRAM_BOT_TOKEN;
+ if(typeof raw!=="string"||!secret||raw.length>4096)throw new MiniAppRequestError("Invalid Telegram session",401);
+ const params=new URLSearchParams(raw);const entries=[...params.entries()];const received=params.get("hash");
+ if(!received||!/^([a-f0-9]{64})$/.test(received)||new Set(entries.map(([k])=>k)).size!==entries.length)throw new MiniAppRequestError("Invalid Telegram session",401);
+ params.delete("hash");const check=[...params.entries()].sort(([a],[b])=>a<b?-1:a>b?1:0).map(([k,v])=>`${k}=${v}`).join("\n");
+ const k=crypto.createHmac("sha256","WebAppData").update(secret).digest();const actual=crypto.createHmac("sha256",k).update(check).digest();
+ const proof=Number(params.get("auth_date"));const age=Math.floor(Date.now()/1000)-proof;
+ if(!Number.isSafeInteger(proof)||age < -30||age > 120||!crypto.timingSafeEqual(actual,Buffer.from(received,"hex")))throw new MiniAppRequestError("Invalid Telegram session",401);
+ let u;try{u=JSON.parse(params.get("user")||"")}catch{throw new MiniAppRequestError("Invalid Telegram session",401)}
+ if(!u||!Number.isSafeInteger(u.id)||u.id<=0)throw new MiniAppRequestError("Invalid Telegram session",401);
+ return {id:u.id as number,username:typeof u.username==="string"?u.username:null};
+}

@@ -1,0 +1,7 @@
+// Fixture only: no wallet/RPC/payment requests, even if a regression enters paid branch.
+function deny():never{throw new Error("Paid fixture branch is disabled");}
+export function baseUnitsToDecimal(_amount:number,_decimals:number):string{return deny();}
+export function buildSolanaPayUrl(_input:Record<string,unknown>):string{return deny();}
+export function decimalToBaseUnits(_value:string,_decimals:number):number{return deny();}
+export function generatePaymentReference():string{return deny();}
+export function validateRecipientWallet(_value:unknown):string{return deny();}

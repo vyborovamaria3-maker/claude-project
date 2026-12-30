@@ -82,23 +82,15 @@ class Settings(BaseSettings):
     tginvite_session_encryption_key: str = Field(
         default="", alias="TG_INVITE_SESSION_ENCRYPTION_KEY"
     )
-    tginvite_session_previous_keys: str = Field(
-        default="", alias="TG_INVITE_SESSION_PREVIOUS_KEYS"
-    )
+    tginvite_session_previous_keys: str = Field(default="", alias="TG_INVITE_SESSION_PREVIOUS_KEYS")
     # Separate opt-in bot webhook identity, secret and operator-vetted bindings.
     # All unset by default: verified consent ingestion must fail closed.
     tginvite_consent_webhook_secret: str = Field(
         default="", alias="TG_INVITE_CONSENT_WEBHOOK_SECRET"
     )
-    tginvite_consent_bot_id: str = Field(
-        default="", alias="TG_INVITE_CONSENT_BOT_ID"
-    )
-    tginvite_consent_chat_bindings: str = Field(
-        default="", alias="TG_INVITE_CONSENT_CHAT_BINDINGS"
-    )
-    tginvite_consent_hmac_key: str = Field(
-        default="", alias="TG_INVITE_CONSENT_HMAC_KEY"
-    )
+    tginvite_consent_bot_id: str = Field(default="", alias="TG_INVITE_CONSENT_BOT_ID")
+    tginvite_consent_chat_bindings: str = Field(default="", alias="TG_INVITE_CONSENT_CHAT_BINDINGS")
+    tginvite_consent_hmac_key: str = Field(default="", alias="TG_INVITE_CONSENT_HMAC_KEY")
     telegram_bot_token: str = Field(default="", alias="TELEGRAM_BOT_TOKEN")
     telegram_api_id: int | None = Field(default=None, alias="TG_API_ID")
     telegram_api_hash: str = Field(default="", alias="TG_API_HASH")
@@ -140,12 +132,8 @@ class Settings(BaseSettings):
     telegram_public_web_seed_database: str = Field(
         default="data/tgdataset/telegram_seed_database.json", alias="TG_PUBLIC_WEB_SEED_DATABASE"
     )
-    telegram_dataset_import_enabled: bool = Field(
-        default=True, alias="TG_DATASET_IMPORT_ENABLED"
-    )
-    telegram_public_web_dataset_paths: str = Field(
-        default="", alias="TG_PUBLIC_WEB_DATASET_PATHS"
-    )
+    telegram_dataset_import_enabled: bool = Field(default=True, alias="TG_DATASET_IMPORT_ENABLED")
+    telegram_public_web_dataset_paths: str = Field(default="", alias="TG_PUBLIC_WEB_DATASET_PATHS")
     telegram_teragram_output_dir: str = Field(
         default="data/teragram", alias="TG_TERAGRAM_OUTPUT_DIR"
     )
@@ -173,9 +161,7 @@ class Settings(BaseSettings):
     telegram_public_web_refresh_unavailable_seconds: int = Field(
         default=3600, ge=300, alias="TG_PUBLIC_WEB_REFRESH_UNAVAILABLE_SECONDS"
     )
-    telegram_dataset_sync_enabled: bool = Field(
-        default=False, alias="TG_DATASET_SYNC_ENABLED"
-    )
+    telegram_dataset_sync_enabled: bool = Field(default=False, alias="TG_DATASET_SYNC_ENABLED")
     telegram_dataset_sync_interval_seconds: int = Field(
         default=86400, ge=3600, le=604800, alias="TG_DATASET_SYNC_INTERVAL_SECONDS"
     )
@@ -224,6 +210,12 @@ class Settings(BaseSettings):
     subscription_admin_key: str = Field(default="", alias="SUBSCRIPTION_ADMIN_KEY")
     user_access_admin_key: str = Field(default="", alias="USER_ACCESS_ADMIN_KEY")
     user_access_protected_ids: str = Field(default="", alias="USER_ACCESS_PROTECTED_IDS")
+    # Local-only TEST operations. Blank defaults; never change production security mode.
+    test_local_control_scope: str = Field(default="", alias="TEST_LOCAL_CONTROL_SCOPE")
+    test_credential_sync_key: str = Field(default="", alias="TEST_CREDENTIAL_SYNC_KEY")
+    test_account_delete_admin_key: str = Field(default="", alias="TEST_ACCOUNT_DELETE_ADMIN_KEY")
+    test_account_delete_issuer_key: str = Field(default="", alias="TEST_ACCOUNT_DELETE_ISSUER_KEY")
+    test_account_delete_audit_key: str = Field(default="", alias="TEST_ACCOUNT_DELETE_AUDIT_KEY")
     # Only the API process needs the checkout/admin credentials. Worker
     # processes can keep these false and start without receiving either key.
     require_subscription_internal_key: bool = Field(

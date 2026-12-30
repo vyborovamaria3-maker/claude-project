@@ -1,0 +1,19 @@
+// Client boundary for a one-time TEST-only sign-in grant. No credentials in
+// URL or storage, no arbitrary backend-provided destination, no retries.
+export function localHandoffUrl(response: unknown): string {
+  const d = response as { code?: unknown; expiresIn?: unknown } | null;
+  if (!d || typeof d.code !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(d.code) ||
+      typeof d.expiresIn !== "number" || !Number.isInteger(d.expiresIn) || d.expiresIn < 1 || d.expiresIn > 60) {
+    throw new Error("Unconfirmed handoff");
+  }
+  return "https://localhost:28443/auth/test-handoff#code=" + d.code;
+}
+export async function requestDemoHandoff(initData:string, payload:string, signal:AbortSignal) {
+  const response = await fetch("/api/miniapp/demo-handoff", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({initData,payload}), credentials:"same-origin", cache:"no-store",
+    redirect:"error", signal,
+  });
+  if (!response.ok) throw new Error("Sign-in unavailable");
+  return localHandoffUrl(await response.json());
+}

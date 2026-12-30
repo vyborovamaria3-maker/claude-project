@@ -1,0 +1,157 @@
+name: Local TEST account lifecycle review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [review/social-live-public-v5-20261230]
+permissions:
+  contents: read
+concurrency:
+  group: local-test-lifecycle-${{ github.event.pull_request.head.ref }}
+  cancel-in-progress: true
+jobs:
+  strict-core-lint:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Strict Ruff and mypy (review source only)
+        working-directory: solana-launcher/backend
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/core"
+          source "${RUNNER_TEMP}/core/bin/activate"
+          pip install -e '.[dev]'
+          mkdir -p ../../lint-review
+          set +e
+          ruff check app tests alembic/versions/0037_user_auth_generation.py alembic/versions/0038_user_access_web_merge.py alembic/versions/0039_test_local_accounts.py alembic/versions/0040_test_local_accounts_merge.py 2>&1 | tee ../../lint-review/ruff.txt
+          lint_rc=${PIPESTATUS[0]}
+          mypy app 2>&1 | tee ../../lint-review/mypy.txt
+          type_rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$lint_rc" -ne 0 ]; then
+            paths=(app/core/test_local_accounts.py app/models/test_local_accounts.py app/api/v1/test_local_authority.py app/api/v1/test_credential_sync.py app/api/v1/test_account_delete.py app/api/v1/user_access_admin.py app/api/v1/users.py app/core/config.py app/models/__init__.py tests/test_test_local_accounts.py tests/test_test_local_accounts_postgres.py tests/test_user_access_migration_paths.py tests/test_local_test_identity_gate.py alembic/versions/0039_test_local_accounts.py alembic/versions/0040_test_local_accounts_merge.py)
+            ruff check --fix "${paths[@]}" || true
+            ruff format "${paths[@]}" || true
+            git diff -- "${paths[@]}" > ../../lint-review/suggested.patch
+            ruff check "${paths[@]}" > ../../lint-review/remaining.txt 2>&1 || true
+          fi
+          test "$lint_rc" -eq 0 && test "$type_rc" -eq 0
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-test-lifecycle-lint-review
+          path: lint-review/
+          retention-days: 3
+  actual-core-postgres:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_DB: fixture
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture -d fixture" --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Real Core FastAPI, PostgreSQL migration, signed TEST bridge, regression
+        working-directory: solana-launcher/backend
+        env:
+          POTAPOFF_ACCESS_TEST_POSTGRES: '1'
+          POTAPOFF_LOCAL_TEST_POSTGRES: '1'
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/core"
+          source "${RUNNER_TEMP}/core/bin/activate"
+          pip install -e '.[dev]' 'psycopg[binary]==3.2.9'
+          pytest -q
+  admin-routes:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_DB: fixture
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U fixture -d fixture" --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Admin read-only scopes, actual MFA/reauth and bridge privilege tests
+        working-directory: admin-site
+        env:
+          POTAPOFF_ACCESS_TEST_POSTGRES: '1'
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/admin"
+          source "${RUNNER_TEMP}/admin/bin/activate"
+          pip install -r requirements.txt pytest
+          python -m pytest -q tests
+          python -m pytest -q tests/telegram_identity_postgres.py
+          node --check app/static/app.js
+  chromium-admin:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Actual Chromium UI, prior access and irreversible TEST flow
+        run: |
+          npm ci --prefix solana-launcher --legacy-peer-deps
+          cd solana-launcher
+          npx playwright install --with-deps chromium
+          cd ..
+          node admin-site/tests/user-access-browser.mjs
+          node admin-site/tests/test-local-lifecycle-browser.mjs
+  core-admin-images:
+    if: github.event.pull_request.head.ref == 'review/local-test-lifecycle-20261230' && github.event.pull_request.head.repo.full_name == github.repository
+    needs: [strict-core-lint, actual-core-postgres, admin-routes, chromium-admin]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Review-only non-root Core/Admin images (no registry, no deployment)
+        env:
+          REVIEW_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p review-images
+          for pair in core:solana-launcher/backend admin:admin-site; do
+            name="${pair%%:*}"; context="${pair#*:}"; tag="potapoff-review/local-test-${name}:${REVIEW_SHA}"
+            docker build --platform linux/amd64 -t "$tag" "$context"
+            test -n "$(docker image inspect --format '{{.Config.User}}' "$tag")"
+            docker image inspect --format '{{.Id}} {{.Config.User}} {{.Architecture}}' "$tag" > "review-images/${name}.identity"
+            docker save "$tag" | gzip -n > "${RUNNER_TEMP}/${name}.tar.gz"
+            sha256sum "${RUNNER_TEMP}/${name}.tar.gz" | sed "s#${RUNNER_TEMP}/##" > "review-images/${name}.archive.sha256"
+            split -b 16M "${RUNNER_TEMP}/${name}.tar.gz" "review-images/${name}.part."
+          done
+          echo "$REVIEW_SHA" > review-images/source.sha
+          (cd review-images; sha256sum *.part.* > parts.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-test-lifecycle-core-admin-review
+          path: review-images/
+          retention-days: 7
+          compression-level: 0
+
