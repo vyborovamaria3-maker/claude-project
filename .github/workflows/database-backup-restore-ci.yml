@@ -1,4 +1,4 @@
-name: PostgreSQL backup and isolated restore
+name: Database backup and isolated restore (PostgreSQL + Redis)
 
 on:
   pull_request:
@@ -332,7 +332,7 @@ jobs:
           ready=0
           for _ in $(seq 1 60); do
             if docker compose --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" \
-              -f "$BACKUP_COMPOSE_FILE" exec -T redis redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
+              -f "$BACKUP_COMPOSE_FILE" exec -T redis sh -ec 'REDISCLI_AUTH=redis-ci-password redis-cli -h 127.0.0.1 ping' 2>/dev/null | grep -q PONG; then
               ready=1
               break
             fi
