@@ -82,7 +82,39 @@ else
     echo "Compose project directory and file must exist" >&2
     exit 1
   }
-  [[ "$BACKUP_DATABASE_PASSWORD" != *
+  python3 - <<'PY'
+import os
+password = os.environ["BACKUP_DATABASE_PASSWORD"]
+if "\\n" in password or "\\r" in password:
+    raise SystemExit("Newlines are not supported in BACKUP_DATABASE_PASSWORD")
+PY
+  command -v docker >/dev/null 2>&1 || { echo "docker is required for Compose mode" >&2; exit 1; }
+  docker compose version >/dev/null
+  if [[ -n "${DOCKER_HOST:-}" ]]; then
+    case "$DOCKER_HOST" in
+      unix://*|npipe://*) ;;
+      *) echo "Refusing non-local DOCKER_HOST: $DOCKER_HOST" >&2; exit 1 ;;
+    esac
+  fi
+  docker_context="$(docker context show)"
+  docker_endpoint="$(docker context inspect "$docker_context" --format '{{.Endpoints.docker.Host}}')"
+  case "$docker_endpoint" in
+    unix://*|npipe://*) ;;
+    *) echo "Refusing non-local Docker context endpoint: $docker_endpoint" >&2; exit 1 ;;
+  esac
+  compose_args=(--project-directory "$BACKUP_COMPOSE_PROJECT_DIR" -f "$BACKUP_COMPOSE_FILE")
+  mapfile -t compose_containers < <(docker compose "${compose_args[@]}" ps -q "$BACKUP_COMPOSE_SERVICE")
+  [[ "${#compose_containers[@]}" -eq 1 ]] || {
+    echo "Expected exactly one running Compose container for service $BACKUP_COMPOSE_SERVICE" >&2
+    exit 1
+  }
+  [[ "$(docker inspect --format '{{.State.Running}}' "${compose_containers[0]}")" == "true" ]] || {
+    echo "Compose PostgreSQL service is not running" >&2
+    exit 1
+  }
+fi
+
+if [[ -n "$RCLONE_REMOTE" && -z "$AGE_RECIPIENT" ]]; then
   echo "RCLONE_REMOTE requires AGE_RECIPIENT; refusing to upload a plaintext backup." >&2
   exit 1
 fi
