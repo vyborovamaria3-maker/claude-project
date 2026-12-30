@@ -13,12 +13,13 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8-sig",
         extra="ignore",
         populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
     app_name: str = Field(default="POTAPoff API", alias="APP_NAME")
     environment: str = Field(default="development", alias="ENVIRONMENT")
     debug: bool = Field(default=False, alias="DEBUG")
-    secret_key: str = Field(alias="SECRET_KEY")
+    secret_key: str = Field(alias="SECRET_KEY", repr=False)
     subscription_password_encryption_key: str = Field(
         default="",
         alias="SUBSCRIPTION_PASSWORD_ENCRYPTION_KEY",

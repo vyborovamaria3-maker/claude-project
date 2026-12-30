@@ -30,4 +30,4 @@ jobs:
         working-directory: solana-launcher/backend
         run: |
           python -m ruff check app/tasks tests/test_celery_delivery_policy.py tests/test_celery_broker_recovery.py
-          pytest -q tests/test_celery_delivery_policy.py tests/test_celery_broker_recovery.py
+          pytest -q tests/test_worker_health.py tests/test_celery_delivery_policy.py tests/test_celery_broker_recovery.py
