@@ -11,7 +11,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@prisma/client": "^6.10.1",
+    "@prisma/client": "^7.10.1",
     "dotenv": "^16.5.0",
     "telegraf": "^4.16.3"
   },
