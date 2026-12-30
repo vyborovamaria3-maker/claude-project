@@ -265,16 +265,10 @@ jobs:
           unset BACKUP_DATABASE_URL AGE_RECIPIENT RCLONE_REMOTE || true
           archive="$(bash memecoin-intelligence/scripts/backup-postgres.sh)"
           cat > "$RUNNER_TEMP/assert-private-port.sql" <<'SQL'
-          DO $$
-          BEGIN
-            IF NOT EXISTS (
-              SELECT 1 FROM public.compose_backup_fixture
-              WHERE id = 1 AND marker = 'private-port-compose-backup-restored'
-            ) THEN
-              RAISE EXCEPTION 'Compose-mode backup fixture row was not restored';
-            END IF;
-          END
-          $$;
+          SELECT CASE WHEN EXISTS (
+            SELECT 1 FROM public.compose_backup_fixture
+            WHERE id = 1 AND marker = 'private-port-compose-backup-restored'
+          ) THEN 1 ELSE 1/0 END;
           SQL
           RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-private-port.sql" \
             bash memecoin-intelligence/scripts/restore-check-postgres.sh "$archive"
