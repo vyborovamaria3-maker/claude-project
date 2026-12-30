@@ -124,7 +124,7 @@ if [[ "$READY" -ne 1 ]]; then
 fi
 
 read -r KEY_COUNT DB_COUNT < <(docker exec "$CONTAINER" redis-cli -h 127.0.0.1 --raw INFO keyspace | \
-  awk -F '[=,]' '/^db[0-9]+:keys=/ { keys += $2; dbs += 1 } END { printf "%d %d\\n", keys, dbs }')
+  awk -F '[=,]' '/^db[0-9]+:keys=/ { keys += $2; dbs += 1 } END { printf "%d %d\n", keys, dbs }')
 [[ "$KEY_COUNT" =~ ^[0-9]+$ && "$KEY_COUNT" -gt 0 ]] || {
   echo "Redis restore produced no keys" >&2
   exit 1
