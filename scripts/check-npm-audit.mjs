@@ -12,6 +12,22 @@ export function verifyProductionAudit(report, exitCode) {
     throw new Error('npm audit counts are inconsistent');
   }
   if (counts.high || counts.critical) throw new Error('Production dependencies contain HIGH/CRITICAL findings');
+  if (Object.hasOwn(report, 'error') || (exitCode === 1 && counts.total === 0)) {
+    throw new Error('npm audit failed to execute cleanly');
+  }
+  const entries = report.vulnerabilities;
+  if (report.auditReportVersion !== 2 || !entries || typeof entries !== 'object' || Array.isArray(entries)) {
+    throw new Error('Expected npm audit v2 package findings');
+  }
+  const severities = keys.slice(0, -1);
+  const observed = Object.fromEntries(severities.map(key => [key, 0]));
+  for (const entry of Object.values(entries)) {
+    if (!severities.includes(entry?.severity)) throw new Error('Invalid package severity');
+    observed[entry.severity]++;
+  }
+  if (severities.some(key => observed[key] !== counts[key])) {
+    throw new Error('Package findings disagree with npm audit counts');
+  }
   return counts;
 }
 
