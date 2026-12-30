@@ -18,6 +18,7 @@ on:
       - ".github/scripts/test-readonly-source-roles.sh"
       - ".github/scripts/test-potapoff-role-provisioner.sh"
       - ".github/scripts/test-admin-deploy-sha.sh"
+      - ".github/scripts/test-launcher-images.sh"
       - ".github/workflows/potapoff-predeploy-gate.yml"
       - ".github/workflows/potapoff-production.yml"
       - ".github/workflows/potapoff-release-images.yml"
@@ -378,6 +379,8 @@ jobs:
             --build-arg NEXT_PUBLIC_BUILD_SHA=predeploy-${{ github.sha }} \
             -t potapoff-frontend-predeploy:${{ github.sha }} \
             solana-launcher
+      - name: Exercise both Launcher production images on a disposable internal network
+        run: bash .github/scripts/test-launcher-images.sh "${{ github.sha }}"
       - name: Scan frontend image for HIGH/CRITICAL vulnerabilities
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
