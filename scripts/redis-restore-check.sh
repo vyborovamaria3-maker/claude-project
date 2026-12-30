@@ -107,7 +107,7 @@ docker run --rm --user "$HOST_UID:$HOST_GID" --network none \
 docker run --detach --name "$CONTAINER" --user "$HOST_UID:$HOST_GID" --network none \
   --mount "type=bind,src=$WORK,dst=/data,readonly" \
   "$RESTORE_IMAGE" redis-server --dir /data --dbfilename redis.rdb \
-  --save "" --appendonly no --bind 127.0.0.1 --port 6379 >/dev/null
+  --save "" --appendonly no --pidfile "" --bind 127.0.0.1 --port 6379 >/dev/null
 
 READY=0
 for _ in $(seq 1 60); do
