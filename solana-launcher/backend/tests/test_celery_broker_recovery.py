@@ -278,6 +278,18 @@ assert asyncio.run(read_json_cache("cache-fixture")) is None
         await until(lambda: queue().get("messages_ready") == 1)
         running = worker()
         await until(lambda: queue().get("consumers", 0) > 0)
+
+        def health_probe():
+            return subprocess.run(
+                [sys.executable, "-m", "app.cli.celery_worker_health"],
+                cwd=Path(__file__).resolve().parents[1],
+                env=env,
+                capture_output=True,
+                timeout=15,
+            )
+
+        probe = await asyncio.to_thread(health_probe)
+        assert probe.returncode == 0
         await completed(first, 1)
         # Duplicate broker delivery with the same stable correlation ID.
         results.append(app.send_task(task, task_id=stable_key, delivery_mode=2))
