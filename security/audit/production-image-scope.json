@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "compose_files": {
+    "solana-launcher/docker-compose.production.yml": [
+      "backend",
+      "celery-beat",
+      "celery-worker",
+      "frontend",
+      "nginx",
+      "postgres",
+      "postgres-role-provisioner",
+      "prometheus",
+      "rabbitmq",
+      "redis",
+      "telegram-bot",
+      "telegram-intelligence",
+      "twitter-discovery"
+    ],
+    "admin-site/docker-compose.yml": [
+      "admin",
+      "admin-db-provisioner",
+      "admin-postgres",
+      "intelligence-worker",
+      "log-collector"
+    ],
+    "solana-subscription-service/docker-compose.prod.yml": [
+      "api",
+      "bot",
+      "migrator",
+      "postgres",
+      "postgres-readonly-provisioner",
+      "redis",
+      "web"
+    ],
+    "memecoin-intelligence/docker-compose.production.yml": [
+      "api",
+      "migrator",
+      "postgres",
+      "postgres-readonly-provisioner",
+      "redis",
+      "worker"
+    ]
+  },
+  "source_sha256": {
+    "solana-launcher/docker-compose.production.yml": "7f74ef75e4e5fefa527813ef5170807cb7002789ad005568d70cf843aa429677",
+    "admin-site/docker-compose.yml": "54140f2af5fe2ab7c6b80ed0ce20c11f8a22e7183139f82220465a8a0b1f345c",
+    "solana-subscription-service/docker-compose.prod.yml": "924c845e7c8e9796515c7ae2ca85cb29c8948dc2445c7a415fdab262af04790c",
+    "memecoin-intelligence/docker-compose.production.yml": "5313c6874a891918e475c80a3e9019e4f7c4ca47eb0dd62c2a0ebfb7adac7248"
+  }
+}

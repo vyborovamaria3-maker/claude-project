@@ -2,7 +2,7 @@ name: Security Gates
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, audit/integrated-production-readiness-20261230]
   workflow_dispatch:
 
 concurrency:
@@ -147,14 +147,21 @@ jobs:
           docker run --rm --entrypoint node "$image" -e "import('@solsub/shared').then(({ addBillingPeriod }) => { if (typeof addBillingPeriod !== 'function') process.exit(1); })"
           docker run --rm --entrypoint node "$image" -e 'const { PrismaClient } = require("@prisma/client"); const client = new PrismaClient(); client.$disconnect().catch(() => process.exit(1));'
       - name: Scan subscription API image for HIGH/CRITICAL vulnerabilities
+        id: scan_subscription_api
+        continue-on-error: true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: solsub-api-security:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
+          format: json
+          exit-code: "0"
+          ignore-unfixed: false
+          trivy-config: security/audit/image-trivy-empty.yaml
+          trivyignores: security/audit/image-vulnerability-empty.ignore
+          version: v0.70.0
           vuln-type: "os,library"
-          severity: "HIGH,CRITICAL"
+          severity: "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+          scanners: vuln
+          output: ${{ runner.temp }}/solsub-api-security-trivy-raw.json
       - name: Production dependency audit
         env:
           ALLOW_BIGINT_BUFFER_UNTIL: "2026-10-01"
@@ -167,6 +174,38 @@ jobs:
         run: |
           npm audit --omit=dev --json > "$RUNNER_TEMP/subscription-npm-audit.json" || true
           node ../security/audit/npm-audit-policy.mjs "$RUNNER_TEMP/subscription-npm-audit.json"
+      - name: Enforce complete expected immutable-image vulnerability reports
+        if: always()
+        working-directory: .
+        shell: bash
+        env:
+          SCAN_SUBSCRIPTION_API: ${{ steps.scan_subscription_api.outcome }}
+        run: |
+          set -uo pipefail
+          gate_failed=0
+          if [[ "${SCAN_SUBSCRIPTION_API:-}" != "success" ]]; then
+            echo "Required scan solsub-api-security did not succeed" >&2
+            gate_failed=1
+          fi
+          python3 scripts/image-supply-chain.py verify-report \
+            --image "solsub-api-security:${{ github.sha }}" \
+            --report "${{ runner.temp }}/solsub-api-security-trivy-raw.json" \
+            --exceptions security/audit/image-vulnerability-exceptions.json \
+            --receipt "${{ runner.temp }}/solsub-api-security-vulnerabilities-receipt.json" || gate_failed=1
+          exit "$gate_failed"
+      - name: Preserve sanitized vulnerability inventory (solsub-api-security)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: solsub-api-security-vulnerability-inventory
+          path: ${{ runner.temp }}/solsub-api-security-vulnerabilities-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove raw scanner metadata from expected image reports
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "${{ runner.temp }}/solsub-api-security-trivy-raw.json"
 
   legacy-miniapp-security:
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
