@@ -7,7 +7,7 @@ if [[ $# -ne 1 || "$1" == "-h" || "$1" == "--help" ]]; then
 Usage: postgres-restore-check.sh ARCHIVE
 
 Requires ARCHIVE.sha256. Encrypted .age archives also require AGE_IDENTITY_FILE.
-The archive is restored into a new PostgreSQL 16 container with --network none,
+The archive is restored into a new matching-major PostgreSQL container (default 16) with --network none,
 no published ports and no persistent volumes. The target is always disposable.
 Optionally set RESTORE_CHECK_SQL_FILE to a read-only SQL assertion file.
 POSTGRES_RESTORE_IMAGE selects the matching official PostgreSQL image (default:
