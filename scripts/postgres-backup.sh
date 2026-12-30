@@ -54,7 +54,7 @@ done
   echo "A safe --label is required (lowercase letters, digits, _ and -)." >&2
   exit 2
 }
-: "${BACKUP_DATABASE_URL:?BACKUP_DATABASE_URL is required}"
+BACKUP_DATABASE_URL="${BACKUP_DATABASE_URL:-}"
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 AGE_RECIPIENT="${AGE_RECIPIENT:-}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-}"
@@ -195,6 +195,9 @@ if [[ "$BACKUP_MODE" == "direct" ]]; then
   pg_dump --no-password --format=custom --file="$PLAIN_ARCHIVE"
   pg_restore --list "$PLAIN_ARCHIVE" >/dev/null
   SERVER_VERSION="$(psql --no-password -X -A -t -v ON_ERROR_STOP=1 -c 'SHOW server_version_num' | tr -d '[:space:]')"
+  DATABASE_NAME="$PGDATABASE"
+  DUMP_CLIENT_VERSION="$(pg_dump --version)"
+  RESTORE_CLIENT_VERSION="$(pg_restore --version)"
 else
   compose_pg_command='
     set -eu
@@ -204,7 +207,7 @@ else
     exec pg_dump --no-password --host=127.0.0.1 --port=5432 \
       --username="$1" --dbname="$POSTGRES_DB" --format=custom
   '
-  printf '%s\n' "$BACKUP_DATABASE_PASSWORD" | docker compose "${compose_args[@]}" \
+  printf '%s\\n' "$BACKUP_DATABASE_PASSWORD" | docker compose "${compose_args[@]}" \
     exec -T "$BACKUP_COMPOSE_SERVICE" sh -ec "$compose_pg_command" sh "$BACKUP_DATABASE_USER" \
     > "$PLAIN_ARCHIVE"
   docker compose "${compose_args[@]}" exec -T "$BACKUP_COMPOSE_SERVICE" \
@@ -218,11 +221,15 @@ else
       -h 127.0.0.1 -p 5432 -U "$1" -d "$POSTGRES_DB" \
       -c "SHOW server_version_num"
   '
-  SERVER_VERSION="$(printf '%s\n' "$BACKUP_DATABASE_PASSWORD" | docker compose "${compose_args[@]}" \
+  SERVER_VERSION="$(printf '%s\\n' "$BACKUP_DATABASE_PASSWORD" | docker compose "${compose_args[@]}" \
     exec -T "$BACKUP_COMPOSE_SERVICE" sh -ec "$compose_version_command" sh "$BACKUP_DATABASE_USER" | tr -d '[:space:]')"
+  DATABASE_NAME="$(docker compose "${compose_args[@]}" exec -T "$BACKUP_COMPOSE_SERVICE" sh -ec 'printf %s "$POSTGRES_DB"')"
+  DUMP_CLIENT_VERSION="$(docker compose "${compose_args[@]}" exec -T "$BACKUP_COMPOSE_SERVICE" pg_dump --version)"
+  RESTORE_CLIENT_VERSION="$(docker compose "${compose_args[@]}" exec -T "$BACKUP_COMPOSE_SERVICE" pg_restore --version)"
 fi
 [[ -s "$PLAIN_ARCHIVE" ]] || { echo "pg_dump produced an empty archive" >&2; exit 1; }
 [[ "$SERVER_VERSION" =~ ^[0-9]+$ ]] || { echo "Could not read PostgreSQL server version" >&2; exit 1; }
+[[ -n "$DATABASE_NAME" ]] || { echo "Could not determine PostgreSQL database name" >&2; exit 1; }
 
 if [[ -n "$AGE_RECIPIENT" ]]; then
   ARTIFACT_NAME="$LABEL.dump.age"
@@ -241,13 +248,13 @@ printf '%s  %s\n' "$DIGEST" "$ARTIFACT_NAME" > "$WORK/$ARTIFACT_NAME.sha256"
 cat > "$WORK/metadata.txt" <<EOF
 label=$LABEL
 created_at_utc=$STAMP
-database=$PGDATABASE
+database=$DATABASE_NAME
 server_version_num=$SERVER_VERSION
 archive_format=postgresql_custom
 encryption=$ENCRYPTION
 sha256=$DIGEST
-pg_dump_version=$(pg_dump --version)
-pg_restore_version=$(pg_restore --version)
+pg_dump_version=$DUMP_CLIENT_VERSION
+pg_restore_version=$RESTORE_CLIENT_VERSION
 EOF
 chmod 0600 "$WORK/$ARTIFACT_NAME" "$WORK/$ARTIFACT_NAME.sha256" "$WORK/metadata.txt"
 
