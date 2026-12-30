@@ -239,6 +239,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Verify immutable image policy and audited Compose source scope
+        run: python3 scripts/image-supply-chain-test.py -q
       - name: Validate deployment shell syntax
         run: |
           set -Eeuo pipefail
@@ -363,11 +365,36 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: potapoff-backend-predeploy:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
+          format: json
+          exit-code: "0"
+          ignore-unfixed: false
+          trivy-config: security/audit/image-trivy-empty.yaml
+          trivyignores: security/audit/image-vulnerability-empty.ignore
+          version: v0.70.0
           vuln-type: "os,library"
-          severity: "HIGH,CRITICAL"
+          severity: "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+          scanners: vuln
+          output: ${{ runner.temp }}/potapoff-backend-predeploy-trivy-raw.json
+      - name: Enforce exact-image vulnerability policy (potapoff-backend-predeploy)
+        working-directory: .
+        run: |
+          python3 scripts/image-supply-chain.py verify-report \
+            --image "potapoff-backend-predeploy:${{ github.sha }}" \
+            --report "${{ runner.temp }}/potapoff-backend-predeploy-trivy-raw.json" \
+            --exceptions security/audit/image-vulnerability-exceptions.json \
+            --receipt "${{ runner.temp }}/potapoff-backend-predeploy-vulnerabilities-receipt.json"
+      - name: Preserve sanitized vulnerability inventory (potapoff-backend-predeploy)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: potapoff-backend-predeploy-vulnerability-inventory
+          path: ${{ runner.temp }}/potapoff-backend-predeploy-vulnerabilities-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove raw scanner metadata (potapoff-backend-predeploy)
+        if: always()
+        shell: bash
+        run: rm -f -- "${{ runner.temp }}/potapoff-backend-predeploy-trivy-raw.json"
       - name: Build frontend production image
         run: |
           docker build --pull \
@@ -385,11 +412,36 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: potapoff-frontend-predeploy:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
+          format: json
+          exit-code: "0"
+          ignore-unfixed: false
+          trivy-config: security/audit/image-trivy-empty.yaml
+          trivyignores: security/audit/image-vulnerability-empty.ignore
+          version: v0.70.0
           vuln-type: "os,library"
-          severity: "HIGH,CRITICAL"
+          severity: "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+          scanners: vuln
+          output: ${{ runner.temp }}/potapoff-frontend-predeploy-trivy-raw.json
+      - name: Enforce exact-image vulnerability policy (potapoff-frontend-predeploy)
+        working-directory: .
+        run: |
+          python3 scripts/image-supply-chain.py verify-report \
+            --image "potapoff-frontend-predeploy:${{ github.sha }}" \
+            --report "${{ runner.temp }}/potapoff-frontend-predeploy-trivy-raw.json" \
+            --exceptions security/audit/image-vulnerability-exceptions.json \
+            --receipt "${{ runner.temp }}/potapoff-frontend-predeploy-vulnerabilities-receipt.json"
+      - name: Preserve sanitized vulnerability inventory (potapoff-frontend-predeploy)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: potapoff-frontend-predeploy-vulnerability-inventory
+          path: ${{ runner.temp }}/potapoff-frontend-predeploy-vulnerabilities-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove raw scanner metadata (potapoff-frontend-predeploy)
+        if: always()
+        shell: bash
+        run: rm -f -- "${{ runner.temp }}/potapoff-frontend-predeploy-trivy-raw.json"
       - name: Build Telegram bot production image
         run: |
           docker build --pull \
@@ -400,11 +452,36 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: potapoff-telegram-bot-predeploy:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
+          format: json
+          exit-code: "0"
+          ignore-unfixed: false
+          trivy-config: security/audit/image-trivy-empty.yaml
+          trivyignores: security/audit/image-vulnerability-empty.ignore
+          version: v0.70.0
           vuln-type: "os,library"
-          severity: "HIGH,CRITICAL"
+          severity: "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+          scanners: vuln
+          output: ${{ runner.temp }}/potapoff-telegram-bot-predeploy-trivy-raw.json
+      - name: Enforce exact-image vulnerability policy (potapoff-telegram-bot-predeploy)
+        working-directory: .
+        run: |
+          python3 scripts/image-supply-chain.py verify-report \
+            --image "potapoff-telegram-bot-predeploy:${{ github.sha }}" \
+            --report "${{ runner.temp }}/potapoff-telegram-bot-predeploy-trivy-raw.json" \
+            --exceptions security/audit/image-vulnerability-exceptions.json \
+            --receipt "${{ runner.temp }}/potapoff-telegram-bot-predeploy-vulnerabilities-receipt.json"
+      - name: Preserve sanitized vulnerability inventory (potapoff-telegram-bot-predeploy)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: potapoff-telegram-bot-predeploy-vulnerability-inventory
+          path: ${{ runner.temp }}/potapoff-telegram-bot-predeploy-vulnerabilities-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove raw scanner metadata (potapoff-telegram-bot-predeploy)
+        if: always()
+        shell: bash
+        run: rm -f -- "${{ runner.temp }}/potapoff-telegram-bot-predeploy-trivy-raw.json"
       - name: Verify Telegram bot final image runtime and non-root identity
         run: |
           image="potapoff-telegram-bot-predeploy:${{ github.sha }}"

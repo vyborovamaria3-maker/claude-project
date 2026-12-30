@@ -175,12 +175,36 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: potapoff-control-center:${{ github.sha }}
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
+          format: json
+          exit-code: "0"
+          ignore-unfixed: false
+          trivy-config: security/audit/image-trivy-empty.yaml
+          trivyignores: security/audit/image-vulnerability-empty.ignore
+          version: v0.70.0
           vuln-type: "os,library"
-          severity: "HIGH,CRITICAL"
-
+          severity: "UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL"
+          scanners: vuln
+          output: ${{ runner.temp }}/potapoff-control-center-trivy-raw.json
+      - name: Enforce exact-image vulnerability policy (potapoff-control-center)
+        working-directory: .
+        run: |
+          python3 scripts/image-supply-chain.py verify-report \
+            --image "potapoff-control-center:${{ github.sha }}" \
+            --report "${{ runner.temp }}/potapoff-control-center-trivy-raw.json" \
+            --exceptions security/audit/image-vulnerability-exceptions.json \
+            --receipt "${{ runner.temp }}/potapoff-control-center-vulnerabilities-receipt.json"
+      - name: Preserve sanitized vulnerability inventory (potapoff-control-center)
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: potapoff-control-center-vulnerability-inventory
+          path: ${{ runner.temp }}/potapoff-control-center-vulnerabilities-receipt.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove raw scanner metadata (potapoff-control-center)
+        if: always()
+        shell: bash
+        run: rm -f -- "${{ runner.temp }}/potapoff-control-center-trivy-raw.json"
       - name: Scan repository for secrets and misconfigurations
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
