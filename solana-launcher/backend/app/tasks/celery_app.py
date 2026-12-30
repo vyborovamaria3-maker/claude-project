@@ -32,6 +32,7 @@ celery_app = Celery(
         "app.tasks.etl",
         "app.tasks.intelligence",
         "app.tasks.kols",
+        "app.tasks.periodic",
     ],
 )
 
@@ -53,6 +54,9 @@ celery_app.conf.update(
     task_reject_on_worker_lost=False,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
+    broker_connection_timeout=3,
+    broker_transport_options={"confirm_publish": True},
+    beat_scheduler="app.tasks.periodic_scheduler:DatabaseScheduler",
     task_publish_retry=True,
     task_publish_retry_policy={
         "max_retries": 3,

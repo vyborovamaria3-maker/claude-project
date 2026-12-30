@@ -19,6 +19,7 @@ from uuid import uuid4
 import pytest
 from app.db.base import Base
 from app.models.analytics import Token, Wallet, WalletLink, WalletTrade
+from app.models.periodic_run import PeriodicRun
 from celery import Celery
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -89,7 +90,7 @@ async def test_real_broker_worker_crash_duplicate_delivery_and_retry(tmp_path):
                 if result:
                     return result
             except Exception as error:
-                last_error = type(error).__name__
+                last_error = type(error).__name__ + str(getattr(error, "code", ""))
             await asyncio.sleep(0.2)
         pytest.fail("Owned recovery fixture did not reach the expected state (" + last_error + ")")
 
@@ -317,6 +318,108 @@ async def test_real_broker_worker_crash_duplicate_delivery_and_retry(tmp_path):
             assert link.shared_tokens_count == 1
             assert link.similarity_score == 1
         assert running.poll() is None
+        # Two actual Beat processes share one PostgreSQL-fenced publisher.
+        # Use the real application/scheduler with only the local projection in
+        # the fixture schedule, preventing any external provider request.
+        fixture_module = tmp_path / "periodic_fixture.py"
+        fixture_module.write_text(
+            "from app.tasks.celery_app import celery_app\n"
+            "celery_app.conf.beat_schedule = {'fixture-links': "
+            "{'task': 'app.tasks.etl.refresh_links', 'schedule': 86400}}\n"
+            "celery_app.conf.periodic_redelivery_seconds = 5\n",
+            encoding="utf-8",
+        )
+        beat_env = {**env, "PYTHONPATH": str(tmp_path) + os.pathsep + str(Path.cwd())}
+
+        def beat():
+            path = tmp_path / f"beat-{len(workers)}.log"
+            worker_logs.append(path)
+            with path.open("wb") as output:
+                process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "celery",
+                        "-A",
+                        "periodic_fixture:celery_app",
+                        "beat",
+                        "--loglevel=INFO",
+                    ],
+                    cwd=Path(__file__).resolve().parents[1],
+                    env=beat_env,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                )
+            workers.append(process)
+            return process
+
+        async def done():
+            async with factory() as session:
+                return (await session.scalars(select(PeriodicRun))).all()
+
+        beats = [beat(), beat()]
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            ledger = await done()
+            if ledger and all(row.status == "done" for row in ledger):
+                break
+            await asyncio.sleep(0.2)
+        else:
+            pytest.fail("Actual Beat did not complete the authoritative projection run")
+        assert len(ledger) == 1
+        key = ledger[0].key
+        assert ledger[0].dispatches == 1
+        duplicate = app.send_task(
+            "app.tasks.periodic.execute", args=[key], task_id=key, ignore_result=True
+        )
+        results.append(duplicate)
+        await until(lambda: queue().get("messages") == 0)
+        for process in [*beats, running]:
+            process.kill()
+            process.wait(timeout=10)
+        # The completed key survives Beat replacement and Redis loss. Seed a
+        # pending run from a missed UTC slot, then deliberately destroy ONLY this
+        # owned fixture queue to exercise recovery beyond ordinary restart.
+        async with factory() as session:
+            from datetime import timedelta
+
+            from app.services.periodic_work import run_key
+
+            slot = ledger[0].scheduled_for - timedelta(days=1)
+            next_key = run_key(task, slot)
+            session.add(PeriodicRun(key=next_key, task_name=task, scheduled_for=slot))
+            await session.commit()
+        publisher = beat()
+        await until(lambda: queue().get("messages_ready", 0) >= 1)
+        publisher.kill()
+        publisher.wait(timeout=10)
+        owned(rabbit)
+        request = urllib.request.Request(management + "/api/queues/%2F/celery", method="DELETE")
+        request.add_header(
+            "Authorization", "Basic " + base64.b64encode(b"fixture:fixture-only").decode()
+        )
+
+        def destroy_fixture_queue():
+            with urllib.request.urlopen(request, timeout=5) as response:
+                assert response.status == 204
+
+        await asyncio.to_thread(destroy_fixture_queue)
+        replacement = beat()
+        running = worker()
+        deadline = time.monotonic() + 40
+        while time.monotonic() < deadline:
+            ledger = await done()
+            if len(ledger) == 2 and all(row.status == "done" for row in ledger):
+                break
+            await asyncio.sleep(0.2)
+        else:
+            pytest.fail("Outbox did not reconstruct lost fixture queue work")
+        recovered = next(row for row in ledger if row.key == next_key)
+        assert recovered.dispatches >= 2
+        assert replacement.poll() is None and running.poll() is None
+        async with factory() as session:
+            link = (await session.scalars(select(WalletLink))).one()
+            assert link.shared_tokens_count == 1 and link.similarity_score == 1
     finally:
         # AsyncResult finalizers unsubscribe. Detach while tearing down this
         # deliberately discarded fixture so GC never reconnects after removal.
