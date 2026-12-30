@@ -85,7 +85,7 @@ else
   python3 - <<'PY'
 import os
 password = os.environ["BACKUP_DATABASE_PASSWORD"]
-if "\\n" in password or "\\r" in password:
+if chr(10) in password or chr(13) in password:
     raise SystemExit("Newlines are not supported in BACKUP_DATABASE_PASSWORD")
 PY
   command -v docker >/dev/null 2>&1 || { echo "docker is required for Compose mode" >&2; exit 1; }
