@@ -91,7 +91,7 @@ async def invoke(session: AsyncSession, task: str) -> dict:
     raise ValueError("Operation is outside the periodic allowlist")
 
 
-async def execute(session: AsyncSession, key: str) -> dict:
+async def execute(session: AsyncSession, key: str, attempt: int | None = None) -> dict:
     # Read identity, then acquire locks in one order across direct and periodic
     # workers. Refresh the row after waiting, including cached ORM instances.
     task = await session.scalar(select(PeriodicRun.task_name).where(PeriodicRun.key == key))
@@ -118,6 +118,15 @@ async def execute(session: AsyncSession, key: str) -> dict:
         raise ValueError("Periodic work is not due")
     if row.status != "pending":
         return {"state": row.status, "deduplicated": True, "result": row.result}
+    # Delivery itself proves this generation reached the broker, even when
+    # the publisher lost the confirmation or its transaction rolled back.
+    # Older and duplicate deliveries never advance the counter twice.
+    if attempt is not None:
+        if type(attempt) is not int or not 1 <= attempt <= min(MAX_DISPATCHES, row.dispatches + 1):
+            raise ValueError("Invalid periodic dispatch generation")
+        if attempt > row.dispatches:
+            row.dispatches = attempt
+            row.last_dispatched_at = now
     result = await invoke(session, task)
     row.result = result
     row.status = "done"
@@ -130,7 +139,7 @@ async def execute(session: AsyncSession, key: str) -> dict:
 async def reconcile(
     factory: async_sessionmaker[AsyncSession],
     entries: Mapping[str, Any],
-    publish: Callable[[str], Awaitable[None]],
+    publish: Callable[[str, int], Awaitable[None]],
     *,
     resend_seconds: float = 120,
 ) -> dict[str, int]:
@@ -162,38 +171,44 @@ async def reconcile(
                     session.add(PeriodicRun(key=key, task_name=task, scheduled_for=slot))
                     created += 1
             await session.commit()
-        async with factory() as session:
-            rows = (
-                await session.scalars(
+        due = (
+            PeriodicRun.status == "pending",
+            PeriodicRun.scheduled_for <= now,
+            PeriodicRun.task_name.in_(intervals),
+            PeriodicRun.last_dispatched_at.is_(None)
+            | (PeriodicRun.last_dispatched_at <= now - timedelta(seconds=resend_seconds)),
+        )
+        keys = (
+            await leader.scalars(
+                select(PeriodicRun.key)
+                .where(*due)
+                .order_by(PeriodicRun.scheduled_for, PeriodicRun.key)
+                .limit(25)
+            )
+        ).all()
+        # A later broker failure must not roll back an earlier confirmation.
+        # Recheck eligibility under the row lock after each network round trip.
+        for key in keys:
+            async with factory.begin() as session:
+                row = await session.scalar(
                     select(PeriodicRun)
-                    .where(
-                        PeriodicRun.status == "pending",
-                        PeriodicRun.scheduled_for <= now,
-                        PeriodicRun.task_name.in_(intervals),
-                        (PeriodicRun.last_dispatched_at.is_(None))
-                        | (
-                            PeriodicRun.last_dispatched_at
-                            <= now - timedelta(seconds=resend_seconds)
-                        ),
-                    )
-                    .order_by(PeriodicRun.scheduled_for)
-                    .limit(25)
+                    .where(PeriodicRun.key == key, *due)
                     .with_for_update(skip_locked=True)
                 )
-            ).all()
-            for row in rows:
+                if row is None:
+                    continue
                 if row.dispatches >= MAX_DISPATCHES:
                     row.status = "blocked"
                     blocked += 1
                     continue
-                await publish(row.key)
+                await publish(row.key, row.dispatches + 1)
                 row.dispatches += 1
                 row.last_dispatched_at = now
                 published += 1
+        async with factory.begin() as session:
             heartbeat = await session.get(PeriodicHeartbeat, 1)
             if heartbeat is None:
                 session.add(PeriodicHeartbeat(id=1, tick_at=now))
             else:
                 heartbeat.tick_at = now
-            await session.commit()
         return {"leader": 1, "created": created, "published": published, "blocked": blocked}

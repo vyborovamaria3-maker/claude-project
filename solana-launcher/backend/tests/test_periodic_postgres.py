@@ -27,7 +27,8 @@ async def test_duplicate_workers_commit_one_metric_and_completion(pg_factory, mo
         await session.commit()
     keys = []
 
-    async def publish(key):
+    async def publish(key, attempt):
+        assert attempt == 1
         keys.append(key)
 
     entries = {"metrics": {"task": OPERATIONS[1], "schedule": 86400}}
@@ -51,7 +52,8 @@ async def test_scheduler_fencing_intent_and_bounded_reconciliation(pg_factory):
     entries = {"links": {"task": OPERATIONS[2], "schedule": 86400}}
     published = []
 
-    async def publish(key):
+    async def publish(key, attempt):
+        assert attempt == len(published) + 1
         published.append(key)
 
     async with pg_factory() as leader:
@@ -59,7 +61,7 @@ async def test_scheduler_fencing_intent_and_bounded_reconciliation(pg_factory):
         assert (await reconcile(pg_factory, entries, publish))["leader"] == 0
     assert not published
 
-    async def lost_broker(key):
+    async def lost_broker(key, attempt):
         raise OSError("synthetic unavailable broker")
 
     with pytest.raises(OSError):
@@ -86,6 +88,38 @@ async def test_scheduler_fencing_intent_and_bounded_reconciliation(pg_factory):
         await session.commit()
     assert (await reconcile(pg_factory, entries, publish))["blocked"] == 1
     assert (await reconcile(pg_factory, entries, publish))["created"] == 0
+
+
+@pytest.mark.asyncio
+async def test_confirm_lost_after_delivery_keeps_earlier_sends_and_reconciles_receipt(pg_factory):
+    entries = {
+        "links": {"task": OPERATIONS[2], "schedule": 86400},
+        "jobs": {"task": OPERATIONS[3], "schedule": 86400},
+    }
+    sent = []
+
+    async def publish(key, attempt):
+        sent.append((key, attempt))
+        if len(sent) == 2:
+            raise OSError("connection closed after RabbitMQ accepted the message")
+
+    with pytest.raises(OSError):
+        await reconcile(pg_factory, entries, publish)
+    assert len(sent) == 2
+    async with pg_factory() as session:
+        assert (await session.get(PeriodicRun, sent[0][0])).dispatches == 1
+        assert (await session.get(PeriodicRun, sent[1][0])).dispatches == 0
+    async with pg_factory.begin() as session:
+        for key, attempt in sent:
+            assert not (await execute(session, key, attempt))["deduplicated"]
+    async with pg_factory.begin() as session:
+        for key, attempt in sent:
+            assert (await execute(session, key, attempt))["deduplicated"]
+            run = await session.get(PeriodicRun, key)
+            assert run.status == "done" and run.dispatches == 1
+            assert run.last_dispatched_at is not None
+    assert (await reconcile(pg_factory, entries, publish))["published"] == 0
+    assert len(sent) == 2
 
 
 @pytest.mark.asyncio

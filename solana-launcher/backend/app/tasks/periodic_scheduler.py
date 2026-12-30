@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 class DatabaseScheduler(Scheduler):
-    def _publish(self, key: str) -> None:
+    def _publish(self, key: str, attempt: int) -> None:
         options = {
             **self.app.conf.broker_transport_options,
             "read_timeout": 5,
@@ -24,6 +24,7 @@ class DatabaseScheduler(Scheduler):
             result = self.app.send_task(
                 TASK,
                 args=[key],
+                kwargs={"attempt": attempt},
                 task_id=key,
                 delivery_mode=2,
                 retry=False,
@@ -41,11 +42,11 @@ class DatabaseScheduler(Scheduler):
         engine, factory = create_engine_and_sessionmaker(get_settings())
         try:
 
-            async def publish(key: str) -> None:
+            async def publish(key: str, attempt: int) -> None:
                 # Keep bounded transport I/O off the database event loop.
                 # A confirmed message may be repeated after a DB commit failure.
                 # Completion deduplication belongs to PostgreSQL, never Redis.
-                await asyncio.to_thread(self._publish, key)
+                await asyncio.to_thread(self._publish, key, attempt)
 
             return await reconcile(
                 factory,
@@ -63,5 +64,11 @@ class DatabaseScheduler(Scheduler):
                 logger.info("Periodic dispatch summary %s", result)
         except Exception as error:
             # Broker/database exception strings may include credentials.
-            logger.error("Periodic scheduling failed (%s)", type(error).__name__)
+            cause = error.__cause__ or error
+            logger.error(
+                "Periodic scheduling failed (%s, cause=%s, errno=%s)",
+                type(error).__name__,
+                type(cause).__name__,
+                cause.errno if isinstance(cause, OSError) else None,
+            )
         return 5.0

@@ -17,7 +17,12 @@ PostgreSQL transaction advisory lock `(21804, 3)` admits one publisher tick
 across multiple Beat processes. Intent is committed before broker publication.
 The message is persistent and publisher confirmation is enabled. Failure after
 publish but before recording dispatch can duplicate the message. The database
-ledger, rather than its Celery task ID, suppresses duplicate business writes.
+ledger suppresses duplicate business writes. Each confirmed publication commits
+separately so a later error cannot roll back earlier confirmations. A worker
+can also prove receipt of a dispatch when the publisher loses its confirmation.
+It records the generation atomically with completion. Retransmission of that
+generation cannot double count. The counter tracks confirmed or received
+generations and cannot measure unobserved transport attempts.
 
 Keys are `periodic-v1:<task-name>:<UTC-interval-start-epoch>`. At most one
 unfinished run is created for each operation. After downtime, missing intervals
@@ -48,7 +53,7 @@ Beat polls every five seconds. Pending rows not locked by a running worker are
 eligible for republication after 120 seconds. A live transaction is never
 stolen because of elapsed time. A dead worker releases its PostgreSQL row lock,
 allowing redelivery or reconstruction from the ledger after broker loss.
-After ten confirmed dispatch attempts without completion, the row becomes
+After ten confirmed dispatch generations without completion, the row becomes
 blocked and further intervals for that operation stop. This bound counts
 dispatches, not proven execution attempts. Operators must investigate worker
 health, queue backlog, provider/configuration failures and transaction locks
@@ -77,6 +82,10 @@ still exist. Automatic ledger deletion is deliberately absent. Review growth
 and establish retention jointly with queue/message retention before pruning.
 
 ## Verified fixture evidence
+
+Each ETL invocation uses its own async Redis pool and closes it before its
+event loop exits. The Docker regression reuses one process across multiple
+event loops, including a failed invocation, against the isolated Redis server.
 
 All seven operations pass real-service completion, duplicate and rollback
 tests with synthetic data and stubbed read-only providers. Real PostgreSQL

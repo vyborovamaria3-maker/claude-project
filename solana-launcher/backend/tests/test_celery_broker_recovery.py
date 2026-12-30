@@ -413,6 +413,17 @@ assert asyncio.run(read_json_cache("cache-fixture")) is None
             await session.commit()
         publisher = beat()
         await until(lambda: queue().get("messages_ready", 0) >= 1)
+        # Broker management may expose a ready message before the publisher
+        # commits. This scenario specifically destroys a confirmed delivery.
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            snapshot = next(row for row in await done() if row.key == next_key)
+            if snapshot.dispatches >= 1:
+                break
+            await asyncio.sleep(0.2)
+        else:
+            pytest.fail("Fixture broker did not confirm the queued work before queue loss")
+        assert snapshot.status == "pending"
         publisher.kill()
         publisher.wait(timeout=10)
         owned(rabbit)
@@ -437,7 +448,7 @@ assert asyncio.run(read_json_cache("cache-fixture")) is None
         else:
             pytest.fail("Outbox did not reconstruct lost fixture queue work")
         recovered = next(row for row in ledger if row.key == next_key)
-        assert recovered.dispatches >= 2
+        assert recovered.dispatches > snapshot.dispatches >= 1
         assert replacement.poll() is None and running.poll() is None
         async with factory() as session:
             link = (await session.scalars(select(WalletLink))).one()
