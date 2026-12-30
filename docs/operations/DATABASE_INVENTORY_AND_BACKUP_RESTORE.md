@@ -141,7 +141,11 @@ The wrapper does not decrypt archives, prove encryption provenance, or connect t
 | Central four-artifact bundle local verifier | Implemented in code; live execution not established |
 | Independent encrypted off-host copy | NOT VERIFIED |
 | Independent off-host restore | NOT RUN |
-| DB-04/08/09 backup/restore tooling and synthetic PostgreSQL fixtures | IMPLEMENTED IN CODE / CI; live target and off-host restore NOT VERIFIED |\n| DB-05/06 existing backup/restore scripts and synthetic CI | CODE-LEVEL EVIDENCE; schedule, encrypted off-host and live restore NOT VERIFIED |\n| DB-11/12 optional/demo SQLite backup and restore | NOT VERIFIED |\n| Launcher/Memecoin/SolSub Redis RDB tooling and synthetic private-port restore fixture | IMPLEMENTED IN CODE / CI; production schedule and live off-host restore NOT VERIFIED |\n| RabbitMQ durable-message backup/replay | NOT VERIFIED |
+| DB-04/08/09 backup/restore tooling and synthetic PostgreSQL fixtures | IMPLEMENTED IN CODE / CI; live target and off-host restore NOT VERIFIED |
+| DB-05/06 existing backup/restore scripts and synthetic CI | CODE-LEVEL EVIDENCE; schedule, encrypted off-host and live restore NOT VERIFIED |
+| DB-11/12 optional/demo SQLite backup and restore | NOT VERIFIED |
+| Launcher/Memecoin/SolSub Redis RDB tooling and synthetic private-port restore fixture | IMPLEMENTED IN CODE / CI; production schedule and live off-host restore NOT VERIFIED |
+| RabbitMQ durable-message backup/replay | NOT VERIFIED |
 | Application/worker and credential recovery | NOT RUN |
 | Measured per-store RPO / end-to-end RTO | NOT MEASURED |
 | Independent operator sign-off | PENDING |
