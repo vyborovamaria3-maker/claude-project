@@ -1,0 +1,219 @@
+name: PostgreSQL backup and isolated restore
+
+on:
+  pull_request:
+    paths:
+      - "scripts/postgres-backup.sh"
+      - "scripts/postgres-restore-check.sh"
+      - "memecoin-intelligence/scripts/backup-postgres.sh"
+      - "memecoin-intelligence/scripts/restore-check-postgres.sh"
+      - "memecoin-intelligence/package.json"
+      - "solana-subscription-service/scripts/backup-postgres.sh"
+      - "solana-subscription-service/scripts/restore-check-postgres.sh"
+      - "solana-subscription-service/package.json"
+      - "intelligence/scripts/backup-postgres.sh"
+      - "intelligence/scripts/restore-check-postgres.sh"
+      - "intelligence/package.json"
+      - ".github/workflows/database-backup-restore-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "scripts/postgres-backup.sh"
+      - "scripts/postgres-restore-check.sh"
+      - "memecoin-intelligence/scripts/backup-postgres.sh"
+      - "memecoin-intelligence/scripts/restore-check-postgres.sh"
+      - "memecoin-intelligence/package.json"
+      - "solana-subscription-service/scripts/backup-postgres.sh"
+      - "solana-subscription-service/scripts/restore-check-postgres.sh"
+      - "solana-subscription-service/package.json"
+      - "intelligence/scripts/backup-postgres.sh"
+      - "intelligence/scripts/restore-check-postgres.sh"
+      - "intelligence/package.json"
+      - ".github/workflows/database-backup-restore-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-backup-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: backup_ci
+          POSTGRES_USER: backup_ci
+          POSTGRES_PASSWORD: ci-only-backup-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U backup_ci -d backup_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
+      PGUSER: backup_ci
+      PGPASSWORD: ci-only-backup-password
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install PostgreSQL, age and Rclone tools
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client-16 age rclone
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          pg_dump --version | grep -Eq ' 16[.]'
+          pg_restore --version | grep -Eq ' 16[.]'
+          age --version
+          rclone version | head -n 1
+          bash -n scripts/postgres-backup.sh scripts/postgres-restore-check.sh
+          bash -n memecoin-intelligence/scripts/backup-postgres.sh memecoin-intelligence/scripts/restore-check-postgres.sh
+          bash -n solana-subscription-service/scripts/backup-postgres.sh solana-subscription-service/scripts/restore-check-postgres.sh
+          bash -n intelligence/scripts/backup-postgres.sh intelligence/scripts/restore-check-postgres.sh
+
+      - name: Prepare isolated fixtures and age identity
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          for db in memecoin_ci solsub_ci node_intelligence_ci; do
+            createdb "$db"
+            psql --no-password -X -v ON_ERROR_STOP=1 --dbname="$db" <<SQL
+          CREATE TABLE public.backup_restore_fixture (
+            id text PRIMARY KEY,
+            marker text NOT NULL
+          );
+          INSERT INTO public.backup_restore_fixture(id, marker)
+          VALUES ('$db', 'restored-from-$db');
+          SQL
+          done
+          age-keygen -o "$RUNNER_TEMP/age.identity" >/dev/null 2>&1
+          chmod 0600 "$RUNNER_TEMP/age.identity"
+          recipient="$(sed -n 's/^# public key: //p' "$RUNNER_TEMP/age.identity" | head -n 1)"
+          test -n "$recipient"
+          echo "AGE_TEST_RECIPIENT=$recipient" >> "$GITHUB_ENV"
+
+      - name: Memecoin backup and isolated restore
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/memecoin_ci"
+          export BACKUP_DIR="$RUNNER_TEMP/memecoin-backups"
+          unset AGE_RECIPIENT RCLONE_REMOTE || true
+          archive="$(bash memecoin-intelligence/scripts/backup-postgres.sh)"
+          test -s "$archive"
+          test -s "$archive.sha256"
+          test "$(stat -c '%a' "$(dirname "$archive")")" = "700"
+          test "$(stat -c '%a' "$archive")" = "600"
+          cat > "$RUNNER_TEMP/assert-memecoin.sql" <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM public.backup_restore_fixture
+              WHERE id = 'memecoin_ci' AND marker = 'restored-from-memecoin_ci'
+            ) THEN
+              RAISE EXCEPTION 'Memecoin fixture row was not restored';
+            END IF;
+          END
+          $$;
+          SQL
+          RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-memecoin.sql" \
+            bash memecoin-intelligence/scripts/restore-check-postgres.sh "$archive"
+
+      - name: SolSub encrypted remote-copy and isolated restore
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/solsub_ci"
+          export BACKUP_DIR="$RUNNER_TEMP/solsub-backups"
+          export AGE_RECIPIENT="$AGE_TEST_RECIPIENT"
+          export RCLONE_REMOTE="$RUNNER_TEMP/offhost-copy-fixture"
+          archive="$(bash solana-subscription-service/scripts/backup-postgres.sh)"
+          bundle="$(basename "$(dirname "$archive")")"
+          remote_archive="$RCLONE_REMOTE/$bundle/$(basename "$archive")"
+          test -s "$remote_archive"
+          test -s "$remote_archive.sha256"
+          cmp -- "$archive" "$remote_archive"
+          cmp -- "$archive.sha256" "$remote_archive.sha256"
+          cat > "$RUNNER_TEMP/assert-solsub.sql" <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM public.backup_restore_fixture
+              WHERE id = 'solsub_ci' AND marker = 'restored-from-solsub_ci'
+            ) THEN
+              RAISE EXCEPTION 'SolSub fixture row was not restored';
+            END IF;
+          END
+          $$;
+          SQL
+          AGE_IDENTITY_FILE="$RUNNER_TEMP/age.identity" \
+          RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-solsub.sql" \
+            bash solana-subscription-service/scripts/restore-check-postgres.sh "$remote_archive"
+
+          # A modified payload with a correctly named but stale digest must fail
+          # before Docker is contacted or a restore container is created.
+          corrupt="$RUNNER_TEMP/tampered.dump.age"
+          cp -- "$remote_archive" "$corrupt"
+          digest="$(awk '{print $1}' "$remote_archive.sha256")"
+          printf '%s  %s\n' "$digest" "$(basename "$corrupt")" > "$corrupt.sha256"
+          printf 'tamper' >> "$corrupt"
+          if AGE_IDENTITY_FILE="$RUNNER_TEMP/age.identity" \
+            bash scripts/postgres-restore-check.sh "$corrupt"; then
+            echo "ERROR: tampered encrypted archive passed checksum verification" >&2
+            exit 1
+          fi
+
+          missing="$RUNNER_TEMP/missing-sidecar.dump.age"
+          cp -- "$remote_archive" "$missing"
+          if AGE_IDENTITY_FILE="$RUNNER_TEMP/age.identity" \
+            bash scripts/postgres-restore-check.sh "$missing"; then
+            echo "ERROR: archive without a checksum sidecar was accepted" >&2
+            exit 1
+          fi
+
+      - name: Node Intelligence PostgreSQL backup and isolated restore
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/node_intelligence_ci"
+          export BACKUP_DIR="$RUNNER_TEMP/node-intelligence-backups"
+          unset AGE_RECIPIENT RCLONE_REMOTE || true
+          archive="$(bash intelligence/scripts/backup-postgres.sh)"
+          cat > "$RUNNER_TEMP/assert-node-intelligence.sql" <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (
+              SELECT 1 FROM public.backup_restore_fixture
+              WHERE id = 'node_intelligence_ci'
+                AND marker = 'restored-from-node_intelligence_ci'
+            ) THEN
+              RAISE EXCEPTION 'Node Intelligence fixture row was not restored';
+            END IF;
+          END
+          $$;
+          SQL
+          RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-node-intelligence.sql" \
+            bash intelligence/scripts/restore-check-postgres.sh "$archive"
+
+      - name: Reject remote publication without age encryption
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          export BACKUP_DATABASE_URL="postgresql://backup_ci:ci-only-backup-password@127.0.0.1:5432/memecoin_ci"
+          export BACKUP_DIR="$RUNNER_TEMP/rejected-backup"
+          export RCLONE_REMOTE="$RUNNER_TEMP/should-not-upload"
+          unset AGE_RECIPIENT || true
+          if bash memecoin-intelligence/scripts/backup-postgres.sh; then
+            echo "ERROR: plaintext remote backup was not rejected" >&2
+            exit 1
+          fi
+          test ! -e "$RCLONE_REMOTE"
