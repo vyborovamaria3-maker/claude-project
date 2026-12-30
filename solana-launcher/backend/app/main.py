@@ -1,7 +1,8 @@
+import asyncio
 import hmac
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from redis.asyncio import Redis
@@ -125,9 +126,19 @@ def create_app(
 
     @app.get("/ready", response_model=Message)
     async def root_ready(request: Request) -> Message:
-        sessionmaker = request.app.state.sessionmaker
-        async with sessionmaker() as session:
-            await session.execute(text("SELECT 1"))
+        state = request.app.state
+        try:
+            async with asyncio.timeout(5):
+                async with state.sessionmaker() as session:
+                    await session.execute(text("SELECT 1"))
+                # Production authentication requires a shared rate limiter.
+                # Development may run with the in-memory fallback.
+                if state.settings.environment.strip().lower() in {"production", "prod"}:
+                    if state.redis is None or not await state.redis.ping():
+                        raise RuntimeError("Shared rate limiter unavailable")
+        except Exception:
+            # Driver errors can include connection details and credentials.
+            raise HTTPException(status_code=503, detail="not ready") from None
         return Message(detail="ready")
 
     return app

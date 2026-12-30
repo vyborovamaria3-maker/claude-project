@@ -16,10 +16,28 @@ values. The signing key is also excluded from the model field representation.
 Seven focused worker/config tests passed. Ruff and mypy are required for the
 backend, and the actual broker recovery job includes the worker probe.
 
-This does not certify Beat singleton, autoscaling, full load behavior or
-readiness of unverified profiles. Production activation remains blocked on the
-documented release gates and independent recovery.
+The API's production Compose healthcheck now calls `/ready`. Production
+readiness requires a PostgreSQL query and a Redis ping within a shared
+five-second budget. The curl deadline is seven seconds. Both are provisional
+until deployment latency is measured. A failure returns a generic 503.
+`/health` remains a liveness check. Development keeps its in-memory limiter.
+Health status gates startup and monitoring. Docker does not automatically
+restart an unhealthy container on the basis of this probe alone.
 
-Rollback reverts the probe, Compose health/grace settings and validation
-formatting commit together. Restart only the reviewed worker instance after
-checking in-flight tasks. There is no migration or production data rewrite.
+Run `RUN_READY_STACK_TESTS=1 pytest -q tests/test_ready_stack.py` in a clean
+backend checkout without a local .env. The test generates a temporary TLS
+identity, migrates disposable PostgreSQL up, down one ledger revision and up
+again, and starts the production-mode API on loopback. Stopping each owned
+store in turn produced 503 on readiness, 200 on liveness, then 200 on
+readiness after recovery in the same process. The test removes its containers
+and anonymous volumes. Never downgrade a populated production ledger this way.
+
+Beat contention and replacement are covered separately in broker recovery CI.
+Autoscaling, load behavior and other deployment profiles still need evidence.
+Production activation remains blocked on the release gates and independent recovery.
+
+Roll back the API probe and its Compose check together. A liveness-only check
+requires independent monitoring of both stores. To roll back the worker changes,
+revert its probe, Compose health/grace settings and validation formatting.
+Restart only the reviewed worker after checking in-flight tasks. Neither probe
+requires a schema rollback or production data rewrite.

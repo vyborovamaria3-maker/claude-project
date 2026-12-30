@@ -26,6 +26,13 @@ jobs:
           python-version: "3.11"
       - name: Install backend
         run: python -m pip install -e "solana-launcher/backend[dev]"
+      - name: Exercise TLS readiness through PostgreSQL and Redis outages
+        working-directory: solana-launcher/backend
+        env:
+          RUN_READY_STACK_TESTS: "1"
+        run: |
+          python -m ruff check app/main.py tests/test_ready_stack.py tests/test_health.py
+          pytest -q tests/test_ready_stack.py tests/test_health.py
       - name: Check delivery policy and actual recovery
         working-directory: solana-launcher/backend
         run: |
