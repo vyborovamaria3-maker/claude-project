@@ -149,24 +149,24 @@ export REDIS_BACKUP_PASSWORD="$(< /run/secrets/memecoin_redis_password)"
 export AGE_RECIPIENT="<age-public-recipient>"
 export RCLONE_REMOTE="<independently-managed-rclone-remote>"
 export BACKUP_DIR="/var/backups/potapoff/memecoin-redis"
-ARCHIVE="$(npm run --silent db:redis:backup)"
+ARCHIVE_MEMECOIN="$(npm run --silent db:redis:backup)"
 
 # SolSub Redis: separate password, staging directory and bundle.
 cd ../solana-subscription-service
 export REDIS_BACKUP_PASSWORD="$(< /run/secrets/solsub_redis_password)"
 export BACKUP_DIR="/var/backups/potapoff/solsub-redis"
-ARCHIVE="$(npm run --silent db:redis:backup)"
+ARCHIVE_SOLSUB="$(npm run --silent db:redis:backup)"
 
 # Main Solana Launcher Redis, if that Compose stack is deployed.
 cd ../solana-launcher
 export REDIS_BACKUP_PASSWORD="$(< /run/secrets/launcher_redis_password)"
 export BACKUP_DIR="/var/backups/potapoff/launcher-redis"
-ARCHIVE="$(npm run --silent redis:backup)"
+ARCHIVE_LAUNCHER="$(npm run --silent redis:backup)"
 ```
 
 The wrappers select their production Compose file and `redis` service. They work without a published Redis host port. The password is passed to the container over stdin and exposed to `redis-cli` through `REDISCLI_AUTH`, not a command-line password argument. The temporary RDB file is created inside the Redis container's `/tmp`, checked with `redis-check-rdb`, streamed to the host and removed on normal exit.
 
-Download the exact RDB and its sidecar from the remote bundle before restore. Use the same Redis 7 major version (default restore image: `redis:7-alpine`):
+Download the exact RDB and its sidecar from the remote bundle before restore. Select the corresponding `ARCHIVE_MEMECOIN`, `ARCHIVE_SOLSUB` or `ARCHIVE_LAUNCHER` value from the backup step and assign it to `ARCHIVE`. Run the restore command from that same service project directory. Use the same Redis 7 major version (default restore image: `redis:7-alpine`):
 
 ```bash
 bundle="$(basename "$(dirname "$ARCHIVE")")"
