@@ -55,6 +55,10 @@ done
   exit 2
 }
 BACKUP_DATABASE_URL="${BACKUP_DATABASE_URL:-}"
+if [[ -n "$BACKUP_DATABASE_URL" && ( -n "${BACKUP_DATABASE_USER:-}" || -n "${BACKUP_DATABASE_PASSWORD:-}" ) ]]; then
+  echo "Choose one backup mode: BACKUP_DATABASE_URL or Compose credentials, not both." >&2
+  exit 2
+fi
 BACKUP_DIR="${BACKUP_DIR:-./backups}"
 AGE_RECIPIENT="${AGE_RECIPIENT:-}"
 RCLONE_REMOTE="${RCLONE_REMOTE:-}"
