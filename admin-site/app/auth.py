@@ -4,9 +4,10 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import secrets
-import time
 import threading
+import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
 
@@ -61,9 +62,50 @@ def check_admin_password(settings: Settings, username: str, password: str) -> bo
     return hmac.compare_digest(password, settings.admin_password)
 
 
-def issue_session(settings: Settings, username: str) -> str:
+LOCAL_ADMIN_ORIGIN = "https://localhost:28444"
+LOCAL_ADMIN_HOST = "localhost:28444"
+REMEMBER_TTL_SECONDS = 7 * 24 * 60 * 60
+REMEMBER_PENDING_SECONDS = 5 * 60
+
+
+def _flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def remembered_sessions_enabled(settings: Settings) -> bool:
+    """Opt-in LOCAL deployment only; no global or remote-production extension."""
+    return (
+        _flag("ADMIN_LOCAL_REMEMBER_ME")
+        and bool(settings.secure_cookie)
+        and set(settings.allowed_origins) == {LOCAL_ADMIN_ORIGIN}
+        and _flag("ADMIN_REQUIRE_MFA")
+        and _flag("ADMIN_REQUIRE_REAUTH")
+        and os.getenv("ADMIN_SESSION_BIND_USER_AGENT", "true").strip().lower() in {"1", "true", "yes", "on"}
+        and bool(os.getenv("ADMIN_TOTP_SECRET", "").strip())
+    )
+
+
+def _credential_epoch(settings: Settings) -> str:
+    # Bind extended tokens to the current password and MFA configuration using
+    # a keyed MAC; no plaintext credential or unkeyed password hash is in the token.
+    material = json.dumps([
+        settings.admin_username, settings.admin_password_hash or settings.admin_password,
+        os.getenv("ADMIN_TOTP_SECRET", "").strip()
+    ], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return _b64e(hmac.new(settings.session_secret.encode("utf-8"), b"local-admin-remember-v1\0" + material, hashlib.sha256).digest())
+
+
+def issue_session(settings: Settings, username: str, *, remember_mode: str = "") -> str:
     now = int(time.time())
-    payload = {"sub": username, "iat": now, "exp": now + settings.session_ttl_seconds, "nonce": secrets.token_hex(16)}
+    ttl = settings.session_ttl_seconds
+    if remember_mode:
+        if remember_mode not in {"pending", "verified"} or not remembered_sessions_enabled(settings):
+            raise HTTPException(status_code=403, detail="Remembered login is unavailable")
+        ttl = REMEMBER_PENDING_SECONDS if remember_mode == "pending" else REMEMBER_TTL_SECONDS
+    payload = {"sub": username, "iat": now, "exp": now + ttl, "nonce": secrets.token_hex(16)}
+    if remember_mode:
+        payload["remember_mode"] = remember_mode
+        payload["credential_epoch"] = _credential_epoch(settings)
     body = _b64e(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signature = _b64e(hmac.new(settings.session_secret.encode("utf-8"), body.encode("ascii"), hashlib.sha256).digest())
     return f"{body}.{signature}"
@@ -82,7 +124,15 @@ def verify_session(settings: Settings, token: str) -> dict:
         nonce = str(payload.get("nonce", ""))
         if payload.get("sub") != settings.admin_username or expires <= now or issued > now + 60 or len(nonce) < 16:
             raise ValueError("expired or invalid")
-        if expires - issued > settings.session_ttl_seconds + 60:
+        mode = payload.get("remember_mode", "")
+        if mode:
+            if mode not in {"pending", "verified"} or not remembered_sessions_enabled(settings):
+                raise ValueError("remembered sessions unavailable")
+            if expires - issued != (REMEMBER_PENDING_SECONDS if mode == "pending" else REMEMBER_TTL_SECONDS):
+                raise ValueError("invalid remembered lifetime")
+            if not hmac.compare_digest(str(payload.get("credential_epoch", "")), _credential_epoch(settings)):
+                raise ValueError("credentials changed")
+        elif expires - issued > settings.session_ttl_seconds + 60:
             raise ValueError("invalid lifetime")
         return payload
     except (ValueError, TypeError, json.JSONDecodeError):
@@ -104,6 +154,12 @@ def require_admin(request: Request) -> dict:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
         request.state.admin_payload = payload
 
+    if payload.get("remember_mode") == "verified":
+        row = getattr(request.state, "admin_security_row", None)
+        if not isinstance(row, dict) or row.get("nonce") != payload["nonce"] or not row.get("mfa_verified_at"):
+            raise HTTPException(status_code=401, detail="Authentication required")
+    if payload.get("remember_mode") == "pending" and request.url.path != "/api/logout":
+        raise HTTPException(status_code=428, detail="MFA verification required")
     audit = getattr(request.app.state, "audit", None)
     if request.url.path == "/api/logout" and audit is not None:
         audit.revoke_session(payload["nonce"], int(payload["exp"]))

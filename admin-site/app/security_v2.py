@@ -11,13 +11,21 @@ import struct
 import threading
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request, status
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
-from .auth import check_admin_password, verify_session
+from .auth import (
+    LOCAL_ADMIN_HOST,
+    LOCAL_ADMIN_ORIGIN,
+    REMEMBER_TTL_SECONDS,
+    check_admin_password,
+    issue_session,
+    verify_session,
+)
 
 
 class MfaBody(BaseModel):
@@ -123,7 +131,7 @@ class SecurityPolicy:
     totp_secret: str
 
     @classmethod
-    def load(cls, app: FastAPI) -> "SecurityPolicy":
+    def load(cls, app: FastAPI) -> SecurityPolicy:
         production = app.state.settings.environment.lower() == "production"
         policy = cls(
             require_mfa=_as_bool("ADMIN_REQUIRE_MFA", False),
@@ -243,10 +251,31 @@ class AdminSessionStore:
             self._cleanup_if_due(db, now)
             row = db.execute("SELECT * FROM admin_security_sessions WHERE nonce=?", (nonce,)).fetchone()
             if row is None:
+                if payload.get("remember_mode") == "verified":
+                    raise HTTPException(status_code=401, detail="Authentication required")
                 return self._insert_session(db, payload, request, policy, now)
             item = dict(row)
             self._remember_activity(nonce, now)
             return item
+
+    def rotate_remembered_session(self, old: dict[str, Any], new: dict[str, Any], request: Request, policy: SecurityPolicy) -> None:
+        """Atomically revoke the pre-MFA nonce and create a verified replacement."""
+        now = int(time.time())
+        with contextlib.closing(self.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM admin_security_sessions WHERE nonce=?", (old["nonce"],)).fetchone()
+            revoked = db.execute("SELECT 1 FROM revoked_admin_sessions WHERE nonce=? AND expires_at>?", (old["nonce"], now)).fetchone()
+            if revoked or row is None or row["username"] != old["sub"] or row["expires_at"] <= now or row["mfa_verified_at"] is not None:
+                db.rollback()
+                raise HTTPException(status_code=401, detail="Authentication required")
+            db.execute("INSERT INTO revoked_admin_sessions(nonce,expires_at,revoked_at) VALUES(?,?,?) ON CONFLICT(nonce) DO UPDATE SET expires_at=excluded.expires_at,revoked_at=excluded.revoked_at", (old["nonce"], old["exp"], datetime.now(UTC).isoformat()))
+            db.execute("DELETE FROM admin_security_sessions WHERE nonce=?", (old["nonce"],))
+            db.execute("""INSERT INTO admin_security_sessions(nonce,username,issued_at,expires_at,last_seen_at,mfa_verified_at,reauth_until,ip_hash,user_agent_hash)
+                          VALUES(?,?,?,?,?,?,NULL,?,?)""",
+                       (new["nonce"],new["sub"],new["iat"],new["exp"],now,now,_ip_binding(request) if policy.bind_ip else None,_ua_binding(request) if policy.bind_user_agent else None))
+            db.commit()
+        self._forget_activity(old["nonce"])
+        self._remember_activity(new["nonce"], now)
 
     def validate_and_touch(self, payload: dict[str, Any], request: Request, policy: SecurityPolicy) -> dict[str, Any]:
         now = int(time.time())
@@ -254,12 +283,17 @@ class AdminSessionStore:
         with contextlib.closing(self.connect()) as db:
             self._cleanup_if_due(db, now)
             row = db.execute("SELECT * FROM admin_security_sessions WHERE nonce=?", (nonce,)).fetchone()
+            remembered = payload.get("remember_mode") == "verified"
             if row is None:
+                if remembered:
+                    raise HTTPException(status_code=401, detail="Authentication required")
                 return self._insert_session(db, payload, request, policy, now)
             item = dict(row)
+            if remembered and (not item.get("mfa_verified_at") or item["username"] != payload["sub"] or int(item["expires_at"]) != payload["exp"] or int(item["issued_at"]) != payload["iat"] or not item.get("user_agent_hash") or (policy.bind_ip and not item.get("ip_hash"))):
+                raise HTTPException(status_code=401, detail="Authentication required")
             persisted_last_seen = int(item["last_seen_at"])
             effective_last_seen = self._last_activity(nonce, persisted_last_seen)
-            if now - effective_last_seen > policy.idle_timeout_seconds:
+            if not remembered and now - effective_last_seen > policy.idle_timeout_seconds:
                 self._forget_activity(nonce)
                 raise HTTPException(status_code=401, detail="Admin session expired due to inactivity")
             if policy.bind_ip and item.get("ip_hash") and not hmac.compare_digest(item["ip_hash"], _ip_binding(request)):
@@ -342,6 +376,7 @@ def _dangerous_mutation(request: Request) -> bool:
         and request.method == "PUT"
         and os.environ.get("POTAPOFF_LOCAL_TELEGRAM_TEST_MODE") == "1"
         and request.app.state.security_policy.require_mfa
+        and (getattr(request.state, "admin_payload", None) or {}).get("remember_mode") != "verified"
         and (getattr(request.state, "admin_security_row", None) or {}).get("mfa_verified_at")
     ):
         return False
@@ -390,12 +425,13 @@ def install_security(app: FastAPI) -> None:
             "mfa_verified": bool(row.get("mfa_verified_at")),
             "reauth_required": policy.require_reauth,
             "reauth_valid": int(row.get("reauth_until") or 0) > now,
-            "idle_timeout_seconds": policy.idle_timeout_seconds,
+            "idle_timeout_seconds": REMEMBER_TTL_SECONDS if payload.get("remember_mode") == "verified" else policy.idle_timeout_seconds,
+            "remembered": payload.get("remember_mode") == "verified",
             "expires_at": int(payload["exp"]),
         }
 
     @router.post("/api/security/mfa/verify")
-    def verify_mfa(body: MfaBody, request: Request) -> dict[str, Any]:
+    def verify_mfa(body: MfaBody, request: Request, response: Response) -> dict[str, Any]:
         payload = signed_payload(request)
         validated_session_row(request, payload)
         limiter = app.state.login_limiter
@@ -427,9 +463,20 @@ def install_security(app: FastAPI) -> None:
             )
             raise HTTPException(status_code=401, detail="Invalid MFA code")
         limiter.clear(key)
-        store.mark_mfa(str(payload["nonce"]))
-        app.state.audit.record(action="mfa", success=True, username=payload["sub"], ip_address=_effective_client_ip(request))
-        return {"ok": True, "mfa_required": policy.require_mfa}
+        remembered = payload.get("remember_mode") == "pending"
+        if remembered:
+            # Successful genuine MFA, not the password-only step, grants 7 days.
+            if not (policy.require_mfa and policy.require_reauth and policy.bind_user_agent and request.headers.get("host") == LOCAL_ADMIN_HOST and request.headers.get("origin") == LOCAL_ADMIN_ORIGIN):
+                raise HTTPException(status_code=403, detail="Remembered login is unavailable")
+            settings = app.state.settings
+            token = issue_session(settings, payload["sub"], remember_mode="verified")
+            renewed = verify_session(settings, token)
+            store.rotate_remembered_session(payload, renewed, request, policy)
+            response.set_cookie(settings.session_cookie, token, max_age=REMEMBER_TTL_SECONDS, httponly=True, secure=True, samesite="strict", path="/")
+        else:
+            store.mark_mfa(str(payload["nonce"]))
+        app.state.audit.record(action="mfa", success=True, username=payload["sub"], ip_address=_effective_client_ip(request), details={"remembered": remembered})
+        return {"ok": True, "mfa_required": policy.require_mfa, "remembered": remembered}
 
     @router.post("/api/security/reauth")
     def reauth(body: ReauthBody, request: Request) -> dict[str, Any]:
@@ -488,7 +535,7 @@ def install_security(app: FastAPI) -> None:
     @app.middleware("http")
     async def admin_security_session_middleware(request: Request, call_next):
         path = request.url.path
-        if not path.startswith("/api/") or path in {"/api/health", "/api/login"}:
+        if not path.startswith("/api/") or path in {"/api/health", "/api/login", "/api/login/options"}:
             return await call_next(request)
         token = request.cookies.get(app.state.settings.session_cookie, "")
         if not token:
@@ -498,6 +545,11 @@ def install_security(app: FastAPI) -> None:
             payload = verify_session(app.state.settings, token)
             if app.state.audit.is_session_revoked(str(payload.get("nonce", ""))):
                 raise HTTPException(status_code=401, detail="Authentication required")
+            if payload.get("remember_mode") and (
+                request.headers.get("host") != LOCAL_ADMIN_HOST
+                or (request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("origin") != LOCAL_ADMIN_ORIGIN)
+            ):
+                raise HTTPException(status_code=403, detail="Cross-site request rejected")
             row = store.validate_and_touch(payload, request, policy)
             request.state.admin_payload = payload
             request.state.admin_security_row = row

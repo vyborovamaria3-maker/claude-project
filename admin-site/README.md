@@ -116,3 +116,27 @@ backend. Twitter monitoring использует этот адрес по умо
 хоста или production требуется отдельная серверная интеграция.
 
 Проверка моста: `python -m unittest discover -s tests -p test_tg_collector_admin.py`.
+
+
+### Optional local remembered Admin session (review)
+
+The default Admin session policy is unchanged. For the verified loopback-only
+HTTPS deployment at `https://localhost:28444`, the optional
+`ADMIN_LOCAL_REMEMBER_ME=1` mode allows an explicitly selected 7-day session.
+It is unavailable if the exact allowed origin, Secure cookie, MFA, privileged
+re-authentication, or user-agent binding are not configured. This setting is
+not intended for a remote/public deployment and must remain off there.
+
+A password-only request receives a 5-minute pending cookie. Only successful
+initial MFA atomically rotates its nonce, revokes the pending session, and
+creates a new server-side MFA-verified record with fixed 7-day expiry; it grants
+no recent re-authentication privilege. Closing a tab/browser is not logout.
+There is no token/password stored in browser JavaScript storage and no sliding
+extension. Explicit logout, nonce revocation, expired/missing rows, changed
+credentials, or disabling the local feature invalidate remembered access.
+All privileged mutations remain gated by the existing re-authentication policy,
+including TEST deletion and DEMO controls. No schema migration is required.
+
+Enable on both compatible replicas only after verifying the local-only ingress,
+shared session store, and HTTPS origin. Unsetting the flag invalidates remembered
+tokens; short sessions and password/MFA login remain unchanged.
