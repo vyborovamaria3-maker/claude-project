@@ -120,3 +120,19 @@ For a specific production recovery point, attach:
 - measured recoverable-data timestamp and end-to-end application-ready restore time.
 
 Until this evidence exists, RabbitMQ recovery remains **NOT VERIFIED**.
+
+
+## 8. Additional idempotency defect found during task review
+
+A deeper inspection of `solana-launcher/backend/app/services/etl.py` found a concrete replay hazard in `sync_wallet_links_and_top_wallets()`:
+
+- It scans all existing `WalletTrade` rows and derives wallet pairs sharing tokens.
+- For an existing `WalletLink`, it increments `shared_tokens_count` for every shared token on every run.
+- The model only has a unique key for the wallet pair, not a per-pair/token contribution key. The JSON `details` field retains only one token identifier, not the full set.
+- Celery Beat schedules `refresh_links` daily, and `run_full_collection()` also invokes the same function.
+
+Therefore a retry or ordinary rerun against unchanged source trades can inflate `shared_tokens_count` and `similarity_score`. This is a confirmed code-level defect, not merely a theoretical delivery-semantics concern.
+
+Tracking: [Issue #419](https://github.com/vyborovamaria3-maker/claude-project/issues/419).
+
+Until fixed and covered by repeat-run/concurrency tests, classify `refresh_links` and `run_full_collection` as **not safely replayable**. A recovery process must not blindly requeue them. The fix should make counts a deterministic aggregate of distinct shared tokens, preserve canonical wallet-pair ordering, and provide a migration/backfill plan for potentially inflated existing values.
