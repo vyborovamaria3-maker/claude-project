@@ -168,7 +168,6 @@ if [[ -n "$AGE_RECIPIENT" ]]; then
   ENCRYPTION="age"
 else
   ARTIFACT_NAME="$LABEL.rdb"
-  mv -- "$PLAIN_ARCHIVE" "$WORK/$ARTIFACT_NAME"
   ENCRYPTION="none"
 fi
 
