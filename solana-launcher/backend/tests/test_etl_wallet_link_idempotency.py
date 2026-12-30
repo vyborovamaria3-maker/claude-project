@@ -6,6 +6,7 @@ import pytest
 
 from app.models.analytics import Token, Wallet, WalletLink, WalletTrade
 from app.services.etl import sync_wallet_links_and_top_wallets
+
 from sqlalchemy import delete, select
 
 
