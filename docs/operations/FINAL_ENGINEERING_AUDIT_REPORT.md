@@ -17,6 +17,7 @@ They are not reused as proof of this candidate's correctness.
 | First calibration bucket crashes on unset defaults | FIXED, CI PENDING | #423 initializes counters. A new test reproduced the TypeError before correction. |
 | Concurrent outcome/calibration updates and stale unknown contributions | FIXED, CI PENDING | #423 makes outcome and calibration changes atomic, handles retraction and refreshes ORM state. Eleven combined PostgreSQL/SQLite tests passed. |
 | Retired zero-count links still appear as current research relationships | FIXED, CI PENDING | #426 filters retired similarity rows while retaining independent collector funding evidence. Both removal and preserved-funding cases were tested. |
+| Slotted ETL payload serialization and cached date hydration fail | FIXED, CI PENDING | #418 replaces missing `__dict__` access with `asdict` and restores cached datetime values. Cold/warm cache regression reproduced the date failure before correction. |
 | Launcher Telegram dependency incorrectly classified as unused | FIXED, CI PENDING | #410 preserves dynamic Tginvite imports through teleproto. Build and 160 tests passed. |
 | Archived TG Collector client and vulnerable parser graph | FIXED, CI PENDING | #424 pins teleproto, preserves v1 sessions and explicit proxy routing. Clean install, TypeScript and 127 real-PostgreSQL tests passed with no skips. Production audit reports zero vulnerabilities. |
 | Implicit broker durability and unverified projection replay | FIXED, CI PENDING | #418 explicitly configures durable queue/messages and prefetch one. Only the verified projection uses late acknowledgement. Real broker/worker failure tests passed. |
@@ -25,7 +26,7 @@ They are not reused as proof of this candidate's correctness.
 | Worker lacks readiness probe and startup error repeats secret input | FIXED, CI PENDING | #425 adds a local-worker pong check and hides validation input. Eight real-worker/policy/health tests passed, with seven configuration/health unit cases checked separately. |
 | Incomplete repository dependency coverage and additional HIGH/CRITICAL graphs | FIXED, CI PENDING | #426 adds clean installation and validated audit reports for all ten lockfile roots. MCP tooling, Mini App Bot API and Zod/resolver corrections passed their compatibility tests. The final locked scan has zero HIGH/CRITICAL per root. |
 | Nineteen MODERATE Launcher transitive findings | IDENTIFIED, NOT FIXED | Solana/jayson reaches stream-json and uuid. The inspected web3.js import uses the browser RPC client and uuid.v4. This limited review is not an approved exception. No suppression or force downgrade was used. |
-| Distributed Beat singleton and all-task durable reconciliation | IDENTIFIED, NOT FIXED | The source inventory remains open for all tasks beyond the verified projection. No global late acknowledgement or exactly-once claim is made. |
+| Beat duplicates, lost periodic messages and completion outside service transactions | FIXED, CI PENDING | #418 adds a PostgreSQL-fenced publisher and completion ledger for all seven periodic operations. Two actual Beat processes, replacement, lost fixture queue reconstruction and atomic duplicate/rollback cases passed. Arbitrary external tasks remain outside the allowlist. |
 | RabbitMQ cold message-store recovery and delayed work | NOT VERIFIED | Restart persistence passed locally. Definitions export is not a queued-message backup. No live volume was copied. |
 | Full source/provider/analytics acceptance | NOT VERIFIED | No live provider, paid account, wallet transaction or historical production backfill was used. |
 | Independent off-host restore and production RPO/RTO | NOT VERIFIED | No external storage exists. Fixture copy/restore results do not establish production recovery. |
@@ -57,6 +58,8 @@ main. Its check results must be evaluated on its own complete source SHA.
 | TG Collector | Clean npm ci, strict TypeScript, 127 tests passed with PostgreSQL and zero skips. Session fixtures contain synthetic keys only. |
 | Launcher | Full production build and analytics regressions passed. 160 Tginvite tests passed in 20 files, including session compatibility and owner isolation. |
 | RabbitMQ/Redis/PostgreSQL recovery | Broker restart, duplicate delivery, unacked worker death, replacement, database interruption/retry and result-store loss passed. |
+| Periodic ledger and Beat | All seven operations passed duplicate/rollback checks. Real PostgreSQL tests covered concurrent metric creation, publisher fencing, durable failed-publication intent, locked work, bounded blocking and health. Expanded real Beat/worker/lost-queue rehearsal plus unit regressions passed 13 cases in 88.58 seconds. |
+| Wallet reconciliation preview | Two SQLite cases verify inflated existing rows and missing pairs without writing rows or allocating IDs. Eleven combined ETL/outcome PostgreSQL cases passed again after extracting the shared pure derivation. |
 | Worker readiness and redaction | Eight policy/real-worker/health cases passed. Ruff passed for backend app/tests. Mypy passed for 151 files. |
 | Infrastructure | Compose configuration rendered successfully. Worker health parameters and two-minute shutdown grace were inspected. Actionlint and shell syntax checks passed for changed workflows/scripts. |
 | Mini App | Reused the reviewed #392 schema/resolver and maintained bot changes. Two frontend cases, strict types and build passed. Three bot behavior/redaction cases and one loopback form/multipart transport case passed. |
@@ -81,6 +84,13 @@ The two-minute worker shutdown grace is a provisional choice. It needs review
 against representative task duration and measured load. The local recovery
 rehearsal took about 54–56 seconds. This is not a production RTO.
 
+The new periodic publisher coalesces missed intervals into the current UTC
+interval and may dispatch on its first healthy tick. Its 120-second resend,
+ten-dispatch blocking bound and one-hour stuck-work health threshold are
+explicit operational choices. Migration `0030_periodic_outbox` and coordinated
+worker/Beat rollout require approved deployment. No migration was applied to
+existing databases. See [periodic recovery](PERIODIC_OUTBOX_RECOVERY.md).
+
 All required GitHub jobs must complete before CI can be reported successful.
 The branch-specific failures caused by an independent unremediated dependency
 graph are retained in the audit history. Integration checks, actual source SHA,
@@ -92,6 +102,12 @@ completed 43 successful checks. One conditional Security Lock Refresh check
 was skipped. Subsequent dependency fixes and the new audit matrix require
 their own complete CI run. The old pass is not used to certify newer source.
 
+The expanded dependency-gate source `06d36718fdb932630b765370d9d26b08653cb098`
+subsequently completed all 25 active workflow runs successfully, including the
+ten-root audit matrix, backup restore, security/image scans, predeploy and
+actual broker recovery. One conditional workflow was skipped. The later
+preview and periodic-ledger changes require a new exact-source CI result.
+
 | Store | Repository mechanism | Production evidence and RPO/RTO |
 |---|---|---|
 | Product PostgreSQL and Admin PostgreSQL | Central dump/restore contracts and restricted-role CI | NOT VERIFIED for independent production recovery |
@@ -102,7 +118,7 @@ their own complete CI run. The old pass is not used to certify newer source.
 | Optional bot and Mini App SQLite | Deployment and data ownership require confirmation | NOT VERIFIED |
 | Redis application state | #412 RDB tooling and isolated restore checks | NOT VERIFIED for deployed ACL/config/topology and independent backup |
 | Redis result DB 1 for the projection | Discard/reconstruct metadata with worker and result-consumer restart | Fixture tested. Production RPO/RTO NOT VERIFIED |
-| RabbitMQ and Beat | Durable queue restart rehearsal, code schedule inventory and runbook | Cold restore, message backup, singleton, delayed work and RPO/RTO NOT VERIFIED |
+| RabbitMQ and Beat | Durable restart plus PostgreSQL-fenced outbox/completion ledger for seven periodic operations | Concurrent Beat, replacement and lost fixture queue reconstruction passed. Cold irreducible message restore, arbitrary delayed work and production RPO/RTO NOT VERIFIED |
 
 Changed file groups are the ETL/outcome services and tests, Celery
 configuration/task/probe and recovery tests, dependency manifests and lockfiles,
@@ -123,5 +139,6 @@ Detailed evidence and procedures are in
 [Telegram migration](TELEGRAM_CLIENT_MIGRATION.md),
 [Launcher dependencies](LAUNCHER_DEPENDENCY_REMEDIATION.md),
 [broker recovery](CELERY_PROJECTION_RECOVERY_RUNBOOK.md),
+[periodic ledger recovery](PERIODIC_OUTBOX_RECOVERY.md),
 [backup audit](BACKUP_AUDIT_FOLLOWUP_20261230.md) and
 [worker hardening](WORKER_PREDEPLOY_HARDENING.md).
