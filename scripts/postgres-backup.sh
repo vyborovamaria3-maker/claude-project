@@ -75,6 +75,10 @@ else
   BACKUP_MODE="compose"
   : "${BACKUP_DATABASE_USER:?Set BACKUP_DATABASE_USER for Compose mode}"
   : "${BACKUP_DATABASE_PASSWORD:?Set BACKUP_DATABASE_PASSWORD for Compose mode}"
+  [[ "$BACKUP_DATABASE_USER" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || {
+    echo "BACKUP_DATABASE_USER must be a simple PostgreSQL role name" >&2
+    exit 1
+  }
   BACKUP_COMPOSE_PROJECT_DIR="${BACKUP_COMPOSE_PROJECT_DIR:-$PWD}"
   BACKUP_COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$BACKUP_COMPOSE_PROJECT_DIR/docker-compose.yml}"
   BACKUP_COMPOSE_SERVICE="${BACKUP_COMPOSE_SERVICE:-postgres}"
