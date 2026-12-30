@@ -340,7 +340,7 @@ jobs:
           done
           test "$ready" = 1
 
-          printf '%s\\n' "redis-ci-password" | docker compose \
+          printf '%s\n' "redis-ci-password" | docker compose \
             --project-directory "$BACKUP_COMPOSE_PROJECT_DIR" -f "$BACKUP_COMPOSE_FILE" \
             exec -T redis sh -ec '
               IFS= read -r REDISCLI_AUTH
