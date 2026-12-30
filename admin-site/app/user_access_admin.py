@@ -13,7 +13,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from .auth import require_admin
-from .security_v2 import _effective_client_ip
+from .security_v2 import (
+    _effective_client_ip,
+    local_account_session_only,
+    local_account_session_only_capability,
+)
 from .user_access_policy import (
     CORE_ID,
     CORE_TABLE,
@@ -28,6 +32,7 @@ class AccessBody(BaseModel):
     active: bool
     expected_active: bool
     expected_generation: int = Field(ge=0, le=MAX_GENERATION)
+    confirm_user_id: str | None = Field(default=None, min_length=36, max_length=36)
 
 
 def _backend_config() -> tuple[str, str]:
@@ -105,7 +110,7 @@ async def _change_backend(
     user_id: UUID, body: AccessBody, operator: str,
 ) -> dict[str, Any]:
     url, key = _backend_config()
-    payload = {**body.model_dump(), "operator": operator}
+    payload = {**body.model_dump(exclude={"confirm_user_id"}), "operator": operator}
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(8.0, connect=3.0),
@@ -158,19 +163,23 @@ def build_user_access_router() -> APIRouter:
             )
         except (HTTPException, ValueError):
             enabled = False
-        return {"configured": enabled}
+        return {"configured": enabled, "session_only": enabled and local_account_session_only_capability(request)}
 
     @router.put("/{source_id}/{table}/{user_id}/access")
     async def set_access(
         source_id: str, table: str, user_id: UUID,
         body: AccessBody, request: Request, admin=Depends(require_admin),
     ) -> dict[str, Any]:
-        _check_security(request)
+        session_only = local_account_session_only(request, test_delete=False)
+        if not session_only:
+            _check_security(request)
         action = "user_access_enable" if body.active else "user_access_disable"
         resource = f"{CORE_ID}.{CORE_TABLE}:{user_id}"
         status_code = 200
         details: dict[str, Any] = {"expected_generation": body.expected_generation}
         try:
+            if (session_only or body.confirm_user_id is not None) and body.confirm_user_id != str(user_id):
+                raise HTTPException(403, "Exact selected account confirmation required")
             # Synchronous read-only pool work must not block other Admin requests.
             from starlette.concurrency import run_in_threadpool
 

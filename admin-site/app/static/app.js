@@ -78,6 +78,45 @@ function renderDomainData(data, emptyText) { if (!data.sections?.length) return 
 async function renderBlockchain() { loading(); const data = await api("/api/blockchain?limit=100"); content.innerHTML = `<section class="section full"><div class="section-head"><div><h3>Solana RPC lookup</h3></div></div><div class="lookup"><select id="rpcMode"><option value="address">Адрес</option><option value="signature">Транзакция</option></select><input id="rpcValue" placeholder="Solana address или signature" /><button id="rpcButton" class="primary">Проверить</button></div><pre id="rpcResult" class="pre hidden"></pre></section><div style="height:18px"></div>${renderDomainData(data, "On-chain таблицы ещё не подключены.")}`; $("#rpcButton").addEventListener("click", async () => { const value = $("#rpcValue").value.trim(); if (!value) return; const result = $("#rpcResult"); result.classList.remove("hidden"); result.textContent = "Запрос к Solana RPC…"; try { const data = await api("/api/solana/lookup", { method: "POST", body: JSON.stringify({ value, mode: $("#rpcMode").value }) }); result.textContent = JSON.stringify(data, null, 2); } catch (error) { result.textContent = error.message; } }); }
 async function renderTelegram() { loading(); const data = await api("/api/social/telegram?limit=100"); const users = data.users || []; content.innerHTML = `<div class="cards">${renderMetric("Telegram users", formatNumber(users.length))}${renderMetric("Telegram таблицы", data.sections.length)}</div><section class="domain-card"><h3>Пользователи Telegram</h3>${genericTable(users, ["source", "id", "login", "telegram_id", "telegram_username", "created_at", "last_login_at", "subscription_expires_at", "active"])}</section><div style="height:18px"></div>${renderDomainData(data, "Telegram таблицы пока не найдены.")}`; }
 async function renderX() { loading(); const data = await api("/api/social/x?limit=100"); const total = Object.values(data.counts || {}).reduce((sum, value) => sum + Number(value || 0), 0); content.innerHTML = `<div class="cards">${renderMetric("X/Twitter записей", formatNumber(total))}${renderMetric("Наборы данных", data.sections.length)}</div>${renderDomainData(data, "Таблицы X/Twitter пока не подключены.")}`; }
+// Local account actions only: explicit, identity-bound Confirm/Cancel. The
+// server capability must opt in; other deployments retain existing prompts.
+let accountActionDialog = null;
+function confirmLocalAction({title, rows, consequence}) {
+  if (accountActionDialog || typeof HTMLDialogElement === "undefined") return Promise.resolve(false);
+  return new Promise(resolve => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "account-action-dialog";
+    dialog.id = "accountActionDialog";
+    dialog.setAttribute("aria-labelledby", "accountActionTitle");
+    dialog.setAttribute("aria-describedby", "accountActionConsequence");
+    const h = document.createElement("h3"); h.id = "accountActionTitle"; h.textContent = title;
+    const detail = document.createElement("dl"); detail.className = "account-action-target";
+    for (const [label, value] of rows) {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = label; dd.textContent = value || "—"; detail.append(dt, dd);
+    }
+    const p = document.createElement("p"); p.id = "accountActionConsequence"; p.textContent = consequence;
+    const actions = document.createElement("div"); actions.className = "account-action-buttons";
+    const cancel = document.createElement("button"), confirm = document.createElement("button");
+    cancel.type = "button"; cancel.className = "secondary"; cancel.textContent = "Отмена";
+    confirm.type = "button"; confirm.className = "primary"; confirm.textContent = "Подтвердить";
+    actions.append(cancel, confirm); dialog.append(h, detail, p, actions); document.body.append(dialog);
+    accountActionDialog = dialog;
+    let approved = false;
+    const finish = value => { approved = value; dialog.close(); };
+    cancel.addEventListener("click", () => finish(false));
+    confirm.addEventListener("click", () => finish(true));
+    dialog.addEventListener("cancel", () => { approved = false; });
+    dialog.addEventListener("close", () => {
+      accountActionDialog = null; dialog.remove(); resolve(approved);
+    }, {once: true});
+    try { dialog.showModal(); cancel.focus(); }
+    catch { accountActionDialog = null; dialog.remove(); resolve(false); }
+  });
+}
+function confirmAccountAction({title, login, source, uuid, consequence}) {
+  return confirmLocalAction({title,rows:[["Логин",login],["Источник",source],["UUID",uuid]],consequence});
+}
 async function renderUsers() {
   loading();
   const [data, capability, deleteCapability] = await Promise.all([
@@ -135,14 +174,21 @@ async function renderUsers() {
       const access = row.access_control;
       const active = !access.active;
       const description = String(row.login || row.id);
-      if (!window.confirm(active
-        ? `Восстановить доступ пользователя ${description}? Старые сессии останутся недействительными.`
-        : `Отключить пользователя ${description}? Вход и активные сессии будут закрыты, история и платежи сохранятся.`)) return;
+      const uid = String(access.id);
+      if (canonicalUuid(uid) !== uid) return;
+      const expectedActive = access.active, expectedGeneration = access.generation;
+      const consequence = active ? "Доступ будет восстановлен. Старые сессии останутся недействительными."
+        : "Вход и активные сессии будут закрыты. История и платежи сохранятся.";
       button.disabled = true;
       try {
-        await api(`/api/users/potapoff/users/${encodeURIComponent(access.id)}/access`, {
-          method: "PUT",
-          body: JSON.stringify({ active, expected_active: access.active, expected_generation: access.generation }),
+        const accepted = capability.session_only === true
+          ? await confirmAccountAction({title: active ? "Восстановить доступ?" : "Отключить доступ?", login:description, source:"potapoff / users", uuid:uid, consequence})
+          : window.confirm(`${description}: ${consequence}`);
+        if (!accepted) return;
+        const body = {active, expected_active:expectedActive, expected_generation:expectedGeneration,
+          ...(capability.session_only === true ? {confirm_user_id:uid} : {})};
+        await api(`/api/users/potapoff/users/${encodeURIComponent(uid)}/access`, {
+          method: "PUT", body: JSON.stringify(body),
         });
         toast(active ? "Доступ восстановлен" : "Доступ отключён");
       } catch (error) {
@@ -171,9 +217,13 @@ async function renderUsers() {
   if (operationField && reconcileButton) reconcileButton.addEventListener("click", async () => {
     const oid = operationField.value.trim();
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(oid)) return;
-    if (window.prompt(`Сверить уже подтверждённую операцию TEST удаления? Новое удаление не создаётся. Введите UUID операции: ${oid}`) !== oid) return;
+    if (reconcileButton.disabled) return;
     reconcileButton.disabled = true;
     try {
+      const accepted = deleteCapability.session_only === true
+        ? await confirmAccountAction({title:"Продолжить сверку TEST?", login:"Ранее подтверждённая операция", source:"telegram-test", uuid:oid, consequence:"Сверяется только сохранённая операция. Новое удаление не создаётся."})
+        : window.prompt(`Сверить уже подтверждённую операцию TEST удаления? Новое удаление не создаётся. Введите UUID операции: ${oid}`) === oid;
+      if (!accepted) return;
       const result = await api(`/api/users/test-hard-delete-operations/${encodeURIComponent(oid)}/reconcile`, {method:"POST",body:JSON.stringify({confirm_operation_id:oid})});
       if (result.status === "completed") toast("TEST удаление полностью завершено");
       else if (result.action === "manual_core_commit_required") toast("Нужно отдельное подтверждение Core commit; повтор автоматически не выполняется.", true);
@@ -194,12 +244,14 @@ async function renderUsers() {
       try {
         const eligible = await api(`${path}-eligibility`);
         if (eligible.eligible !== true) { toast("Нет подтверждённого бесплатного TEST-аккаунта. Полное удаление запрещено.", true); return; }
-        const typed = window.prompt(`Полное необратимое удаление только бесплатного TEST-аккаунта: пароль, DEMO и его входы будут удалены. Реальные платежи/аккаунты защищены. Введите точный UUID: ${uid}`);
-        if (typed !== uid) return;
+        const accepted = deleteCapability.session_only === true
+          ? await confirmAccountAction({title:"Необратимо удалить TEST-аккаунт?", login:String(row.login || uid), source:`${source} / users`, uuid:uid, consequence:"Удаляются только подтверждённые бесплатные TEST-данные: пароль, DEMO и входы. Реальные аккаунты и платежи защищены. Действие необратимо."})
+          : window.prompt(`Полное необратимое удаление только бесплатного TEST-аккаунта: пароль, DEMO и его входы будут удалены. Реальные платежи/аккаунты защищены. Введите точный UUID: ${uid}`) === uid;
+        if (!accepted) return;
         if (!window.crypto?.randomUUID) { toast("Безопасный идентификатор операции недоступен", true); return; }
         const operationId = window.crypto.randomUUID();
         try { window.sessionStorage?.setItem("lastTestDeleteOperation", operationId); } catch {}
-        const result = await api(path, { method: "POST", body: JSON.stringify({ operation_id: operationId, confirm_user_id: typed, expected_generation: legacyOnly ? 0 : row.access_control.generation }) });
+        const result = await api(path, { method: "POST", body: JSON.stringify({ operation_id: operationId, confirm_user_id: uid, expected_generation: legacyOnly ? 0 : row.access_control.generation }) });
         if (result.status === "completed") toast("TEST-аккаунт полностью удалён");
         else toast(`Удаление ожидает сверки (${operationId}). Не повторяйте операцию.`, true);
       } catch (error) { toast(error.message || "Результат удаления не подтверждён. Не повторяйте операцию.", true); }

@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import ipaddress
 import os
+import re
 import sqlite3
 import struct
 import threading
@@ -362,11 +363,112 @@ class AdminSessionStore:
             db.commit()
 
 
+# Exact local account routes only. No generic user DELETE, payments, settings,
+# keys, or arbitrary suffix may use this optional default-off exception.
+_CANONICAL_UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_ACCESS_PATH = re.compile(rf"/api/users/potapoff/users/{_CANONICAL_UUID}/access\Z", re.ASCII)
+_TEST_DELETE_PATH = re.compile(
+    rf"/api/users/(?:potapoff|telegram-test)/users/{_CANONICAL_UUID}/test-hard-delete\Z", re.ASCII
+)
+_TEST_RECONCILE_PATH = re.compile(
+    rf"/api/users/test-hard-delete-operations/{_CANONICAL_UUID}/reconcile\Z", re.ASCII
+)
+
+
+def _local_verified_admin(request: Request) -> bool:
+    """Verified existing Admin session in this exact local HTTPS scope."""
+    settings = request.app.state.settings
+    policy = getattr(request.app.state, "security_policy", None)
+    if (
+        not settings.secure_cookie
+        or set(settings.allowed_origins) != {LOCAL_ADMIN_ORIGIN}
+        or not policy or not policy.require_mfa or not policy.require_reauth or not policy.bind_user_agent
+        or request.headers.get("host") != LOCAL_ADMIN_HOST
+    ):
+        return False
+
+    payload = getattr(request.state, "admin_payload", None)
+    row = getattr(request.state, "admin_security_row", None)
+    if not isinstance(payload, dict) or not isinstance(row, dict):
+        return False
+    try:
+        now = int(time.time())
+        return bool(
+            payload.get("sub") == settings.admin_username
+            and payload.get("remember_mode") != "pending"
+            and isinstance(payload.get("nonce"), str)
+            and row.get("nonce") == payload["nonce"]
+            and row.get("username") == payload["sub"]
+            and int(row["expires_at"]) == int(payload["exp"]) > now
+            and int(row["issued_at"]) == int(payload["iat"])
+            and 0 < int(row.get("mfa_verified_at") or 0) <= now + 60
+            and row.get("user_agent_hash")
+            and hmac.compare_digest(str(row["user_agent_hash"]), _ua_binding(request))
+            and (not policy.bind_ip or row.get("ip_hash") and hmac.compare_digest(str(row["ip_hash"]), _ip_binding(request)))
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def local_account_session_only_capability(request: Request, *, test_delete: bool = False) -> bool:
+    if os.getenv("POTAPOFF_LOCAL_ACCOUNT_SESSION_ONLY") != "1":
+        return False
+    if test_delete and (
+        os.getenv("POTAPOFF_LOCAL_TELEGRAM_TEST_MODE") != "1"
+        or os.getenv("POTAPOFF_TEST_HARD_DELETE_SCOPE") != "local-telegram-test"
+    ):
+        return False
+    return _local_verified_admin(request)
+
+
+def local_test_price_session_only_capability(request: Request) -> bool:
+    return (
+        os.getenv("POTAPOFF_LOCAL_PRICE_SESSION_ONLY") == "1"
+        and os.getenv("POTAPOFF_LOCAL_TELEGRAM_TEST_MODE") == "1"
+        and _local_verified_admin(request)
+    )
+
+
+def local_test_price_session_only(request: Request) -> bool:
+    """Only independent local TEST SOL/USDT pricing, never combined settings."""
+    return (
+        request.method == "PUT"
+        and request.url.path == "/api/subscription-settings/telegram-test/prices"
+        and request.headers.get("origin") == LOCAL_ADMIN_ORIGIN
+        and request.headers.get("sec-fetch-site", "same-origin") == "same-origin"
+        and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json"
+        and local_test_price_session_only_capability(request)
+    )
+
+
+def local_account_session_only(request: Request, *, test_delete: bool | None = None) -> bool:
+    """Both middleware and the exact handler require this strict mutation guard.
+
+    Existing typed identity fields, canonical ownership, generation, signed free
+    TEST proof, durable operation, independent Core/bridge and audit checks are
+    still separately mandatory. This only removes duplicate password/TOTP.
+    """
+    access = request.method == "PUT" and bool(_ACCESS_PATH.fullmatch(request.url.path))
+    deletion = request.method == "POST" and bool(
+        _TEST_DELETE_PATH.fullmatch(request.url.path) or _TEST_RECONCILE_PATH.fullmatch(request.url.path)
+    )
+    if not (access or deletion) or (test_delete is not None and deletion != test_delete):
+        return False
+    return (
+        request.headers.get("origin") == LOCAL_ADMIN_ORIGIN
+        and request.headers.get("sec-fetch-site", "same-origin") == "same-origin"
+        and request.headers.get("content-type", "").split(";", 1)[0].strip().lower() == "application/json"
+        and local_account_session_only_capability(request, test_delete=deletion)
+    )
+
+
 def _dangerous_mutation(request: Request) -> bool:
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
         return False
     path = request.url.path
     if path in {"/api/login", "/api/logout", "/api/security/mfa/verify", "/api/security/reauth"} or path.endswith("/backtest"):
+        return False
+    if local_account_session_only(request) or local_test_price_session_only(request):
         return False
     # This route controls only the isolated Telegram TEST demo; the handler still
     # checks local origin, JSON schema, admin identity, current revision and audit.
