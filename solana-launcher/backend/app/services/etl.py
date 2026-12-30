@@ -373,12 +373,8 @@ async def sync_metrics_for_active_tokens(
     return count
 
 
-async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
-    """Rebuild wallet-pair aggregates deterministically from distinct shared tokens.
-
-    The function is intentionally safe to run repeatedly: stored counts and scores
-    are derived from the current WalletTrade rows rather than incremented per run.
-    """
+async def lock_wallet_link_refresh(session: AsyncSession) -> None:
+    """Keep refresh and its operator preview on the same serialization boundary."""
     if session.get_bind().dialect.name == "postgresql":
         # A savepoint only resolves insert conflicts. Serialize the entire
         # read/derive/write transaction so an older snapshot cannot overwrite
@@ -387,7 +383,12 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
         if isolation != "read committed":
             raise RuntimeError("Wallet-link refresh requires READ COMMITTED isolation")
         await session.execute(text("SELECT pg_advisory_xact_lock(21804, 1)"))
-    await session.flush()
+
+
+async def derive_wallet_links(
+    session: AsyncSession,
+) -> dict[tuple[int, int], tuple[list[int], datetime]]:
+    """Read the exact projection without modifying rows or allocating IDs."""
     trade_rows = await session.execute(
         select(
             WalletTrade.wallet_id,
@@ -427,6 +428,17 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
                 if previous is None or interaction_at < previous:
                     pair_first_interaction[pair] = interaction_at
 
+    return {
+        pair: (sorted(set(tokens)), pair_first_interaction[pair])
+        for pair, tokens in pair_tokens.items()
+    }
+
+
+async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
+    """Rebuild exact wallet-pair aggregates from distinct shared tokens."""
+    await lock_wallet_link_refresh(session)
+    await session.flush()
+    projection = await derive_wallet_links(session)
     existing_rows = (
         (await session.execute(select(WalletLink).execution_options(populate_existing=True)))
         .scalars()
@@ -439,11 +451,10 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
     created = 0
     # Update existing pairs and create new ones. A nested transaction isolates
     # the unique-pair race when two workers discover the same new pair together.
-    for pair, token_ids in sorted(pair_tokens.items()):
+    for pair, (token_ids, first_interaction) in sorted(projection.items()):
         wallet_a_id, wallet_b_id = pair
         distinct_token_ids = sorted(set(token_ids))
         count = len(distinct_token_ids)
-        first_interaction = pair_first_interaction[pair]
         link = existing_by_pair.get(pair)
 
         if link is None:
@@ -482,7 +493,7 @@ async def sync_wallet_links_and_top_wallets(session: AsyncSession) -> int:
     # Keep historical pair rows for consumers, but zero pairs that no longer
     # share any token. This avoids stale inflated counts without destructive deletes.
     for pair, link in existing_by_pair.items():
-        if pair in pair_tokens:
+        if pair in projection:
             continue
         link.shared_tokens_count = 0
         link.first_interaction_date = None

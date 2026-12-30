@@ -119,6 +119,33 @@ async def test_explicit_collector_funding_evidence_is_separate(session) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("has_funding", [False, True])
+async def test_retired_similarity_does_not_restore_an_edge_or_hide_funding(session, has_funding):
+    a = Wallet(wallet_address=WALLET_A, first_seen_date=NOW)
+    b = Wallet(wallet_address=WALLET_B, first_seen_date=NOW)
+    session.add_all([a, b])
+    await session.flush()
+    details = {"token_ids": []}
+    if has_funding:
+        details["funding_signature"] = "fixture-funding-signature"
+    session.add(
+        WalletLink(
+            wallet_a_id=a.id,
+            wallet_b_id=b.id,
+            shared_tokens_count=0,
+            similarity_score=0,
+            details=details,
+        )
+    )
+    await session.commit()
+    wallet = await expand_wallet(session, f"wallet:{WALLET_A}")
+    graph = await funding_graph(session, f"wallet:{WALLET_A}")
+    assert len(wallet["wallet_links"]) == int(has_funding)
+    assert graph["funding_evidence_available"] is has_funding
+    assert graph["similarity_links_not_funding_proof"] == []
+
+
+@pytest.mark.asyncio
 async def test_x_and_tg_expansion_have_bounded_semantics(session) -> None:
     session.add_all(
         [

@@ -86,6 +86,13 @@ async def _wallet_and_links(
         .scalars()
         .all()
     )
+    # A retained zero-count row is not a current similarity relationship.
+    # Collector-stored funding evidence remains independently available.
+    links = [
+        link
+        for link in links
+        if link.shared_tokens_count > 0 or _explicit_funding(link.details) is not None
+    ]
     peer_ids = {
         link.wallet_b_id if link.wallet_a_id == wallet.id else link.wallet_a_id for link in links
     }

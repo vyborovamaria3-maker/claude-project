@@ -25,6 +25,16 @@ The change does not add a periodic historical rewrite or a new migration.
 The full collection path already calls refresh inside its transaction.
 Its tests cover unchanged replay, removal and rollback on failure.
 
+Generate a concrete preview on an authorized isolated restored database with
+`python -m app.cli.wallet_link_preview --output preview.json`.
+The command reads the shared projection without updating rows or allocating
+sequence IDs. It closes the read transaction with rollback. Existing report
+files are not overwritten. Custom metadata and
+wallet addresses are omitted. Run it in a dedicated operator session because
+rollback discards that session's uncommitted changes. The existing scheduled
+refresh will derive corrected counts after activation. Review the isolated
+preview before enabling the revised ETL in production.
+
 To roll back code, revert the implementation commit. Restoring legacy inflated
 counts is not a useful data rollback. Restore derived values from the reviewed
 backup only through a separately approved data recovery procedure.
