@@ -268,12 +268,12 @@ jobs:
           SELECT CASE WHEN EXISTS (
             SELECT 1 FROM public.compose_backup_fixture
             WHERE id = 1 AND marker = 'private-port-compose-backup-restored'
-          ) THEN 'true' ELSE 'false' END AS restored \\gset
-          \\if :restored
-          \\echo 'Compose fixture row restored'
-          \\else
-          \\quit 3
-          \\endif
+          ) THEN 'true' ELSE 'false' END AS restored \gset
+          \if :restored
+          \echo 'Compose fixture row restored'
+          \else
+          \quit 3
+          \endif
           SQL
           RESTORE_CHECK_SQL_FILE="$RUNNER_TEMP/assert-private-port.sql" \
             bash memecoin-intelligence/scripts/restore-check-postgres.sh "$archive"
