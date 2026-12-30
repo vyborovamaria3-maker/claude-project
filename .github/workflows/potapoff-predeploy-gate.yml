@@ -96,8 +96,8 @@ jobs:
         env:
           ETL_TEST_POSTGRES_URL: postgresql+asyncpg://potapoff:ci-postgres-password@127.0.0.1:55433/potapoff_ci
         run: |
-          python -m ruff check app/services/etl.py tests/test_etl_wallet_link*.py
-          pytest -q tests/test_etl_wallet_link*.py
+          python -m ruff check app/services/etl.py app/services/intelligence_outcomes.py tests/test_etl_wallet_link*.py tests/test_outcome_calibration*.py
+          pytest -q tests/test_etl_wallet_link*.py tests/test_outcome_calibration*.py
 
   frontend:
     name: Frontend typecheck, regressions and build
