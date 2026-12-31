@@ -4,10 +4,6 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, or_, select
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.twitter_intelligence import (
     TwitterDiscoveryCandidate,
     TwitterDiscoveryEvidence,
@@ -17,6 +13,9 @@ from app.services.twitter_account_registry import (
     normalize_twitter_username,
     upsert_twitter_account,
 )
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 CRYPTO_TERMS: dict[str, float] = {
     "crypto": 22.0,
@@ -294,7 +293,11 @@ async def _find_candidate(
                 )
             )
         ).scalar_one_or_none()
-    return await _canonical_candidate(session, candidate)
+    candidate = await _canonical_candidate(session, candidate)
+    # A handle can change owners. Never attach evidence for one X ID to another.
+    if normalized_id and candidate and candidate.twitter_id not in (None, normalized_id):
+        return None
+    return candidate
 
 
 async def _ensure_evidence(

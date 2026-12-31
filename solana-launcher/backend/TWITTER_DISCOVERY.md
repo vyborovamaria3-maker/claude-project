@@ -47,6 +47,28 @@ Each individual run is written to `twitter_crawler_runs`, including phase heartb
 
 The backend Docker image includes `data/twitter-discovery/crypto_media_seeds.json` and `data/twitter-discovery/queries.json`, which are used by the X/API cycle. Production health checks require the `twitter-discovery` container to be running.
 
+## Import a private GMGN follow list
+
+With the backend dependencies installed and database migrated, keep the file outside
+the repository and Docker build context. The CLI accepts a GMGN `gmgn-twitter-follow`
+v1.0 JSON export or the same JSON saved as RTF. Use a neutral filename because the
+basename is recorded as the source of the import.
+
+```bash
+cd solana-launcher/backend
+python -m app.cli.twitter_discovery --seed-file "$HOME/watch.rtf" \
+  --skip-x-search --skip-frontier --dry-run
+```
+
+Check `seed_discovered` and remove `--dry-run` to commit. The count includes existing
+matches. These flags queue candidates without calling X or changing the scheduled
+seed file. Profile verification and promotion are separate steps.
+
+Only X rows (`platform: 0`) contribute a normalized handle and a decimal ID.
+The importer discards notes, colors and sounds. It collapses identical pairs and
+rejects conflicting pairs within one export before writing. Repeating the same
+file preserves a single evidence record per candidate and source.
+
 ## Manual no-X-API run
 
 ```bash
