@@ -4,15 +4,20 @@ import csv
 import json
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import httpx
+from striprtf.striprtf import rtf_to_text
 
 from app.services.twitter_account_registry import normalize_twitter_username
 from app.services.twitter_discovery import ResolvedTwitterProfile
+
+GMGN_REASON = "gmgn_twitter_follow"
+_decode_rtf: Callable[[str], str] = rtf_to_text
 
 _X_PROFILE_RE = re.compile(
     r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})(?:[/?#\"'<>\s]|$)",
@@ -92,6 +97,36 @@ def extract_x_handles(text: str) -> list[str]:
     return result
 
 
+def _gmgn_seeds(payload: dict[str, Any]) -> list[SeedRecord]:
+    users = payload.get("users")
+    if payload.get("version") != "1.0" or not isinstance(users, list):
+        raise ValueError("Expected a GMGN twitter-follow v1.0 export with a users array")
+
+    records: list[SeedRecord] = []
+    handles: dict[str, str] = {}
+    ids: set[str] = set()
+    for index, user in enumerate(users, start=1):
+        if not isinstance(user, dict) or type(user.get("platform")) is not int:
+            raise ValueError(f"Invalid GMGN platform at row {index}")
+        if user["platform"] != 0:
+            continue
+        handle = user.get("handle")
+        username = _safe_username(handle) if isinstance(handle, str) else None
+        twitter_id = str(user.get("user_id", "")).strip()
+        if not username or not re.fullmatch(r"[1-9][0-9]{0,19}", twitter_id):
+            raise ValueError(f"Invalid GMGN X identity at row {index}")
+        if handles.get(username) == twitter_id:
+            continue
+        if username in handles or twitter_id in ids:
+            raise ValueError(f"Conflicting GMGN X identity at row {index}")
+        handles[username] = twitter_id
+        ids.add(twitter_id)
+        records.append(SeedRecord(username=username, twitter_id=twitter_id, reason=GMGN_REASON))
+    if not records:
+        raise ValueError("GMGN export contains no X accounts")
+    return records
+
+
 def load_seed_records(path: str | Path) -> list[SeedRecord]:
     seed_path = Path(path)
     if not seed_path.exists():
@@ -100,7 +135,12 @@ def load_seed_records(path: str | Path) -> list[SeedRecord]:
         with seed_path.open("r", encoding="utf-8-sig", newline="") as handle:
             rows = list(csv.DictReader(handle))
     else:
-        payload = json.loads(seed_path.read_text(encoding="utf-8-sig"))
+        content = seed_path.read_text(encoding="utf-8-sig")
+        if seed_path.suffix.lower() == ".rtf":
+            content = _decode_rtf(content)
+        payload = json.loads(content)
+        if isinstance(payload, dict) and payload.get("type") == "gmgn-twitter-follow":
+            return _gmgn_seeds(payload)
         rows = payload.get("accounts", []) if isinstance(payload, dict) else payload
 
     if not isinstance(rows, list):

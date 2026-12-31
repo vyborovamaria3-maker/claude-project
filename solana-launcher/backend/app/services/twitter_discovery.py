@@ -294,7 +294,11 @@ async def _find_candidate(
                 )
             )
         ).scalar_one_or_none()
-    return await _canonical_candidate(session, candidate)
+    candidate = await _canonical_candidate(session, candidate)
+    # A handle can change owners. Never attach evidence for one X ID to another.
+    if normalized_id and candidate and candidate.twitter_id not in (None, normalized_id):
+        return None
+    return candidate
 
 
 async def _ensure_evidence(

@@ -23,6 +23,7 @@ from app.services.twitter_discovery import (
     reject_candidate,
 )
 from app.services.twitter_discovery_sources import (
+    GMGN_REASON,
     DiscoveryRateLimited,
     PublicWebDiscoverySource,
     XApiDiscoverySource,
@@ -41,7 +42,11 @@ def build_parser() -> argparse.ArgumentParser:
             "the persistent Twitter intelligence registry."
         )
     )
-    parser.add_argument("--seed-file", default=DEFAULT_SEED_FILE)
+    parser.add_argument(
+        "--seed-file",
+        default=DEFAULT_SEED_FILE,
+        help="Seed JSON/CSV or a GMGN twitter-follow v1.0 export (JSON or RTF)",
+    )
     parser.add_argument("--queries-file", default=DEFAULT_QUERIES_FILE)
     parser.add_argument("--public-url", action="append", default=[])
     parser.add_argument("--skip-seeds", action="store_true")
@@ -84,7 +89,7 @@ async def _ingest_seeds(session: Any, path: str) -> int:
             depth=0,
             relevance_hint=record.relevance_hint,
             source_type="curated_seed",
-            source_ref=str(Path(path)),
+            source_ref=(Path(path).name if record.reason == GMGN_REASON else str(Path(path))),
             discovery_reason=record.reason,
             source_url=record.source_url,
         )
@@ -376,6 +381,10 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             )
 
             async with sessionmaker() as session:
+                # SQLite's legacy driver can commit the first released SAVEPOINT
+                # before rollback. Keep one open around the entire ingestion.
+                if engine.dialect.name == "sqlite":
+                    await session.begin_nested()
                 if not args.skip_seeds:
                     summary["seed_discovered"] = await _ingest_seeds(
                         session,
