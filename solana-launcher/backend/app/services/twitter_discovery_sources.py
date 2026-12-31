@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from striprtf.striprtf import rtf_to_text
+
 from app.services.twitter_account_registry import normalize_twitter_username
 from app.services.twitter_discovery import ResolvedTwitterProfile
-from striprtf.striprtf import rtf_to_text
 
 GMGN_REASON = "gmgn_twitter_follow"
 _decode_rtf: Callable[[str], str] = rtf_to_text
