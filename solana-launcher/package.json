@@ -96,7 +96,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "dotenv": "^18.0.6",
-    "framer-motion": "^11.11.17",
+    "framer-motion": "^15.0.3",
     "idb-keyval": "^6.2.2",
     "immer": "^11.1.8",
     "lightweight-charts": "^5.2.0",
