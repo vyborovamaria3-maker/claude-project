@@ -1,0 +1,16 @@
+name: Helius read-only batch tests
+on:
+  pull_request:
+    paths:
+      - 'solana-launcher/scripts/helius_batch*'
+      - 'solana-launcher/scripts/test_helius_batch.py'
+      - '.github/workflows/helius-batch.yml'
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 solana-launcher/scripts/test_helius_batch.py
